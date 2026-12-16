@@ -18,3 +18,4 @@ jobs:
           python-version: '3.12'
       - run: node --test cloudflare/worker.test.mjs cloudflare/pairing.test.mjs
       - run: python -m unittest discover -s monitor -v
+      - run: python -m py_compile monitor/agent_gui.py monitor/vault.py monitor/agent.py

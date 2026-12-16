@@ -12,8 +12,8 @@ Website công khai không có màn hình login; thông tin trạng thái thiết
 ## Windows / Ubuntu
 1. Chạy DEXTER gốc như thường lệ (DEXTER.exe hoặc start-ubuntu.sh). Không mở cổng 8765 ra Internet.
 2. Tải ZIP repo mới, giải nén. Windows nhấn START-CONNECT.bat; Ubuntu chạy bash START-CONNECT.sh. Python 3.10+ cần có. Nếu muốn CPU/RAM, cài psutil trong Python chạy agent (python -m pip install psutil).
-3. Nhập URL HTTPS của Worker và BACKEND_ENROLL_TOKEN ở cửa sổ agent (ẩn khi nhập). Agent tự đăng ký và hiển thị mã 32 ký tự.
-4. Trên web Tổng quan chọn đúng Windows/VPS, dán mã, nhấn Kết nối backend. Mã dùng một lần, hết hạn 10 phút. Phiên browser lưu trong tab, hết hạn sau 24h. Khi hết phiên hoặc mất tab, khởi động lại agent để nhận mã mới; đăng ký lại thu hồi phiên cũ.
+3. URL mặc định: https://dexter-auto.finnhr.workers.dev/. Windows mở giao diện DEXTER CONNECT (Tkinter, cần Python có Tcl/Tk). Chỉ nhập BACKEND_ENROLL_TOKEN lần đầu. Agent lưu token thiết bị qua Windows DPAPI theo tài khoản Windows; không lưu mã enrollment. Lần sau tự tạo mã mới. Nút Sao chép mã và Mở web giúp ghép nối nhanh. VPS vẫn dùng terminal, URL mặc định và mã enrollment từ biến môi trường hoặc nhập lúc khởi động. Mã ghép nối 32 ký tự được tạo trên thiết bị, chỉ gửi SHA-256 lên Worker lúc tạo mã.
+4. Trên web Tổng quan chọn đúng Windows/VPS, dán mã, nhấn Kết nối backend. Mã dùng một lần, hết hạn 10 phút. Phiên browser lưu trong tab, hết hạn sau 24h. Khi hết phiên hoặc mất tab, Windows nhấn Tạo mã mới. Tạo mã mới thay mã chờ trước đó; khi mã mới được dùng, phiên web cũ bị thu hồi. VPS khởi động lại agent để nhận mã mới.
 5. Giữ agent đang chạy; heartbeat 30 giây, offline sau 90 giây không nhận. Mất mạng agent tự thử lại. Ngắt ghép nối thu hồi phiên trên server.
 
 Có hai slot cố định Windows/VPS, mỗi slot một agent và một phiên trình duyệt. Mã enrollment dùng chung cho hai slot, chỉ người vận hành biết. Trạng thái được lưu tối thiểu trong Durable Object, không chứa tài khoản, OTP, proxy hoặc Session. Không dùng lại mã enrollment cho dịch vụ khác. Endpoint monitor cũ vẫn tương thích nếu đã cấu hình Tunnel, nhưng UI mới dùng API ghép nối.

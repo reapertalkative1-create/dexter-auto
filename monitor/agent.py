@@ -1,5 +1,7 @@
 """Outbound read-only DEXTER monitor. No inbound port, account APIs or remote commands."""
 import argparse
+import hashlib
+import secrets
 import getpass
 import json
 import os
@@ -9,6 +11,9 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+
+DEFAULT_URL = "https://dexter-auto.finnhr.workers.dev"
 
 
 def validate_url(value):
@@ -48,20 +53,35 @@ def measure():
     return {"online": online, "latency_ms": latency, "cpu_percent": cpu, "ram_percent": ram}
 
 
+def issue_code(base, mode, saved_token="", enrollment=""):
+    code = secrets.token_hex(16)
+    payload = {"pair_hash": hashlib.sha256(code.encode("ascii")).hexdigest()}
+    if saved_token:
+        reg = post(base, mode, "refresh", saved_token, payload)
+        token = saved_token
+    else:
+        if not re.fullmatch(r"[a-f0-9]{64}", enrollment):
+            raise ValueError("Cần mã đăng ký thiết bị 64 ký tự hex.")
+        reg = post(base, mode, "register", enrollment, payload)
+        token = reg["agent_token"]
+    expires = reg["pair_expires_at"]
+    if not re.fullmatch(r"[a-f0-9]{64}", token) or not isinstance(expires, (int, float)):
+        raise ValueError("Phản hồi đăng ký không hợp lệ.")
+    return token, code, expires
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("mode", choices=["windows", "vps"])
-    p.add_argument("--url", default=os.environ.get("DEXTER_WEB_URL", ""))
+    p.add_argument("--url", default=os.environ.get("DEXTER_WEB_URL", DEFAULT_URL))
     args = p.parse_args()
     try:
-        base = validate_url(args.url or input("URL website DEXTER (HTTPS): "))
+        base = validate_url(args.url)
+        print("DEXTER WEB:", base)
         enrollment = os.environ.get("DEXTER_ENROLL_TOKEN") or getpass.getpass("BACKEND_ENROLL_TOKEN (64 ky tu hex): ")
         if not re.fullmatch(r"[a-f0-9]{64}", enrollment):
             raise ValueError("Ma dang ky phai la 64 ky tu hex thuong.")
-        reg = post(base, args.mode, "register", enrollment)
-        agent, code = reg["agent_token"], reg["pair_code"]
-        if not re.fullmatch(r"[a-f0-9]{64}", agent) or not re.fullmatch(r"[a-f0-9]{32}", code):
-            raise ValueError("Phan hoi dang ky khong hop le.")
+        agent, code, _ = issue_code(base, args.mode, enrollment=enrollment)
     except (ValueError, OSError, KeyError) as exc:
         print("Khong dang ky duoc:", exc)
         return 1

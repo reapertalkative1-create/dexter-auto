@@ -47,3 +47,18 @@ test('telemetry schema filters unknown data and invalid metrics',()=>{
  assert.deepEqual(cleanMetrics({online:true,latency_ms:1.23,cpu_percent:200,ram_percent:30,session:'secret'}),{online:true,latency_ms:1.2,cpu_percent:null,ram_percent:30});
  assert.equal(cleanMetrics({online:'yes'}),null);
 });
+
+test('agent-created code, rotation without re-enrollment',async()=>{
+ const {call}=setup(),code='1'.repeat(32),next='2'.repeat(32);
+ const hash=async s=>Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))).toString('hex');
+ const reg=await (await call('register',enrollment,{pair_hash:await hash(code)})).json();
+ assert.equal(reg.pair_code,undefined);
+ const session=await (await call('redeem','',{code})).json();
+ assert.match(session.session_token,/^[a-f0-9]{64}$/);
+ assert.equal((await call('refresh',session.session_token,{pair_hash:await hash(next)})).status,401);
+ assert.equal((await call('refresh',reg.agent_token,{pair_hash:await hash(next)})).status,200);
+ assert.equal((await call('status',session.session_token)).status,200);
+ assert.equal((await call('redeem','',{code})).status,401);
+ assert.equal((await call('redeem','',{code:next})).status,200);
+ assert.equal((await call('status',session.session_token)).status,401);
+});

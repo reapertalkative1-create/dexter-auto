@@ -21,7 +21,7 @@ async function readJson(req){
 const bearer=req=>req.headers.get("Authorization")?.match(/^Bearer ([a-f0-9]{64})$/)?.[1]||"";
 export async function routePair(req,env){
  const path=new URL(req.url).pathname;
- const match=path.match(/^\/api\/pair\/(windows|vps)\/(register|heartbeat|redeem|status|disconnect)$/);
+ const match=path.match(/^\/api\/pair\/(windows|vps)\/(register|heartbeat|redeem|status|disconnect|refresh)$/);
  if(!match)return error("not_found",404);
  const [,device,action]=match;
  if(req.method!==(action==="status"?"GET":"POST"))return error("method",405);
@@ -30,7 +30,7 @@ export async function routePair(req,env){
    if(!keyPattern.test(env.BACKEND_ENROLL_TOKEN||""))return error("not_configured",503);
    if(!equal(bearer(req),env.BACKEND_ENROLL_TOKEN))return error("unauthorized",401);
  }
- if(["heartbeat","status","disconnect"].includes(action)&&!bearer(req))return error("unauthorized",401);
+ if(["heartbeat","status","disconnect","refresh"].includes(action)&&!bearer(req))return error("unauthorized",401);
  if(action==="redeem"&&req.headers.get("Origin")!==new URL(req.url).origin)return error("origin",403);
  if(action==="disconnect"&&req.headers.get("Origin")!==new URL(req.url).origin)return error("origin",403);
  // Forward only this fixed operation to the device-specific object.
@@ -44,13 +44,15 @@ export class PairDevice {
   const now=Date.now();
   if(action==="register"){
    if(!keyPattern.test(this.env.BACKEND_ENROLL_TOKEN||"")||!equal(bearer(req),this.env.BACKEND_ENROLL_TOKEN))return error("unauthorized",401);
-   const agent=token(),code=token(16);
-   const state={agentHash:await digest(agent),pairHash:await digest(code),pairUntil:now+PAIR_TTL,sessionHash:null,sessionUntil:0,lastSeen:0,metrics:null};
+   let input={};if(req.body){try{input=await readJson(req)}catch{return error("bad_body",400)}}
+   if(input?.pair_hash!==undefined&&!keyPattern.test(input.pair_hash))return error("bad_code",400);
+   const agent=token(),code=input?.pair_hash?null:token(16);
+   const state={agentHash:await digest(agent),pairHash:input?.pair_hash||await digest(code),pairUntil:now+PAIR_TTL,sessionHash:null,sessionUntil:0,lastSeen:0,metrics:null};
    await this.storage.put("state",state);
-   return response({agent_token:agent,pair_code:code,pair_expires_at:state.pairUntil});
+   return response({agent_token:agent,...(code?{pair_code:code}:{}),pair_expires_at:state.pairUntil});
   }
   let body=null,authHash=null,session=null,sessionHash=null;
-  if(action==="redeem"||action==="heartbeat"){
+  if(action==="redeem"||action==="heartbeat"||action==="refresh"){
     try{body=await readJson(req)}catch{return error("bad_body",400)}
   }
   if(action==="redeem"){
@@ -62,10 +64,15 @@ export class PairDevice {
   }
   const metrics=action==="heartbeat"?cleanMetrics(body):null;
   if(action==="heartbeat"&&!metrics)return error("bad_metrics",400);
+  if(action==="refresh"&&!keyPattern.test(body?.pair_hash||""))return error("bad_code",400);
   // Transaction serializes one-time redemption, replacement and revocation.
   const result=await this.storage.transaction(async tx=>{
    const s=await tx.get("state");
    if(!s)return [404,{code:"not_registered"}];
+   if(action==="refresh"){
+    if(!equal(s.agentHash,authHash))return [401,{code:"unauthorized"}];
+    s.pairHash=body.pair_hash;s.pairUntil=now+PAIR_TTL;await tx.put("state",s);return [200,{pair_expires_at:s.pairUntil}];
+   }
    if(action==="heartbeat"){
     if(!equal(s.agentHash,authHash))return [401,{code:"unauthorized"}];
     s.metrics=metrics;s.lastSeen=now;await tx.put("state",s);return [200,{ok:true}];
