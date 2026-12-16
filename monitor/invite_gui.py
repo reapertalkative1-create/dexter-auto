@@ -28,7 +28,7 @@ class App:
         self.button.pack(fill="x")
         self.status=label(outer,"●  Chờ mã từ website",ACCENT,wraplength=470);self.status.pack(fill="x")
         self.metrics=label(outer,"CPU —   RAM —   TCP —",MUTED,font=("Consolas",11));self.metrics.pack(anchor="w",pady=7)
-        label(outer,"Giữ ứng dụng chạy để giám sát backend.",MUTED).pack(anchor="w")
+        label(outer,"Giữ ứng dụng chạy · Tự gia hạn khi hoạt động.",MUTED).pack(anchor="w")
         root.protocol("WM_DELETE_WINDOW",self.close);root.after(100,self.poll);self.entry.focus_set()
 
     def connect(self):
@@ -64,7 +64,9 @@ class App:
                 self.status.configure(text="●  "+explain(err),fg=ACCENT)
                 if kind=="ping" and isinstance(err,urllib.error.HTTPError) and err.code in (401,404):
                     self.client.disconnect();self.connected=False;self.entry.configure(state="normal");self.button.configure(text="Kết nối")
-                elif kind=="ping" and self.connected:self.timer=self.root.after(30000,self.ping)
+                elif kind=="ping" and self.connected:
+                    self.status.configure(text="●  "+explain(err)+" · Tự thử lại",fg=ACCENT)
+                    self.timer=self.root.after(30000,self.ping)
             elif kind=="connect":
                 self.connected=True;self.entry.delete(0,"end");self.entry.configure(state="disabled");self.button.configure(text="Ngắt kết nối");self.status.configure(text="●  Đã ghép nối",fg=GREEN);self.ping()
             else:

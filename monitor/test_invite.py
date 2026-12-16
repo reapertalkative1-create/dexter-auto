@@ -46,3 +46,19 @@ class InviteClientTests(unittest.TestCase):
         self.assertIn("xác minh",explain(exc))
         exc=urllib.error.HTTPError("https://example.test",403,"Forbidden",{"CF-Ray":"invalid token"},None)
         self.assertNotIn("invalid token",explain(exc))
+
+    def test_renewal_and_retry(self):
+        replies=[{"id":"a"*64,"agent_token":"b"*64,"expires_at":1000},OSError("network"),{"ok":True,"expires_at":2000}]
+        def request(*args):
+            result=replies.pop(0)
+            if isinstance(result,Exception):raise result
+            return result
+        client=InviteClient(request=request,sample=lambda:{"online":True})
+        client.connect("c"*32)
+        self.assertEqual(client.expires_at,1000)
+        with self.assertRaises(OSError):client.heartbeat()
+        self.assertEqual(client.token,"b"*64)
+        client.heartbeat()
+        self.assertEqual(client.expires_at,2000)
+        client.disconnect()
+        self.assertIsNone(client.expires_at)

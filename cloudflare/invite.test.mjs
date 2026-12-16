@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {routeInvite,InviteDevice} from './invite.mjs';
+import {routeInvite,InviteDevice,IDLE_LEASE_MS} from './invite.mjs';
 function setup(){
  const objects=new Map(), stores=new Map();
  const env={INVITE_DEVICES:{idFromName:n=>n,get:n=>{
@@ -60,3 +60,6 @@ test('Windows and VPS can be online together without a local service listener; d
  assert.equal((await (await call(first.id+'/status',undefined,first.browser_token)).json()).connected,false);
  assert.equal((await (await call(second.id+'/status',undefined,second.browser_token)).json()).connected,true);
 });
+
+test('active leases survive the former 24h cutoff and renew before idle expiry',async()=>{const {call,stores}=setup();const c=await(await call('create',{mode:'windows'})).json();const a=await(await call('claim',{code:c.code,mode:'windows'})).json();assert.ok(a.expires_at>Date.now()+29*86400000);const state=stores.get(c.id).get('invite');state.until=Date.now()+60000;stores.get(c.id).set('invite',state);assert.equal((await call(c.id+'/heartbeat',{online:true},c.browser_token)).status,401);assert.equal(stores.get(c.id).get('invite').until,state.until);const renewed=await(await call(c.id+'/heartbeat',{online:true},a.agent_token)).json();assert.ok(renewed.expires_at>=Date.now()+IDLE_LEASE_MS-1000);const status=await(await call(c.id+'/status',undefined,c.browser_token)).json();assert.equal(status.expires_at,renewed.expires_at);assert.equal(status.connected,true);assert.equal((await call(c.id+'/disconnect',{},c.browser_token)).status,200);assert.equal((await call(c.id+'/heartbeat',{online:true},a.agent_token)).status,404);});
+test('expired idle lease cannot be resurrected',async()=>{const {call,stores}=setup();const c=await(await call('create',{mode:'vps'})).json();const a=await(await call('claim',{code:c.code,mode:'vps'})).json();const s=stores.get(c.id).get('invite');s.until=Date.now()-1;stores.get(c.id).set('invite',s);assert.equal((await call(c.id+'/heartbeat',{online:true},a.agent_token)).status,401);});

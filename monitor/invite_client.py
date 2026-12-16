@@ -19,6 +19,7 @@ class InviteClient:
         self.request = request or self._post
         self.sample = sample or measure
         self.device = self.token = ""
+        self.expires_at = None
 
     def _post(self, path, payload, token=""):
         headers = {"Content-Type":"application/json", "Accept":"application/json", "User-Agent":CLIENT_USER_AGENT}
@@ -36,21 +37,25 @@ class InviteClient:
         if not all(isinstance(d.get(k),str) and re.fullmatch(r"[a-f0-9]{64}",d[k]) for k in ("id","agent_token")):
             raise ValueError("Phản hồi không hợp lệ.")
         self.device,self.token=d["id"],d["agent_token"]
+        self.expires_at=d.get("expires_at")
 
     def heartbeat(self):
         if not self.token:
             raise ValueError("Chưa kết nối.")
         data=self.sample()
-        self.request(self.device+"/heartbeat",data,self.token)
+        reply=self.request(self.device+"/heartbeat",data,self.token)
+        if isinstance(reply,dict) and isinstance(reply.get("expires_at"),(int,float)):
+            self.expires_at=reply["expires_at"]
         return data
 
     def disconnect(self):
         self.device=self.token=""
+        self.expires_at=None
 
 
 def explain(exc):
     if isinstance(exc,urllib.error.HTTPError):
-        if exc.code in (401,404):return "Mã hoặc phiên đã hết hạn. Tạo mã mới trên web."
+        if exc.code in (401,404):return "Mã đã hết hạn, kết nối bị thu hồi hoặc quá thời hạn không hoạt động. Tạo mã mới trên web."
         if exc.code==403:
             headers = exc.headers or {}
             ray = headers.get("CF-Ray", "")

@@ -1,5 +1,7 @@
 // Isolated, read-only monitoring invites. No backend RPC.
 import {cleanMetrics} from "./pairing.mjs";
+export const IDLE_LEASE_MS=30*24*60*60*1000;
+const RENEW_THRESHOLD_MS=7*24*60*60*1000;
 const HEX=/^[a-f0-9]{64}$/, CODE=/^[a-f0-9]{32}$/;
 const random=n=>Array.from(crypto.getRandomValues(new Uint8Array(n)),x=>x.toString(16).padStart(2,"0")).join("");
 const hash=async x=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(x))),n=>n.toString(16).padStart(2,"0")).join("");
@@ -55,7 +57,15 @@ export async function routeInvite(req,env){
 }
 export class InviteDevice{
  constructor(ctx){this.storage=ctx.storage}
- async alarm(){await this.storage.deleteAll()}
+ async alarm(){
+  const next=await this.storage.transaction(async tx=>{
+   const s=await tx.get("invite"),q=await tx.get("quota");
+   const deadline=s?(s.until||s.expires):q?.until;
+   if(deadline&&deadline>Date.now())return deadline;
+   await tx.delete("invite");await tx.delete("quota");return 0;
+  });
+  if(next)await this.storage.setAlarm(next+1000);
+ }
  async fetch(req){
   const action=new URL(req.url).pathname.slice(1),now=Date.now();
   let b;try{b=await req.json()}catch{return err("bad_body",400)}
@@ -83,7 +93,7 @@ export class InviteDevice{
    const s=await tx.get("invite");if(!s)return [404,{code:"invalid_or_expired"}];
    if(action==="claim"){
     if(s.agentHash||now>=s.expires||s.mode!==b.mode)return [401,{code:"invalid_or_expired"}];
-    s.agentHash=agentHash;s.until=now+86400000;await tx.put("invite",s);
+    s.agentHash=agentHash;s.until=now+IDLE_LEASE_MS;await tx.put("invite",s);
     return [200,{agent_token:agent,expires_at:s.until}];
    }
    if(action==="status"||action==="disconnect"){
@@ -94,11 +104,15 @@ export class InviteDevice{
    }
    if(action==="heartbeat"){
     if(!s.agentHash||now>=s.until||!eq(s.agentHash,b.authHash))return [401,{code:"session_expired"}];
-    s.metrics=b.metrics;s.lastSeen=now;await tx.put("invite",s);return [200,{ok:true}];
+    s.metrics=b.metrics;s.lastSeen=now;
+    const renewed=s.until-now<IDLE_LEASE_MS-RENEW_THRESHOLD_MS;
+    if(renewed)s.until=now+IDLE_LEASE_MS;
+    await tx.put("invite",s);return [200,{ok:true,expires_at:s.until},renewed?s.until:0];
    }
    return [404,{code:"not_found"}];
   });
   if(action==="claim"&&r[0]===200)await this.storage.setAlarm(r[1].expires_at+1000);
+  if(action==="heartbeat"&&r[2])await this.storage.setAlarm(r[2]+1000);
   return out(r[1],r[0]);
  }
 }
