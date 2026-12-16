@@ -11,16 +11,15 @@
 - Tạo Cloudflare Tunnel có hostname riêng cho mỗi máy. Dùng Cloudflare Access Service Auth policy giới hạn service token tương ứng. URL của mỗi monitor phải là HTTPS và kết thúc bằng /health.
 
 ## 2. Cloudflare Workers
-Kết nối repository này trong Workers & Pages, chọn Worker name dexter-auto, root repository, deploy command `npx wrangler@4 deploy` hoặc chạy lệnh đó từ máy đã xác thực Cloudflare. Worker yêu cầu các secret trước khi hoạt động.
+Kết nối repository này trong Workers & Pages, chọn Worker name dexter-auto, root repository, deploy command `npx wrangler@4 deploy` hoặc chạy lệnh đó từ máy đã xác thực Cloudflare. Dashboard mở trực tiếp không cần đăng nhập; chỉ kết nối monitor cần secret.
 
 Đặt Worker secrets trong Cloudflare Dashboard (Settings > Variables and Secrets), không commit vào repo:
-- DASHBOARD_PASSWORD: random ASCII alphanumeric, tối thiểu 32 ký tự; username là dexter.
 - WINDOWS_HEALTH_URL / VPS_HEALTH_URL: hostname HTTPS cố định, đường dẫn /health.
 - WINDOWS_HEALTH_TOKEN / VPS_HEALTH_TOKEN: secret monitor tương ứng.
 - WINDOWS_ACCESS_ID / VPS_ACCESS_ID: Access service token Client ID tương ứng.
 - WINDOWS_ACCESS_SECRET / VPS_ACCESS_SECRET: Access service token Client Secret tương ứng.
 
-Nếu thiếu cấu hình thì Worker trả 503 hoặc hiển thị chưa cấu hình, không mở quyền truy cập mặc định. Browser xác thực Basic Auth qua HTTPS, có thể bổ sung Access cho Worker sau khi cấu hình. Nếu dùng Access ở phía trước Worker, bảo đảm Access không thay đổi Authorization Basic Auth gửi đến Worker. Không chia sẻ URL hoặc mật khẩu với người ngoài.
+Trang web và tài nguyên giao diện mở công khai, không cần username/password. Ai có URL cũng có thể xem trạng thái TCP và độ trễ khi monitor được cấu hình. Nếu thiếu cấu hình backend, riêng API status trả 503 và giao diện hiển thị chưa cấu hình. Giữ xác thực giữa Worker và monitor; không mở API nghiệp vụ ra Internet. Có thể xóa biến DASHBOARD_PASSWORD cũ nếu đã tạo, vì Worker không còn sử dụng.
 
 ## 3. Kiểm thử
 `node --test cloudflare/worker.test.mjs`

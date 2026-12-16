@@ -1,13 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {handle,normalizeStatus,targetFor} from './worker.mjs';
-const password='A'.repeat(40);
-const env={DASHBOARD_PASSWORD:password,WINDOWS_HEALTH_URL:'https://monitor.example.org/health',WINDOWS_HEALTH_TOKEN:'B'.repeat(40),WINDOWS_ACCESS_ID:'fake-id',WINDOWS_ACCESS_SECRET:'fake-secret'};
-const req=(path,method='GET',auth=true)=>new Request('https://dashboard.example.org'+path,{method,headers:auth?{Authorization:'Basic '+btoa('dexter:'+password)}:{}});
-test('fail closed and authenticate',async()=>{
- assert.equal((await handle(req('/'),{})).status,503);
- assert.equal((await handle(req('/','GET',false),env)).status,401);
- assert.equal((await handle(req('/'),env)).status,200);
+const env={WINDOWS_HEALTH_URL:'https://monitor.example.org/health',WINDOWS_HEALTH_TOKEN:'B'.repeat(40),WINDOWS_ACCESS_ID:'fake-id',WINDOWS_ACCESS_SECRET:'fake-secret'};
+const req=(path,method='GET')=>new Request('https://dashboard.example.org'+path,{method});
+test('public dashboard works without secrets or login',async()=>{
+ for(const path of ['/','/style.css','/app.js']){
+  const response=await handle(req(path),{});
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get('WWW-Authenticate'),null);
+ }
+ assert.equal((await handle(req('/api/status/windows'),{})).status,503);
 });
 test('fixed read-only routes',async()=>{
  assert.equal((await handle(req('/api/state'),env)).status,404);

@@ -1,10 +1,3 @@
-function same(a,b) {
-  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
-  let diff = 0;
-  for (let i=0;i<a.length;i++) diff |= a.charCodeAt(i)^b.charCodeAt(i);
-  return diff === 0;
-}
-
 function targetFor(path) {
   return path === "/api/status/windows" ? "WINDOWS" : path === "/api/status/vps" ? "VPS" : null;
 }
@@ -36,9 +29,6 @@ async function statusFor(key,env,fetcher){
  }catch{return json({code:"monitor_unreachable"},502);}
 }
 export async function handle(request,env,fetcher=fetch){
- const pwd=env.DASHBOARD_PASSWORD;
- if(typeof pwd!=="string"||!/^[A-Za-z0-9]{32,}$/.test(pwd))return json({code:"not_configured"},503);
- if(!same(request.headers.get("Authorization"),"Basic "+btoa("dexter:"+pwd)))return reply("Unauthorized",401,"text/plain; charset=utf-8",{"WWW-Authenticate":'Basic realm="DEXTER monitor", charset="UTF-8"'});
  if(request.method!=="GET")return json({code:"read_only"},405);
  const path=new URL(request.url).pathname;
  if(path==="/")return reply(PAGE,200,"text/html; charset=utf-8");
@@ -48,4 +38,4 @@ export async function handle(request,env,fetcher=fetch){
  return target?statusFor(target,env,fetcher):json({code:"not_found"},404);
 }
 export default {fetch(request,env){return handle(request,env);}};
-export {same,targetFor,normalizeStatus};
+export {targetFor,normalizeStatus};
