@@ -52,7 +52,7 @@ export async function routeInvite(req,env){
    return out({...await result.json(),id:key});
  }
  const auth=bearer(req);if(!auth)return err("unauthorized",401);
- let metrics=null;if(action==="heartbeat"){try{metrics=cleanMetrics(await body(req))}catch{}if(!metrics)return err("bad_metrics",400)}
+ let metrics=null;if(action==="heartbeat"){try{const raw=await body(req);metrics=cleanMetrics(raw);if(metrics){const p=raw.profile_counts;if(p&&[p.total,p.with_session,p.authorized].every(n=>Number.isInteger(n)&&n>=0&&n<=50)&&p.authorized<=p.with_session&&p.with_session<=p.total)metrics.profile_counts={total:p.total,with_session:p.with_session,authorized:p.authorized};}}catch{}if(!metrics)return err("bad_metrics",400)}
  return call(id,action,{authHash:await hash(auth),metrics});
 }
 export class InviteDevice{
@@ -100,7 +100,7 @@ export class InviteDevice{
     if(!eq(s.browserHash,b.authHash)||now>=(s.until||s.expires))return [401,{code:"session_expired"}];
     if(action==="disconnect"){await tx.delete("invite");return [200,{ok:true}]}
     const connected=!!s.agentHash&&s.lastSeen>0&&now-s.lastSeen<90000;
-    return [200,{claimed:!!s.agentHash,connected,expires_at:s.until||s.expires,online:connected&&s.metrics?.online===true,cpu_percent:connected?s.metrics?.cpu_percent??null:null,ram_percent:connected?s.metrics?.ram_percent??null:null,latency_ms:connected?s.metrics?.latency_ms??null:null}];
+    return [200,{claimed:!!s.agentHash,connected,expires_at:s.until||s.expires,online:connected&&s.metrics?.online===true,cpu_percent:connected?s.metrics?.cpu_percent??null:null,ram_percent:connected?s.metrics?.ram_percent??null:null,latency_ms:connected?s.metrics?.latency_ms??null:null,profile_counts:connected?s.metrics?.profile_counts??null:null}];
    }
    if(action==="heartbeat"){
     if(!s.agentHash||now>=s.until||!eq(s.agentHash,b.authHash))return [401,{code:"session_expired"}];

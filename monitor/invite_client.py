@@ -1,5 +1,7 @@
 """Web-generated code client. Telemetry only; no local account data."""
 import re
+import os
+from pathlib import Path
 import json
 import urllib.request
 import urllib.error
@@ -13,6 +15,38 @@ def normalize_code(value):
     return code
 
 
+def profile_counts(directory):
+    """Opt-in counts only. Never read session contents or transmit identities."""
+    if not directory:
+        return None
+    base=Path(directory)
+    if not base.is_dir() or base.is_symlink():
+        return None
+    try:
+        folders=[base]
+        root=base/"profiles"
+        if root.is_dir() and not root.is_symlink():
+            for p in root.iterdir():
+                if len(folders)>=50:break
+                if re.fullmatch(r"[a-f0-9]{32}",p.name) and p.is_dir() and not p.is_symlink():
+                    folders.append(p)
+        with_session=authorized=0
+        for folder in folders:
+            session=folder/"account.session"
+            if session.is_symlink() or not session.is_file():continue
+            with_session+=1
+            meta=folder/"profile.json"
+            if meta.is_symlink() or not meta.is_file() or meta.stat().st_size>32768:continue
+            try:
+                with meta.open("r",encoding="utf-8") as stream:
+                    value=json.load(stream)
+                if isinstance(value,dict) and value.get("check_status")=="authorized":authorized+=1
+            except (OSError,ValueError):pass
+        return {"total":len(folders),"with_session":with_session,"authorized":authorized}
+    except OSError:
+        return None
+
+
 class InviteClient:
     def __init__(self, mode="windows", request=None, sample=None):
         self.mode = mode
@@ -20,6 +54,7 @@ class InviteClient:
         self.sample = sample or measure
         self.device = self.token = ""
         self.expires_at = None
+        self.profile_directory = os.environ.get("DEXTER_PROFILE_DATA_DIR", "")
 
     def _post(self, path, payload, token=""):
         headers = {"Content-Type":"application/json", "Accept":"application/json", "User-Agent":CLIENT_USER_AGENT}
@@ -43,6 +78,8 @@ class InviteClient:
         if not self.token:
             raise ValueError("Chưa kết nối.")
         data=self.sample()
+        counts=profile_counts(self.profile_directory)
+        if counts is not None:data={**data,"profile_counts":counts}
         reply=self.request(self.device+"/heartbeat",data,self.token)
         if isinstance(reply,dict) and isinstance(reply.get("expires_at"),(int,float)):
             self.expires_at=reply["expires_at"]

@@ -2,7 +2,9 @@ import unittest
 from unittest.mock import patch, MagicMock
 import urllib.error
 from agent import CLIENT_USER_AGENT
-from invite_client import InviteClient, normalize_code, explain
+from invite_client import InviteClient, normalize_code, explain, profile_counts
+from tempfile import TemporaryDirectory
+from pathlib import Path
 
 
 class InviteClientTests(unittest.TestCase):
@@ -62,3 +64,11 @@ class InviteClientTests(unittest.TestCase):
         self.assertEqual(client.expires_at,2000)
         client.disconnect()
         self.assertIsNone(client.expires_at)
+
+    def test_opt_in_counts_only(self):
+        self.assertIsNone(profile_counts(""))
+        with TemporaryDirectory() as d:
+            root=Path(d)
+            (root/"account.session").write_text("secret")
+            (root/"profile.json").write_text('{"check_status":"authorized","label":"private"}')
+            self.assertEqual(profile_counts(d),{"total":1,"with_session":1,"authorized":1})

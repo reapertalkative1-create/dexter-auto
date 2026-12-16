@@ -22,3 +22,6 @@ Trung tâm vận hành cho phép lưu tối đa 50 kết nối giám sát độc
 
 ## Gia hạn kết nối
 Không còn giới hạn cố định 24 giờ cho luồng mã từ web. Phiên có thời hạn không hoạt động 30 ngày, tự gia hạn bằng heartbeat xác thực (ghi gia hạn mỗi 7 ngày). Mã chưa dùng vẫn hết hạn 10 phút. Agent giữ token trong RAM và thử lại sau 30 giây khi mất mạng; khi đóng tiến trình vẫn cần ghép nối lại. Phiên cũ còn hiệu lực được gia hạn khi heartbeat tiếp theo đến; phiên đã hết hạn không được khôi phục. Xóa trên web thu hồi ngay. Không thay đổi phạm vi giám sát chỉ đọc.
+
+## Workspace pages
+Forward is a manual draft using Telegram share URL. Connection logs are held only in the current web tab (500 entries). Network diagnostic measures the same-origin HTTPS Worker and existing device telemetry, not arbitrary proxy connections. Profile counts are optional: on Windows select the original DEXTER data directory in Connect; on VPS set DEXTER_PROFILE_DATA_DIR to the local original data directory before starting the agent. Only counts are transmitted. Original profile edits, Telegram login and proxy checks are not remotely enabled. The monitor does not start the original local service.
