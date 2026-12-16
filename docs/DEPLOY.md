@@ -1,36 +1,25 @@
-# Deploy DEXTER AUTO Web Monitor
+# DEXTER AUTO — Ghép nối backend qua HTTPS
 
 ## Phạm vi
-Đây là module giám sát chỉ đọc, không phải bản di chuyển toàn bộ frontend DEXTER. DEXTER gốc (DEXTER-PLAYWRIGHT-CI-FULL) vẫn chạy riêng ở 127.0.0.1:8765. Module không đọc database, Session, OTP, API ID/Hash và không gọi API nghiệp vụ. Trạng thái online chỉ xác nhận cổng TCP đang mở, không xác nhận tài khoản Telegram hoặc chức năng bên trong đang hoạt động.
+Website công khai không có màn hình login; thông tin trạng thái thiết bị ghép nối cần mã. Agent chủ động gửi telemetry qua HTTPS, không cần Tunnel hay mở cổng. Chỉ đọc trạng thái TCP cổng 8765 và CPU/RAM toàn máy (psutil tùy chọn), không mở API Session, Forward, proxy, database, SSH hay điều khiển từ xa. Các mục chưa hỗ trợ hiển thị rõ ngay trên web, không chuyển về localhost. Backend DEXTER gốc vẫn cần chạy riêng.
 
-## Giao diện web
-Giao diện public dùng bố cục sidebar, palette sáng/tối, công tắc ngày/đêm và các mục điều hướng của workspace local. Trang Tổng quan, Trung tâm vận hành (trạng thái) và Cài đặt giao diện chạy trên web. Các mục Session, Forward, Proxy Diagnostic, Ubuntu VPS và nhật ký nghiệp vụ dẫn về workspace riêng; không có API nghiệp vụ được mở qua Worker.
+## Cloudflare (một lần)
+1. Worker dexter-auto đã liên kết main, deploy command npx wrangler@4 deploy. Migration v1-pair tạo SQLite Durable Objects, binding PAIR_DEVICES.
+2. Tạo secret ngẫu nhiên 64 hex bằng `python -c "import secrets; print(secrets.token_hex(32))"` trên máy của bạn.
+3. Cloudflare > Worker > Settings > Variables and Secrets > Add > Secret: BACKEND_ENROLL_TOKEN. Dán giá trị trên và lưu/deploy. Không đưa mã lên GitHub hoặc chat.
+4. Dùng URL HTTPS Worker thật đang hoạt động.
 
-## 1. Windows và Ubuntu VPS
-- Chạy DEXTER gốc như trước.
-- Tạo secret ngẫu nhiên chữ/số ít nhất 32 ký tự, mỗi máy dùng một secret riêng. Đặt biến môi trường DEXTER_HEALTH_TOKEN bằng secret đó trong tiến trình monitor. Không commit secret.
-- Chạy `python monitor/health.py` (Windows) hoặc `python3 monitor/health.py` (Ubuntu).
-- Monitor chỉ nghe 127.0.0.1:8766. Chỉ cấu hình Tunnel tới cổng 8766; tuyệt đối không cấu hình tới cổng 8765.
-- Tạo Cloudflare Tunnel có hostname riêng cho mỗi máy. Dùng Cloudflare Access Service Auth policy giới hạn service token tương ứng. URL của mỗi monitor phải là HTTPS và kết thúc bằng /health.
+## Windows / Ubuntu
+1. Chạy DEXTER gốc như thường lệ (DEXTER.exe hoặc start-ubuntu.sh). Không mở cổng 8765 ra Internet.
+2. Tải ZIP repo mới, giải nén. Windows nhấn START-CONNECT.bat; Ubuntu chạy bash START-CONNECT.sh. Python 3.10+ cần có. Nếu muốn CPU/RAM, cài psutil trong Python chạy agent (python -m pip install psutil).
+3. Nhập URL HTTPS của Worker và BACKEND_ENROLL_TOKEN ở cửa sổ agent (ẩn khi nhập). Agent tự đăng ký và hiển thị mã 32 ký tự.
+4. Trên web Tổng quan chọn đúng Windows/VPS, dán mã, nhấn Kết nối backend. Mã dùng một lần, hết hạn 10 phút. Phiên browser lưu trong tab, hết hạn sau 24h. Khi hết phiên hoặc mất tab, khởi động lại agent để nhận mã mới; đăng ký lại thu hồi phiên cũ.
+5. Giữ agent đang chạy; heartbeat 30 giây, offline sau 90 giây không nhận. Mất mạng agent tự thử lại. Ngắt ghép nối thu hồi phiên trên server.
 
-## 2. Cloudflare Workers
-Kết nối repository này trong Workers & Pages, chọn Worker name dexter-auto, root repository, deploy command `npx wrangler@4 deploy` hoặc chạy lệnh đó từ máy đã xác thực Cloudflare. Dashboard mở trực tiếp không cần đăng nhập; chỉ kết nối monitor cần secret.
+Có hai slot cố định Windows/VPS, mỗi slot một agent và một phiên trình duyệt. Mã enrollment dùng chung cho hai slot, chỉ người vận hành biết. Trạng thái được lưu tối thiểu trong Durable Object, không chứa tài khoản, OTP, proxy hoặc Session. Không dùng lại mã enrollment cho dịch vụ khác. Endpoint monitor cũ vẫn tương thích nếu đã cấu hình Tunnel, nhưng UI mới dùng API ghép nối.
 
-Đặt Worker secrets trong Cloudflare Dashboard (Settings > Variables and Secrets), không commit vào repo:
-- WINDOWS_HEALTH_URL / VPS_HEALTH_URL: hostname HTTPS cố định, đường dẫn /health.
-- WINDOWS_HEALTH_TOKEN / VPS_HEALTH_TOKEN: secret monitor tương ứng.
-- WINDOWS_ACCESS_ID / VPS_ACCESS_ID: Access service token Client ID tương ứng.
-- WINDOWS_ACCESS_SECRET / VPS_ACCESS_SECRET: Access service token Client Secret tương ứng.
+## Kiểm thử
+node --test cloudflare/*.test.mjs
+python -m unittest discover -s monitor -v
 
-Trang web và tài nguyên giao diện mở công khai, không cần username/password. Ai có URL cũng có thể xem trạng thái TCP và độ trễ khi monitor được cấu hình. Nếu thiếu cấu hình backend, riêng API status trả 503 và giao diện hiển thị chưa cấu hình. Giữ xác thực giữa Worker và monitor; không mở API nghiệp vụ ra Internet. Có thể xóa biến DASHBOARD_PASSWORD cũ nếu đã tạo, vì Worker không còn sử dụng.
-
-## 3. Kiểm thử
-`node --test cloudflare/worker.test.mjs`
-`python -m unittest discover -s monitor -v`
-
-Chưa deploy tài khoản Cloudflare thật, chưa chạy CI GitHub thật. Không thay đổi file nghiệp vụ gốc. Không có automatic deployment nào được bật bởi việc push module này; kết nối Cloudflare Git là bước riêng.
-
-Tài liệu chính thức:
-- https://developers.cloudflare.com/workers/wrangler/configuration/
-- https://developers.cloudflare.com/workers/configuration/secrets/
-- https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/cors/
+Triển khai Cloudflare và kiểm thử Windows/VPS thật cần thực hiện trong tài khoản và máy của người dùng. Không tuyên bố các API Telegram đã chuyển lên web.

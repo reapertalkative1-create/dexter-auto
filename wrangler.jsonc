@@ -2,5 +2,21 @@
   "name": "dexter-auto",
   "main": "cloudflare/worker.mjs",
   "compatibility_date": "2026-12-16",
-  "workers_dev": true
+  "workers_dev": true,
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "PAIR_DEVICES",
+        "class_name": "PairDevice"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1-pair",
+      "new_sqlite_classes": [
+        "PairDevice"
+      ]
+    }
+  ]
 }
