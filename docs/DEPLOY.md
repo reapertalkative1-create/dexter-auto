@@ -3,6 +3,9 @@
 ## Phạm vi
 Đây là module giám sát chỉ đọc, không phải bản di chuyển toàn bộ frontend DEXTER. DEXTER gốc (DEXTER-PLAYWRIGHT-CI-FULL) vẫn chạy riêng ở 127.0.0.1:8765. Module không đọc database, Session, OTP, API ID/Hash và không gọi API nghiệp vụ. Trạng thái online chỉ xác nhận cổng TCP đang mở, không xác nhận tài khoản Telegram hoặc chức năng bên trong đang hoạt động.
 
+## Giao diện web
+Giao diện public dùng bố cục sidebar, palette sáng/tối, công tắc ngày/đêm và các mục điều hướng của workspace local. Trang Tổng quan, Trung tâm vận hành (trạng thái) và Cài đặt giao diện chạy trên web. Các mục Session, Forward, Proxy Diagnostic, Ubuntu VPS và nhật ký nghiệp vụ dẫn về workspace riêng; không có API nghiệp vụ được mở qua Worker.
+
 ## 1. Windows và Ubuntu VPS
 - Chạy DEXTER gốc như trước.
 - Tạo secret ngẫu nhiên chữ/số ít nhất 32 ký tự, mỗi máy dùng một secret riêng. Đặt biến môi trường DEXTER_HEALTH_TOKEN bằng secret đó trong tiến trình monitor. Không commit secret.

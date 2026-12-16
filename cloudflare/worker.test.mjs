@@ -4,7 +4,7 @@ import {handle,normalizeStatus,targetFor} from './worker.mjs';
 const env={WINDOWS_HEALTH_URL:'https://monitor.example.org/health',WINDOWS_HEALTH_TOKEN:'B'.repeat(40),WINDOWS_ACCESS_ID:'fake-id',WINDOWS_ACCESS_SECRET:'fake-secret'};
 const req=(path,method='GET')=>new Request('https://dashboard.example.org'+path,{method});
 test('public dashboard works without secrets or login',async()=>{
- for(const path of ['/','/style.css','/app.js']){
+ for(const path of ['/','/style.css','/app.js','/theme-init.js']){
   const response=await handle(req(path),{});
   assert.equal(response.status,200);
   assert.equal(response.headers.get('WWW-Authenticate'),null);
@@ -34,4 +34,14 @@ test('reject unsafe origin and malformed response',async()=>{
  const noFetch=async()=>{throw Error('unexpected fetch');};
  assert.equal((await handle(req('/api/status/windows'),{...env,WINDOWS_HEALTH_URL:'http://example.org/health'},noFetch)).status,502);
  assert.equal((await handle(req('/api/status/windows'),env,async()=>Response.json({online:'yes'}))).status,502);
+});
+
+test('dashboard uses original workspace navigation and theme initialization',async()=>{
+ const page=await (await handle(req('/'),{})).text();
+ assert.match(page,/class="shell"/);
+ assert.match(page,/id="themeToggle"/);
+ assert.equal((page.match(/<a[^>]*href="#[^"]+"[^>]*><span>/g)||[]).length>=8,true);
+ assert.ok(page.indexOf('/theme-init.js')<page.indexOf('/style.css'));
+ assert.match(page,/Web online/);
+ assert.equal((await handle(req('/api/session'),{})).status,404);
 });
