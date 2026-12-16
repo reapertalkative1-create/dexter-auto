@@ -1,3 +1,5 @@
+import {routeInvite,InviteDevice} from "./invite.mjs";
+export {InviteDevice};
 import {PAGE,CSS,INIT,UI} from "./dashboard.mjs";
 import {routePair,PairDevice} from "./pairing.mjs";
 export {PairDevice};
@@ -29,6 +31,7 @@ async function statusFor(key,env,fetcher){
  }catch{return json({code:"monitor_unreachable"},502);}
 }
 export async function handle(request,env,fetcher=fetch){
+ if(new URL(request.url).pathname.startsWith("/api/invite/"))return routeInvite(request,env);
  if(new URL(request.url).pathname.startsWith("/api/pair/"))return routePair(request,env);
  if(request.method!=="GET")return json({code:"read_only"},405);
  const path=new URL(request.url).pathname;

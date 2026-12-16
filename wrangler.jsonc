@@ -8,6 +8,10 @@
       {
         "name": "PAIR_DEVICES",
         "class_name": "PairDevice"
+      },
+      {
+        "name": "INVITE_DEVICES",
+        "class_name": "InviteDevice"
       }
     ]
   },
@@ -16,6 +20,12 @@
       "tag": "v1-pair",
       "new_sqlite_classes": [
         "PairDevice"
+      ]
+    },
+    {
+      "tag": "v2-invites",
+      "new_sqlite_classes": [
+        "InviteDevice"
       ]
     }
   ]

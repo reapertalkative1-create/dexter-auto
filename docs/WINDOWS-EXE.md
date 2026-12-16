@@ -1,12 +1,9 @@
-# DEXTER CONNECT — Windows x64
-Giải nén toàn bộ ZIP vào một thư mục. Nhấn đúp DEXTER-CONNECT.exe.
-Không cần cài Python, không cần CMD. Giao diện giữ nguyên hai nút Sao chép mã và Tạo mã mới.
-Website cố định: https://dexter-auto.finnhr.workers.dev/
+# DEXTER — Kết nối bằng mã từ web
+1. Mở https://dexter-auto.finnhr.workers.dev/ và chọn Windows hoặc VPS, nhấn Tạo mã kết nối.
+2. Mở DEXTER.exe (Windows) hoặc bash START-CONNECT.sh (Ubuntu, cần Python 3.10+). Dán mã và nhấn Kết nối. Không cần nhập URL, secret HEX 64 ký tự hoặc chạy SETUP.
+3. Giữ ứng dụng chạy. Web tự đọc trạng thái, CPU/RAM và độ trễ TCP. Mỗi mã dùng một lần, hết hạn 10 phút; phiên tối đa 24 giờ. Nếu đóng ứng dụng, tạo mã mới khi mở lại. Ngắt trên web thu hồi quyền agent ngay. Ngắt trên ứng dụng chỉ dừng gửi dữ liệu.
+4. Backend DEXTER gốc vẫn chạy riêng ở cổng 8765. Đây là giám sát chỉ đọc, không chứa hoặc mở từ xa chức năng Telegram, proxy hay SSH.
 
-Nếu máy đã được cấp quyền, EXE tự tạo mã khi mở. Nếu chưa được cấp quyền, chạy DEXTER-SETUP.exe một lần và nhập BACKEND_ENROLL_TOKEN từ Worker. Thông tin được mã hóa bằng Windows DPAPI theo tài khoản hiện tại. Không có secret nào nằm trong EXE hoặc GitHub. Không bỏ xác thực của Worker hiện tại.
+Cloudflare Workers: deploy từ main, npx wrangler@4 deploy. Migration v2-invites tạo binding INVITE_DEVICES. Không cần BACKEND_ENROLL_TOKEN cho luồng mới. API cũ vẫn tương thích, không công khai secret. Mỗi phiên mới được cách ly bằng mã ngẫu nhiên, token browser/agent riêng; có giới hạn tạo mã và thời hạn lưu. Không cần Tunnel. Nếu Cloudflare trả 403, kiểm tra Access/WAF, không vượt qua chính sách.
 
-Giữ backend DEXTER gốc chạy riêng trên máy. EXE này chỉ ghép nối và giám sát TCP, CPU/RAM, không chứa backend nghiệp vụ Telegram. Ubuntu vẫn dùng agent Python.
-
-Mã nguồn: https://github.com/reapertalkative1-create/dexter-auto
-Build thủ công trên Windows x64: python -m pip install -r requirements-build.txt; python scripts/build_windows.py
-EXE chưa được ký Authenticode; Windows SmartScreen có thể cảnh báo. Kiểm tra SHA256.txt và nguồn tải trước khi chạy.
+Windows: GitHub Actions Build DEXTER Windows EXE tạo DEXTER.exe duy nhất (không ký Authenticode), cùng hướng dẫn và SHA256 trong ZIP. Kiểm thử chạy dữ liệu giả, không chứng minh kết nối Cloudflare thật.

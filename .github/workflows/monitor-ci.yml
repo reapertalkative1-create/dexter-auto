@@ -16,9 +16,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: node --test cloudflare/worker.test.mjs cloudflare/pairing.test.mjs
+      - run: node --test cloudflare/worker.test.mjs cloudflare/pairing.test.mjs cloudflare/invite.test.mjs
       - run: python -m unittest discover -s monitor -v
-      - run: python -m py_compile monitor/agent_gui.py monitor/vault.py monitor/agent.py monitor/controller.py monitor/provision.py
+      - run: python -m py_compile monitor/agent_gui.py monitor/vault.py monitor/agent.py monitor/controller.py monitor/provision.py monitor/invite_gui.py monitor/invite_client.py monitor/invite_cli.py
       - name: GUI smoke test (Xvfb)
         if: runner.os == 'Linux'
         env:

@@ -2,7 +2,7 @@
 import sys
 import tkinter as tk
 from agent import DEFAULT_URL
-from agent_gui import App
+from invite_gui import App
 import psutil
 
 

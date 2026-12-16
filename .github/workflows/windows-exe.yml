@@ -26,7 +26,7 @@ jobs:
       - name: Smoke test frozen EXEs (offline)
         shell: pwsh
         run: |
-          foreach ($name in @("DEXTER-CONNECT.exe", "DEXTER-SETUP.exe")) {
+          foreach ($name in @("DEXTER.exe")) {
             $exe = Join-Path "$PWD/dist" $name
             if (-not (Test-Path $exe)) { throw "Missing $name" }
             $p = Start-Process -FilePath $exe -ArgumentList "--self-test" -PassThru
@@ -46,7 +46,7 @@ jobs:
           } | Set-Content -Encoding ascii dist/SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: DEXTER-CONNECT-WINDOWS-X64-FULL
+          name: DEXTER-WINDOWS-X64
           path: dist/
           if-no-files-found: error
           retention-days: 30

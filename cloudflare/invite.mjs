@@ -1,0 +1,104 @@
+// Isolated, read-only monitoring invites. No backend RPC.
+import {cleanMetrics} from "./pairing.mjs";
+const HEX=/^[a-f0-9]{64}$/, CODE=/^[a-f0-9]{32}$/;
+const random=n=>Array.from(crypto.getRandomValues(new Uint8Array(n)),x=>x.toString(16).padStart(2,"0")).join("");
+const hash=async x=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(x))),n=>n.toString(16).padStart(2,"0")).join("");
+const eq=(a,b)=>{if(typeof a!=="string"||typeof b!=="string"||a.length!==b.length)return false;let d=0;for(let i=0;i<a.length;i++)d|=a.charCodeAt(i)^b.charCodeAt(i);return d===0};
+const out=(body,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
+const err=(code,status)=>out({code},status);
+const bearer=req=>req.headers.get("Authorization")?.match(/^Bearer ([a-f0-9]{64})$/)?.[1]||"";
+async function body(req){
+ if(req.headers.get("Content-Type")?.split(";")[0]!=="application/json")throw Error("type");
+ const reader=req.body?.getReader();if(!reader)throw Error("body");
+ const chunks=[];let n=0;
+ try{for(;;){const {done,value}=await reader.read();if(done)break;n+=value.length;if(n>2048){await reader.cancel();throw Error("large")}chunks.push(value)}}finally{reader.releaseLock()}
+ const bytes=new Uint8Array(n);let p=0;for(const c of chunks){bytes.set(c,p);p+=c.length}return JSON.parse(new TextDecoder().decode(bytes));
+}
+export async function routeInvite(req,env){
+ const url=new URL(req.url),path=url.pathname;
+ const m=path.match(/^\/api\/invite\/(create|claim)$/)||path.match(/^\/api\/invite\/([a-f0-9]{64})\/(status|heartbeat|disconnect)$/);
+ if(!m)return err("not_found",404);
+ const action=m[2]||m[1],id=m[2]?m[1]:null;
+ if(req.method!==(action==="status"?"GET":"POST"))return err("method",405);
+ if(!env.INVITE_DEVICES)return err("not_configured",503);
+ if(["create","disconnect"].includes(action)&&req.headers.get("Origin")!==url.origin)return err("origin",403);
+ const stub=name=>env.INVITE_DEVICES.get(env.INVITE_DEVICES.idFromName(name));
+ const call=(name,act,data)=>stub(name).fetch(new Request("https://internal.invalid/"+act,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)}));
+ if(action==="create"||action==="claim"){
+   let b;try{b=await body(req)}catch{return err("bad_body",400)}
+   if(action==="create"){
+     if(!["windows","vps"].includes(b?.mode))return err("bad_mode",400);
+     const ip=req.headers.get("CF-Connecting-IP")||"unknown";
+     const local=await call("quota:"+await hash(ip),"quota",{limit:5,window:600000});
+     if(!local.ok)return err("rate_limit",429);
+     const global=await call("quota:global","quota",{limit:60,window:60000});
+     if(!global.ok)return err("rate_limit",429);
+     const code=random(16),browser=random(32),key=await hash(code);
+     const result=await call(key,"create",{browserHash:await hash(browser),mode:b.mode});
+     if(!result.ok)return err("create_failed",503);
+     const d=await result.json();
+     return out({code,id:key,browser_token:browser,expires_at:d.expires_at});
+   }
+   if(typeof b?.code!=="string"||!CODE.test(b.code))return err("bad_code",400);
+   // Bound unauthenticated claims before allocating per-code objects.
+   const ip=req.headers.get("CF-Connecting-IP")||"unknown";
+   const quota=await call("claim-quota:"+await hash(ip),"quota",{limit:20,window:600000});
+   if(!quota.ok)return err("rate_limit",429);
+   const key=await hash(b.code);
+   const result=await call(key,"claim",{mode:b.mode});
+   if(!result.ok)return result;
+   return out({...await result.json(),id:key});
+ }
+ const auth=bearer(req);if(!auth)return err("unauthorized",401);
+ let metrics=null;if(action==="heartbeat"){try{metrics=cleanMetrics(await body(req))}catch{}if(!metrics)return err("bad_metrics",400)}
+ return call(id,action,{authHash:await hash(auth),metrics});
+}
+export class InviteDevice{
+ constructor(ctx){this.storage=ctx.storage}
+ async alarm(){await this.storage.deleteAll()}
+ async fetch(req){
+  const action=new URL(req.url).pathname.slice(1),now=Date.now();
+  let b;try{b=await req.json()}catch{return err("bad_body",400)}
+  if(action==="quota"){
+   const r=await this.storage.transaction(async tx=>{
+    let s=await tx.get("quota");if(!s||now>=s.until)s={count:0,until:now+b.window};
+    if(s.count>=b.limit)return [false,s.until];
+    s.count++;await tx.put("quota",s);return [true,s.until];
+   });
+   if(r[0])await this.storage.setAlarm(r[1]+1000);
+   return r[0]?out({ok:true}):err("rate_limit",429);
+  }
+  if(action==="create"){
+   const r=await this.storage.transaction(async tx=>{
+    if(await tx.get("invite"))return null;
+    const s={mode:b.mode,browserHash:b.browserHash,agentHash:null,expires:now+600000,until:0,lastSeen:0,metrics:null};
+    await tx.put("invite",s);return s;
+   });
+   if(!r)return err("exists",409);
+   await this.storage.setAlarm(r.expires+1000);
+   return out({expires_at:r.expires});
+  }
+  const agent=action==="claim"?random(32):null,agentHash=agent?await hash(agent):null;
+  const r=await this.storage.transaction(async tx=>{
+   const s=await tx.get("invite");if(!s)return [404,{code:"invalid_or_expired"}];
+   if(action==="claim"){
+    if(s.agentHash||now>=s.expires||s.mode!==b.mode)return [401,{code:"invalid_or_expired"}];
+    s.agentHash=agentHash;s.until=now+86400000;await tx.put("invite",s);
+    return [200,{agent_token:agent,expires_at:s.until}];
+   }
+   if(action==="status"||action==="disconnect"){
+    if(!eq(s.browserHash,b.authHash)||now>=(s.until||s.expires))return [401,{code:"session_expired"}];
+    if(action==="disconnect"){await tx.delete("invite");return [200,{ok:true}]}
+    const connected=!!s.agentHash&&s.lastSeen>0&&now-s.lastSeen<90000;
+    return [200,{claimed:!!s.agentHash,connected,expires_at:s.until||s.expires,online:connected&&s.metrics?.online===true,cpu_percent:connected?s.metrics?.cpu_percent??null:null,ram_percent:connected?s.metrics?.ram_percent??null:null,latency_ms:connected?s.metrics?.latency_ms??null:null}];
+   }
+   if(action==="heartbeat"){
+    if(!s.agentHash||now>=s.until||!eq(s.agentHash,b.authHash))return [401,{code:"session_expired"}];
+    s.metrics=b.metrics;s.lastSeen=now;await tx.put("invite",s);return [200,{ok:true}];
+   }
+   return [404,{code:"not_found"}];
+  });
+  if(action==="claim"&&r[0]===200)await this.storage.setAlarm(r[1].expires_at+1000);
+  return out(r[1],r[0]);
+ }
+}

@@ -10,7 +10,7 @@ def main():
     if os.name != "nt" or platform.machine().lower() not in ("amd64", "x86_64"):
         raise SystemExit("Build on Windows x64.")
     root = Path(__file__).resolve().parents[1]
-    for name, source in (("DEXTER-CONNECT", "connect_entry.py"), ("DEXTER-SETUP", "setup_gui.py")):
+    for name, source in (("DEXTER", "connect_entry.py"),):
         subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
                         "--onefile", "--windowed", "--noupx", "--name", name,
                         "--distpath", str(root / "dist"), "--workpath", str(root / "build" / name),
