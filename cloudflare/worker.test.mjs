@@ -41,7 +41,7 @@ test('dashboard uses original workspace navigation and theme initialization',asy
  const page=await (await handle(req('/'),{})).text();
  assert.match(page,/class="shell"/);
  assert.match(page,/id="themeToggle"/);
- assert.equal((page.match(/<a[^>]*href="#[^"]+"[^>]*><span>/g)||[]).length>=8,true);
+ assert.equal((page.match(/<a[^>]*href="#[^"]+"[^>]*><svg class="dex-icon"/g)||[]).length,8);
  assert.ok(page.indexOf('/theme-init.js')<page.indexOf('/style.css'));
  assert.match(page,/Web online/);
  assert.equal((await handle(req('/api/session'),{})).status,404);
@@ -65,3 +65,5 @@ test('dashboard connection labels depend on real heartbeat, not on local service
  assert.equal(context.connectionView({connected:false,claimed:true}).label,'Mất kết nối thiết bị');
  assert.equal(context.connectionView({connected:false,claimed:false}).label,'Chờ ghép nối');
 });
+
+test('DEXTER vector brand and eight SVG navigation icons',async()=>{const page=await (await handle(req('/'),{})).text();const nav=page.match(/<nav[^>]*>[\s\S]*?<\/nav>/)[0];assert.match(page,/class="dex-brand-logo"/);assert.equal((nav.match(/<svg class="dex-icon"/g)||[]).length,8);assert.doesNotMatch(nav,/[⌘▦◎▣▤◇⚙]/);assert.match(page,/id="eyebrowText"/);const fav=await handle(req('/favicon.svg'),{});assert.equal(fav.status,200);assert.equal(fav.headers.get('content-type'),'image/svg+xml');});

@@ -36,6 +36,7 @@ export async function handle(request,env,fetcher=fetch){
  if(request.method!=="GET")return json({code:"read_only"},405);
  const path=new URL(request.url).pathname;
  if(path==="/")return reply(PAGE,200,"text/html; charset=utf-8");
+ if(path==="/favicon.svg")return reply("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><rect width=\"64\" height=\"64\" rx=\"14\" fill=\"#191916\"/><g fill=\"none\" stroke=\"#FB7631\" stroke-width=\"4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M18 12h-7l-5 40h7M46 12h7l-5 40h-7M21 23l10 9-12 9M34 43h11\"/></g></svg>",200,"image/svg+xml");
  if(path==="/style.css")return reply(CSS,200,"text/css; charset=utf-8");
  if(path==="/theme-init.js")return reply(INIT,200,"application/javascript; charset=utf-8");
  if(path==="/app.js")return reply(UI,200,"application/javascript; charset=utf-8");
