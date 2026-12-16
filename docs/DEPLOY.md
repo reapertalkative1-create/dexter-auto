@@ -16,3 +16,6 @@ Nút Tải backend Windows trỏ tới artifact đã build: https://github.com/r
 
 ## Trạng thái kết nối
 Windows và VPS có thể ghép nối đồng thời, độc lập. Kết nối online nghĩa là Cloudflare nhận heartbeat trong 90 giây; không phụ thuộc việc cổng 8765 đang mở. Nếu cổng đó chưa mở, web và EXE hiển thị riêng là chưa phát hiện dịch vụ nghiệp vụ. Điều này không kích hoạt backend nghiệp vụ, cũng không xác nhận chức năng Telegram hoạt động. Giữ thiết bị bật, có Internet và agent đang chạy; phiên tối đa 24 giờ như trước. Khi mất heartbeat hoặc hết phiên, trạng thái phản ánh đúng tình trạng, không giả lập online.
+
+## Multi-backend
+Trung tâm vận hành cho phép lưu tối đa 50 kết nối giám sát độc lập trong một trình duyệt. Tạo mã mới không thu hồi máy khác. Chọn Windows/VPS, đặt tên tùy chọn, tạo mã rồi nhập vào agent hiện có. Danh sách và quyền xem riêng được lưu trong localStorage của trình duyệt; không chia sẻ danh sách giữa máy/trình duyệt. Không sử dụng trên trình duyệt dùng chung. Phiên tối đa 24 giờ, mã 10 phút; giữ giới hạn tạo mã của Worker (5 mã/10 phút/IP). Xóa thiết bị thu hồi kết nối tương ứng. Không có API nghiệp vụ từ xa.
