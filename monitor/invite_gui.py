@@ -13,7 +13,7 @@ class App:
     def __init__(self,root,client=None):
         self.root=root; self.client=client or InviteClient(); self.events=queue.Queue()
         self.busy=False; self.connected=False; self.closed=False; self.timer=None
-        root.title("DEXTER / Connect");root.geometry("550x360");root.minsize(520,340);root.configure(bg=BG)
+        root.title("DEXTER / Connect");root.geometry("550x390");root.minsize(520,370);root.configure(bg=BG)
         outer=tk.Frame(root,bg=BG,padx=26,pady=22);outer.pack(fill="both",expand=True)
         def label(parent,text,fg=TEXT,bg=BG,font=("Segoe UI",10),**kw):
             return tk.Label(parent,text=text,fg=fg,bg=bg,font=font,justify="left",anchor="w",**kw)
@@ -68,7 +68,7 @@ class App:
             elif kind=="connect":
                 self.connected=True;self.entry.delete(0,"end");self.entry.configure(state="disabled");self.button.configure(text="Ngắt kết nối");self.status.configure(text="●  Đã ghép nối",fg=GREEN);self.ping()
             else:
-                self.status.configure(text="●  Đã kết nối · Backend "+("online" if data["online"] else "offline"),fg=GREEN if data["online"] else ACCENT)
+                self.status.configure(text="●  Kết nối online · "+("Dịch vụ cổng 8765 đang mở" if data["online"] else "Chưa phát hiện dịch vụ nghiệp vụ"),fg=GREEN)
                 self.metrics.configure(text=f"CPU {data['cpu_percent'] if data['cpu_percent'] is not None else '—'}%   RAM {data['ram_percent'] if data['ram_percent'] is not None else '—'}%   TCP {data['latency_ms'] if data['latency_ms'] is not None else '—'} ms")
                 self.timer=self.root.after(30000,self.ping)
         self.root.after(100,self.poll)

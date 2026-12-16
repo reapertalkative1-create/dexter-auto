@@ -37,3 +37,26 @@ test('origin, expiry, quota and isolation',async()=>{
  for(let i=0;i<3;i++)assert.equal((await call('create',{mode:'windows'})).status,200);
  assert.equal((await call('create',{mode:'windows'})).status,429);
 });
+
+test('Windows and VPS can be online together without a local service listener; disconnect remains truthful',async()=>{
+ const {call,stores}=setup();
+ const devices=[];
+ for(const mode of ['windows','vps']){
+  const c=await (await call('create',{mode})).json();
+  const a=await (await call('claim',{mode,code:c.code})).json();
+  assert.equal((await call(c.id+'/heartbeat',{online:false,cpu_percent:17,ram_percent:25},a.agent_token)).status,200);
+  devices.push({c,a});
+ }
+ for(const {c} of devices){
+  const data=await (await call(c.id+'/status',undefined,c.browser_token)).json();
+  assert.equal(data.connected,true);
+  assert.equal(data.online,false);
+  assert.equal(data.cpu_percent,17);
+ }
+ const {c:first}=devices[0],{c:second}=devices[1];
+ const state=stores.get(first.id).get('invite');
+ state.lastSeen=Date.now()-91000;
+ stores.get(first.id).set('invite',state);
+ assert.equal((await (await call(first.id+'/status',undefined,first.browser_token)).json()).connected,false);
+ assert.equal((await (await call(second.id+'/status',undefined,second.browser_token)).json()).connected,true);
+});

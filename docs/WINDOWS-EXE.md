@@ -7,3 +7,6 @@
 Cloudflare Workers: deploy từ main, npx wrangler@4 deploy. Migration v2-invites tạo binding INVITE_DEVICES. Không cần BACKEND_ENROLL_TOKEN cho luồng mới. API cũ vẫn tương thích, không công khai secret. Mỗi phiên mới được cách ly bằng mã ngẫu nhiên, token browser/agent riêng; có giới hạn tạo mã và thời hạn lưu. Không cần Tunnel. Nếu Cloudflare trả 403, kiểm tra Access/WAF, không vượt qua chính sách.
 
 Windows: GitHub Actions Build DEXTER Windows EXE tạo DEXTER.exe duy nhất (không ký Authenticode), cùng hướng dẫn và SHA256 trong ZIP. Kiểm thử chạy dữ liệu giả, không chứng minh kết nối Cloudflare thật.
+
+## Trạng thái kết nối
+Windows và VPS có thể ghép nối đồng thời, độc lập. Kết nối online nghĩa là Cloudflare nhận heartbeat trong 90 giây; không phụ thuộc việc cổng 8765 đang mở. Nếu cổng đó chưa mở, web và EXE hiển thị riêng là chưa phát hiện dịch vụ nghiệp vụ. Điều này không kích hoạt backend nghiệp vụ, cũng không xác nhận chức năng Telegram hoạt động. Giữ thiết bị bật, có Internet và agent đang chạy; phiên tối đa 24 giờ như trước. Khi mất heartbeat hoặc hết phiên, trạng thái phản ánh đúng tình trạng, không giả lập online.

@@ -13,3 +13,6 @@ Cloudflare Browser Integrity Check có thể từ chối User-Agent Python urlli
 
 ## Tải ứng dụng Windows từ web
 Nút Tải backend Windows trỏ tới artifact đã build: https://github.com/reapertalkative1-create/dexter-auto/actions/runs/49762602082/artifacts/16980219245. Artifact này hết hạn ngày 15/01/2027; GitHub có thể yêu cầu đăng nhập. Nếu hết hạn, xem https://github.com/reapertalkative1-create/dexter-auto/actions/workflows/windows-exe.yml để tải artifact của lượt build thành công mới nhất. Đây là ứng dụng kết nối giám sát, không phải toàn bộ backend nghiệp vụ.
+
+## Trạng thái kết nối
+Windows và VPS có thể ghép nối đồng thời, độc lập. Kết nối online nghĩa là Cloudflare nhận heartbeat trong 90 giây; không phụ thuộc việc cổng 8765 đang mở. Nếu cổng đó chưa mở, web và EXE hiển thị riêng là chưa phát hiện dịch vụ nghiệp vụ. Điều này không kích hoạt backend nghiệp vụ, cũng không xác nhận chức năng Telegram hoạt động. Giữ thiết bị bật, có Internet và agent đang chạy; phiên tối đa 24 giờ như trước. Khi mất heartbeat hoặc hết phiên, trạng thái phản ánh đúng tình trạng, không giả lập online.

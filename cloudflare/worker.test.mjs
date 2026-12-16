@@ -1,3 +1,4 @@
+import vm from "node:vm";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {handle,normalizeStatus,targetFor} from './worker.mjs';
@@ -49,3 +50,18 @@ test('dashboard uses original workspace navigation and theme initialization',asy
 test('paired dashboard contains connection form and no localhost redirects',async()=>{const html=await (await handle(req('/'),{})).text();const js=await (await handle(req('/app.js'),{})).text();assert.match(html,/id="pairForm"/);assert.doesNotMatch(html,/http:\/\/127\.0\.0\.1/);assert.doesNotMatch(js,/http:\/\/127\.0\.0\.1/);assert.equal((await handle(req('/api/pair/windows/status'),{})).status,503);});
 
 test('download verified Windows build in pairing panel with workflow fallback',async()=>{const page=await (await handle(req('/'),{})).text();assert.match(page,/Tải backend Windows/);assert.ok(page.includes('https://github.com/reapertalkative1-create/dexter-auto/actions/runs/49762602082/artifacts/16980219245'));assert.ok(page.includes('https://github.com/reapertalkative1-create/dexter-auto/actions/workflows/windows-exe.yml'));assert.match(page,/không bao gồm backend nghiệp vụ/);});
+
+test('dashboard connection labels depend on real heartbeat, not on local service port',async()=>{
+ const script=await (await handle(req('/app.js'),{})).text();
+ const start=script.indexOf('function connectionView(data){');
+ const end=script.indexOf('async function check(device){',start);
+ assert.ok(start>=0&&end>start);
+ const context=vm.createContext({});
+ vm.runInContext(script.slice(start,end),context);
+ const view=context.connectionView({connected:true,online:false,cpu_percent:11,ram_percent:42});
+ assert.equal(view.label,'Kết nối online');
+ assert.equal(view.cls,'is-online');
+ assert.match(view.detail,/chưa được phát hiện/);
+ assert.equal(context.connectionView({connected:false,claimed:true}).label,'Mất kết nối thiết bị');
+ assert.equal(context.connectionView({connected:false,claimed:false}).label,'Chờ ghép nối');
+});
