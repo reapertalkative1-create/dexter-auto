@@ -47,3 +47,5 @@ test('dashboard uses original workspace navigation and theme initialization',asy
 });
 
 test('paired dashboard contains connection form and no localhost redirects',async()=>{const html=await (await handle(req('/'),{})).text();const js=await (await handle(req('/app.js'),{})).text();assert.match(html,/id="pairForm"/);assert.doesNotMatch(html,/http:\/\/127\.0\.0\.1/);assert.doesNotMatch(js,/http:\/\/127\.0\.0\.1/);assert.equal((await handle(req('/api/pair/windows/status'),{})).status,503);});
+
+test('download verified Windows build in pairing panel with workflow fallback',async()=>{const page=await (await handle(req('/'),{})).text();assert.match(page,/Tải backend Windows/);assert.ok(page.includes('https://github.com/reapertalkative1-create/dexter-auto/actions/runs/49762602082/artifacts/16980219245'));assert.ok(page.includes('https://github.com/reapertalkative1-create/dexter-auto/actions/workflows/windows-exe.yml'));assert.match(page,/không bao gồm backend nghiệp vụ/);});

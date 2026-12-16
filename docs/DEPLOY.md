@@ -10,3 +10,6 @@ Windows: GitHub Actions Build DEXTER Windows EXE tạo DEXTER.exe duy nhất (kh
 
 ## Lỗi 403 từ workers.dev
 Cloudflare Browser Integrity Check có thể từ chối User-Agent Python urllib mặc định (1010). Client khai báo tên ứng dụng thật DEXTER-Connect theo https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-1xxx-errors/error-1010/. Không giả mạo trình duyệt, không vô hiệu hóa WAF. Nếu vẫn lỗi, xem CF-Ray trong thông báo và kiểm tra Access/Cloudflare logs. Không chia sẻ mã kết nối.
+
+## Tải ứng dụng Windows từ web
+Nút Tải backend Windows trỏ tới artifact đã build: https://github.com/reapertalkative1-create/dexter-auto/actions/runs/49762602082/artifacts/16980219245. Artifact này hết hạn ngày 15/01/2027; GitHub có thể yêu cầu đăng nhập. Nếu hết hạn, xem https://github.com/reapertalkative1-create/dexter-auto/actions/workflows/windows-exe.yml để tải artifact của lượt build thành công mới nhất. Đây là ứng dụng kết nối giám sát, không phải toàn bộ backend nghiệp vụ.
