@@ -41,7 +41,7 @@ test('dashboard uses original workspace navigation and theme initialization',asy
  const page=await (await handle(req('/'),{})).text();
  assert.match(page,/class="shell"/);
  assert.match(page,/id="themeToggle"/);
- assert.equal((page.match(/<a[^>]*href="#[^"]+"[^>]*><svg class="dex-icon"/g)||[]).length,8);
+ assert.equal((page.match(/<a[^>]*href="#[^"]+"[^>]*><svg class="dex-icon"/g)||[]).length,7);
  assert.ok(page.indexOf('/theme-init.js')<page.indexOf('/style.css'));
  assert.match(page,/Web online/);
  assert.equal((await handle(req('/api/session'),{})).status,404);
@@ -66,4 +66,6 @@ test('dashboard connection labels depend on real heartbeat, not on local service
  assert.equal(context.connectionView({connected:false,claimed:false}).label,'Chờ ghép nối');
 });
 
-test('DEXTER vector brand and eight SVG navigation icons',async()=>{const page=await (await handle(req('/'),{})).text();const nav=page.match(/<nav[^>]*>[\s\S]*?<\/nav>/)[0];assert.match(page,/class="dex-brand-logo"/);assert.equal((nav.match(/<svg class="dex-icon"/g)||[]).length,8);assert.doesNotMatch(nav,/[⌘▦◎▣▤◇⚙]/);assert.match(page,/id="eyebrowText"/);const fav=await handle(req('/favicon.svg'),{});assert.equal(fav.status,200);assert.equal(fav.headers.get('content-type'),'image/svg+xml');});
+test('DEXTER vector brand and seven SVG navigation icons',async()=>{const page=await (await handle(req('/'),{})).text();const nav=page.match(/<nav[^>]*>[\s\S]*?<\/nav>/)[0];assert.match(page,/class="dex-brand-logo"/);assert.equal((nav.match(/<svg class="dex-icon"/g)||[]).length,7);assert.doesNotMatch(nav,/[⌘▦◎▣▤◇⚙]/);assert.match(page,/id="eyebrowText"/);const fav=await handle(req('/favicon.svg'),{});assert.equal(fav.status,200);assert.equal(fav.headers.get('content-type'),'image/svg+xml');});
+
+test('Ubuntu VPS is merged into operations center',async()=>{const page=await (await handle(req('/'),{})).text();const js=await (await handle(req('/app.js'),{})).text();assert.doesNotMatch(page,/href="#vps-setup"/);assert.match(page,/id="vps-guide"/);assert.ok(page.indexOf('id="vps-guide"')>page.indexOf('data-page="support"'));assert.ok(page.indexOf('id="vps-guide"')<page.indexOf('data-page="settings"'));assert.ok(js.includes('raw==="vps-setup"?"support"'));});
