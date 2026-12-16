@@ -25,3 +25,6 @@ Không còn giới hạn cố định 24 giờ cho luồng mã từ web. Phiên 
 
 ## Workspace pages
 Forward is a manual draft using Telegram share URL. Connection logs are held only in the current web tab (500 entries). Network diagnostic measures the same-origin HTTPS Worker and existing device telemetry, not arbitrary proxy connections. Profile counts are optional: on Windows select the original DEXTER data directory in Connect; on VPS set DEXTER_PROFILE_DATA_DIR to the local original data directory before starting the agent. Only counts are transmitted. Original profile edits, Telegram login and proxy checks are not remotely enabled. The monitor does not start the original local service.
+
+## Administrative workspace
+In Quản lý Session select a claimed device and load its independent administrative records. Worker stores aliases and manual checklist tasks in its device Durable Object; no Telegram credentials or machine commands. Maximum 50 each; optimistic revision checks prevent lost updates. JSON backup/restore includes records only, excludes device tokens. Deleting a device deletes its workspace. FORWARD remains manual sharing, network diagnostic is same-origin HTTPS telemetry, logs are connection events. This is not a remote Telegram automation backend.
