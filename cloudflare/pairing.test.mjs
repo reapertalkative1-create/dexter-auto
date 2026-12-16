@@ -62,3 +62,26 @@ test('agent-created code, rotation without re-enrollment',async()=>{
  assert.equal((await call('redeem','',{code:next})).status,200);
  assert.equal((await call('status',session.session_token)).status,401);
 });
+
+test('100 complete pairing cycles in isolated mock storage',async t=>{
+ const {call}=setup();
+ const seen=new Set();
+ const hash=async s=>Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))).toString('hex');
+ let agent=null;
+ for(let i=0;i<100;i++){
+  await t.test('cycle '+(i+1),async()=>{
+   const code=Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('hex');
+   assert.ok(!seen.has(code));seen.add(code);
+   if(!agent){const r=await call('register',enrollment,{pair_hash:await hash(code)});assert.equal(r.status,200);agent=(await r.json()).agent_token;}
+   else assert.equal((await call('refresh',agent,{pair_hash:await hash(code)})).status,200);
+   assert.equal((await call('heartbeat',agent,{online:true,latency_ms:3,cpu_percent:i,ram_percent:42})).status,200);
+   const redeemed=await call('redeem','',{code});assert.equal(redeemed.status,200);
+   const session=(await redeemed.json()).session_token;
+   assert.equal((await call('redeem','',{code})).status,401);
+   const status=await (await call('status',session)).json();
+   assert.equal(status.online,true);assert.equal(status.cpu_percent,i);
+   assert.equal((await call('disconnect',session)).status,200);
+   assert.equal((await call('status',session)).status,401);
+  });
+ }
+});

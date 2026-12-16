@@ -1,142 +1,207 @@
-"""DEXTER CONNECT — native Windows UI; outbound telemetry only."""
-import os
+"""DEXTER CONNECT — a two-action, automatic native Windows monitor."""
+import math
 import queue
 import threading
 import time
 import tkinter as tk
-import urllib.error
-import webbrowser
-from agent import DEFAULT_URL, issue_code, measure, post
-import vault
+from agent import DEFAULT_URL
+from controller import Connector, ConnectError, retry_delay
 
-BG="#191916"; PANEL="#23231f"; LINE="#393831"; TEXT="#f0ece3"; MUTED="#a7a398"; ACCENT="#d99174"; GREEN="#91c9a3"
-FONT=("Segoe UI",10); MONO=("Consolas",12)
+BG = "#191916"
+PANEL = "#23231f"
+LINE = "#383731"
+TEXT = "#f0ece3"
+MUTED = "#aaa69a"
+ACCENT = "#d99174"
+GREEN = "#91c9a3"
+FONT = ("Segoe UI", 10)
+MONO = ("Consolas", 11)
+NEVER = float("inf")
 
 
 class App:
-    def __init__(self, root):
-        self.root=root
-        self.token=vault.load() or ""
-        self.code=""; self.expires=0; self.busy=False
-        self.events=queue.Queue()
-        self.stop=threading.Event()
-        root.title("DEXTER / Backend Connect")
-        root.geometry("620x640")
-        root.minsize(540,610)
+    def __init__(self, root, connector=None):
+        self.root = root
+        self.connector = connector or Connector()
+        self.events = queue.Queue()
+        self.closed = False
+        self.busy = False
+        self.code = ""
+        self.expires = 0
+        self.retry = 0
+        self.ping_retry = 0
+        self.next_code = time.monotonic()
+        self.next_ping = NEVER
+        self.warning = ""
+        root.title("DEXTER / Connect")
+        root.geometry("570x465")
+        root.minsize(520, 440)
         root.configure(bg=BG)
-        outer=tk.Frame(root,bg=BG,padx=26,pady=22)
-        outer.pack(fill="both",expand=True)
-        self.label(outer,"✳  DEXTER / CONNECT",fg=ACCENT,font=("Consolas",16,"bold")).pack(anchor="w")
-        self.label(outer,"Kết nối backend Windows",font=("Segoe UI",23,"bold")).pack(anchor="w",pady=(10,3))
-        self.label(outer,"Windows PC  •  HTTPS  •  Giám sát chỉ đọc",fg=MUTED).pack(anchor="w")
-        self.label(outer,DEFAULT_URL+"/",fg=ACCENT,font=MONO).pack(anchor="w",pady=(9,17))
-        card=tk.Frame(outer,bg=PANEL,highlightbackground=LINE,highlightthickness=1,padx=18,pady=16)
+
+        outer = tk.Frame(root, bg=BG, padx=26, pady=22)
+        outer.pack(fill="both", expand=True)
+        head = tk.Frame(outer, bg=BG)
+        head.pack(fill="x")
+        self.label(head, "✳  DEXTER / CONNECT", fg=ACCENT, font=("Consolas", 14, "bold")).pack(side="left")
+        self.label(head, "WINDOWS · HTTPS", fg=MUTED, font=("Consolas", 9)).pack(side="right")
+        self.label(outer, "Kết nối backend", font=("Segoe UI", 22, "bold")).pack(anchor="w", pady=(12, 3))
+        self.label(outer, "Tự tạo mã. Sao chép và dán vào website DEXTER.", fg=MUTED).pack(anchor="w")
+        self.label(outer, DEFAULT_URL + "/", fg=ACCENT, font=("Consolas", 10)).pack(anchor="w", pady=(7, 15))
+
+        card = tk.Frame(outer, bg=PANEL, padx=17, pady=15, highlightbackground=LINE, highlightthickness=1)
         card.pack(fill="x")
-        self.label(card,"MÃ GHÉP NỐI",bg=PANEL,fg=MUTED,font=MONO).pack(anchor="w")
-        self.code_text=tk.StringVar(value="—")
-        tk.Entry(card,textvariable=self.code_text,state="readonly",readonlybackground=PANEL,fg=TEXT,relief="flat",font=("Consolas",16,"bold"),width=34).pack(fill="x",pady=13)
-        self.countdown=self.label(card,"Chưa có mã",bg=PANEL,fg=MUTED)
-        self.countdown.pack(anchor="w")
-        row=tk.Frame(card,bg=PANEL);row.pack(fill="x",pady=(12,0))
-        self.copy_button=self.button(row,"Sao chép mã",self.copy,True);self.copy_button.pack(side="left",padx=(0,8))
-        self.new_button=self.button(row,"Tạo mã mới",self.start);self.new_button.pack(side="left")
-        self.button(row,"Mở web ↗",lambda:webbrowser.open(DEFAULT_URL+"/")).pack(side="right")
-        self.copy_button.config(state="disabled")
-        self.setup=tk.Frame(outer,bg=BG);self.setup.pack(fill="x",pady=(13,0))
-        self.label(self.setup,"THIẾT LẬP THIẾT BỊ (LẦN ĐẦU)",fg=MUTED,font=MONO).pack(anchor="w")
-        self.entry=tk.Entry(self.setup,show="•",bg=PANEL,fg=TEXT,insertbackground=TEXT,relief="flat",font=MONO)
-        self.entry.pack(fill="x",ipady=8,pady=6)
-        self.label(self.setup,"Nhập BACKEND_ENROLL_TOKEN đã lưu trong Cloudflare.",fg=MUTED).pack(anchor="w")
-        self.button(self.setup,"Đăng ký thiết bị",lambda:self.start(force=True),True).pack(anchor="w",pady=7)
-        self.status=self.label(outer,"●  Đang chờ kết nối",fg=ACCENT,font=("Segoe UI",11,"bold"))
-        self.status.pack(anchor="w",pady=(16,4))
-        self.detail=self.label(outer,"CPU —   RAM —   TCP —",fg=MUTED,font=MONO)
+        top = tk.Frame(card, bg=PANEL)
+        top.pack(fill="x")
+        self.label(top, "MÃ GHÉP NỐI", bg=PANEL, fg=MUTED, font=MONO).pack(side="left")
+        self.countdown = self.label(top, "Đang chuẩn bị", bg=PANEL, fg=ACCENT, font=("Consolas", 10))
+        self.countdown.pack(side="right")
+        self.code_text = tk.StringVar(value="—")
+        # Display formatted text, copy always uses the original 32 hexadecimal characters.
+        tk.Entry(card, textvariable=self.code_text, state="readonly", readonlybackground=PANEL,
+                 fg=TEXT, relief="flat", highlightthickness=0, font=("Consolas", 15, "bold"),
+                 justify="center", width=1).pack(fill="x", pady=15)
+        row = tk.Frame(card, bg=PANEL)
+        row.pack(fill="x")
+        row.columnconfigure(0, weight=1, uniform="actions")
+        row.columnconfigure(1, weight=1, uniform="actions")
+        self.copy_button = self.button(row, "Sao chép mã", self.copy, True)
+        self.copy_button.grid(row=0, column=0, sticky="ew", padx=(0, 5))
+        self.new_button = self.button(row, "Tạo mã mới", self.request_code)
+        self.new_button.grid(row=0, column=1, sticky="ew", padx=(5, 0))
+        self.copy_button.configure(state="disabled")
+
+        self.status = self.label(outer, "●  Đang khởi động…", fg=ACCENT, font=("Segoe UI", 10, "bold"), wraplength=490)
+        self.status.pack(fill="x", pady=(15, 5))
+        self.detail = self.label(outer, "CPU —   RAM —   TCP —", fg=MUTED, font=MONO)
         self.detail.pack(anchor="w")
-        self.label(outer,"Giữ cửa sổ chạy để gửi trạng thái. Backend DEXTER gốc chạy riêng.",fg=MUTED,wraplength=540).pack(anchor="w",pady=12)
-        self.label(outer,"Mã dùng một lần · 10 phút · Không yêu cầu key bản quyền",fg=MUTED).pack(anchor="w")
-        root.protocol("WM_DELETE_WINDOW",self.close)
-        root.after(150,self.poll)
-        threading.Thread(target=self.heartbeat,daemon=True).start()
-        if self.token:
-            self.setup.pack_forget()
-            root.after(250,self.start)
-        elif os.environ.get("DEXTER_ENROLL_TOKEN"):
-            root.after(250,self.start)
+        self.note = self.label(outer, "Mã dùng một lần · 10 phút · Giữ ứng dụng đang chạy", fg=MUTED, wraplength=490)
+        self.note.pack(fill="x", pady=(10, 0))
+        root.protocol("WM_DELETE_WINDOW", self.close)
+        root.after(50, self.poll)
 
-    def label(self,parent,text,fg=TEXT,bg=BG,font=FONT,**kw):
-        return tk.Label(parent,text=text,fg=fg,bg=bg,font=font,justify="left",anchor="w",**kw)
+    def label(self, parent, text, fg=TEXT, bg=BG, font=FONT, **kw):
+        return tk.Label(parent, text=text, fg=fg, bg=bg, font=font, anchor="w", justify="left", **kw)
 
-    def button(self,parent,text,command,primary=False):
-        return tk.Button(parent,text=text,command=command,bg=ACCENT if primary else PANEL,fg=BG if primary else TEXT,activebackground="#b77c65",activeforeground=BG,disabledforeground=MUTED,relief="flat",padx=12,pady=7,font=FONT,cursor="hand2")
+    def button(self, parent, text, command, primary=False):
+        return tk.Button(parent, text=text, command=command, font=("Segoe UI", 10, "bold"),
+                         bg=ACCENT if primary else "#30302b", fg=BG if primary else TEXT,
+                         activebackground="#ba7e65", activeforeground=BG, disabledforeground="#756c63",
+                         relief="flat", bd=0, pady=10, cursor="hand2")
 
-    def start(self,force=False):
-        if self.busy:return
-        saved="" if force else self.token
-        enrollment=self.entry.get().strip().lower() or os.environ.get("DEXTER_ENROLL_TOKEN","")
-        self.entry.delete(0,"end")
-        if not saved and not enrollment:
-            self.status.config(text="●  Cần đăng ký lần đầu",fg=ACCENT)
+    def request_code(self):
+        if self.busy:
             return
-        self.busy=True; self.new_button.config(state="disabled");self.copy_button.config(state="disabled")
-        self.status.config(text="●  Đang tạo mã…",fg=ACCENT)
-        def work():
-            try:
-                token,code,expires=issue_code(DEFAULT_URL,"windows",saved,enrollment)
-                warning=""
-                try:vault.save(token)
-                except (OSError,ValueError):warning=" · Không lưu được thiết bị"
-                self.events.put(("code",token,code,expires,warning))
-            except urllib.error.HTTPError as exc:
-                self.events.put(("error",exc.code,saved))
-            except (OSError,ValueError,KeyError) as exc:
-                self.events.put(("error",type(exc).__name__,saved))
-        threading.Thread(target=work,daemon=True).start()
+        self.retry = 0
+        self.next_code = time.monotonic()
+        self.next_ping = NEVER
 
-    def heartbeat(self):
-        while not self.stop.is_set():
-            token=self.token
-            if token and not self.busy:
-                try:
-                    data=measure();post(DEFAULT_URL,"windows","heartbeat",token,data)
-                    self.events.put(("metrics",token,data))
-                except (OSError,ValueError,KeyError) as exc:
-                    self.events.put(("network",token,getattr(exc,"code",None)))
-            self.stop.wait(10 if not token else 30)
+    def _begin(self, action):
+        if self.busy or self.closed:
+            return
+        self.busy = True
+        if action == "code":
+            self.code = ""
+            self.expires = 0
+            self.code_text.set("—")
+            self.status.configure(text="●  Đang tạo mã kết nối…", fg=ACCENT)
+            self.note.configure(text="Đang xác thực thiết bị với website.")
+        self.new_button.configure(state="disabled")
+        def run():
+            try:
+                result = self.connector.generate() if action == "code" else self.connector.heartbeat()
+                self.events.put((action, result, None))
+            except ConnectError as exc:
+                self.events.put((action, None, exc))
+            except Exception:
+                self.events.put((action, None, ConnectError("Ứng dụng gặp lỗi. Nhấn Tạo mã mới để thử lại.")))
+        threading.Thread(target=run, daemon=True).start()
+
+    def _handle(self, action, result, error):
+        self.busy = False
+        self.new_button.configure(state="normal")
+        now = time.monotonic()
+        if action == "code":
+            if error:
+                self.status.configure(text="●  " + str(error), fg=ACCENT)
+                self.retry += 1
+                self.next_code = now + retry_delay(self.retry) if error.retry else NEVER
+                self.note.configure(text=("Tự thử lại sau " + str(retry_delay(self.retry)) + " giây.") if error.retry else "Sau khi kiểm tra cấu hình, nhấn Tạo mã mới.")
+                self.next_ping = NEVER
+                return
+            self.code, self.expires, self.warning = result
+            self.code_text.set(" ".join(self.code[i:i+4] for i in range(0, len(self.code), 4)))
+            self.retry = 0
+            self.ping_retry = 0
+            self.next_code = NEVER
+            self.next_ping = now
+            self.status.configure(text="●  Mã đã sẵn sàng", fg=GREEN)
+            self.note.configure(text=self.warning or "Sao chép mã và dán vào website. Mã chỉ dùng một lần.")
+        elif error:
+            self.status.configure(text="●  " + str(error), fg=ACCENT)
+            if error.reset:
+                self.code = ""
+                self.expires = 0
+                self.code_text.set("—")
+                self.next_code = now
+                self.next_ping = NEVER
+            elif error.retry:
+                self.ping_retry += 1
+                self.next_ping = now + retry_delay(self.ping_retry)
+            else:
+                self.next_ping = NEVER
+            self.detail.configure(text="CPU —   RAM —   TCP —")
+        else:
+            self.ping_retry = 0
+            self.next_ping = now + 30
+            data = result
+            self.status.configure(text="●  Agent online · Backend " + ("online" if data["online"] else "offline"), fg=GREEN if data["online"] else ACCENT)
+            def value(key):
+                return data[key] if data[key] is not None else "—"
+            self.detail.configure(text=f"CPU {value('cpu_percent')}%   RAM {value('ram_percent')}%   TCP {value('latency_ms')} ms")
 
     def copy(self):
-        if self.code and time.time()*1000<self.expires:
-            self.root.clipboard_clear();self.root.clipboard_append(self.code)
-            self.status.config(text="●  Đã sao chép — dán mã trên web",fg=GREEN)
+        if self.code and time.time() * 1000 < self.expires:
+            try:
+                self.root.clipboard_clear()
+                self.root.clipboard_append(self.code)
+                self.note.configure(text="Đã sao chép mã. Dán vào mục Kết nối backend trên web.", fg=GREEN)
+            except tk.TclError:
+                self.note.configure(text="Không sao chép được. Chọn mã và sao chép thủ công.", fg=MUTED)
 
     def poll(self):
-        if self.stop.is_set():return
+        if self.closed:
+            return
         while True:
-            try:kind,*v=self.events.get_nowait()
-            except queue.Empty:break
-            if kind=="code":
-                self.token,self.code,self.expires,warning=v
-                self.busy=False;self.code_text.set(self.code);self.setup.pack_forget()
-                self.new_button.config(state="normal")
-                self.status.config(text="●  Mã đã sẵn sàng"+warning,fg=GREEN)
-            elif kind=="error":
-                reason,saved=v;self.busy=False;self.new_button.config(state="normal")
-                if saved and reason in (401,404):
-                    self.token="";self.code="";self.code_text.set("—")
-                    self.setup.pack(fill="x",pady=(10,0),before=self.status)
-                self.status.config(text=f"●  Không tạo được mã ({reason})",fg=ACCENT)
-            elif kind=="metrics" and v[0]==self.token and not self.busy:
-                data=v[1];self.status.config(text="●  Agent online · Backend "+("online" if data["online"] else "offline"),fg=GREEN if data["online"] else ACCENT)
-                self.detail.config(text="CPU "+str(data["cpu_percent"] if data["cpu_percent"] is not None else "—")+"%   RAM "+str(data["ram_percent"] if data["ram_percent"] is not None else "—")+"%   TCP "+str(data["latency_ms"] if data["latency_ms"] is not None else "—")+" ms")
-            elif kind=="network" and v[0]==self.token and not self.busy:
-                self.status.config(text="●  Mất kết nối — tự thử lại",fg=ACCENT)
-        remaining=max(0,int((self.expires-time.time()*1000)/1000))
-        self.countdown.config(text=f"Hết hạn sau {remaining//60:02d}:{remaining%60:02d}" if remaining else ("Mã đã hết hạn · Tạo mã mới" if self.code else "Chưa có mã"))
-        self.copy_button.config(state="normal" if remaining and not self.busy else "disabled")
-        self.root.after(250,self.poll)
+            try:
+                action, result, error = self.events.get_nowait()
+            except queue.Empty:
+                break
+            self._handle(action, result, error)
+        now = time.monotonic()
+        if not self.busy:
+            if self.next_code <= now:
+                self._begin("code")
+            elif self.next_ping <= now:
+                self._begin("ping")
+        remaining = max(0, math.ceil((self.expires - time.time() * 1000) / 1000))
+        if remaining:
+            label = f"Hết hạn {remaining // 60:02d}:{remaining % 60:02d}"
+        elif self.code:
+            label = "Đã hết hạn"
+        elif self.busy:
+            label = "Đang xử lý…"
+        else:
+            label = "Chưa có mã"
+        self.countdown.configure(text=label)
+        self.copy_button.configure(state="normal" if remaining and not self.busy else "disabled")
+        self.root.after(150, self.poll)
 
     def close(self):
-        self.stop.set();self.root.destroy()
+        self.closed = True
+        self.root.destroy()
 
 
-if __name__=="__main__":
-    root=tk.Tk();App(root);root.mainloop()
+if __name__ == "__main__":
+    window = tk.Tk()
+    App(window)
+    window.mainloop()

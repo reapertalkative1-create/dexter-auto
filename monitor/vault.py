@@ -1,4 +1,4 @@
-"""Windows current-user DPAPI storage; never store the enrollment secret."""
+"""Windows current-user DPAPI storage for explicitly provisioned credentials."""
 import ctypes
 from ctypes import wintypes
 import os
@@ -9,8 +9,10 @@ import tempfile
 TOKEN = re.compile(r"[a-f0-9]{64}\Z")
 
 
-def path():
-    return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "DEXTER" / "agent.dpapi"
+def path(kind="agent"):
+    if kind not in ("agent", "enrollment"):
+        raise ValueError("Invalid credential kind")
+    return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "DEXTER" / (kind + ".dpapi")
 
 
 class Blob(ctypes.Structure):
@@ -38,19 +40,19 @@ def crypt(data, encrypt):
         free(ctypes.cast(result.pbData, ctypes.c_void_p))
 
 
-def load():
+def load(kind="agent"):
     try:
-        data = crypt(path().read_bytes(), False).decode("ascii")
+        data = crypt(path(kind).read_bytes(), False).decode("ascii")
         return data if TOKEN.fullmatch(data) else ""
     except (OSError, UnicodeError, ValueError):
         return ""
 
 
-def save(token):
+def save(token, kind="agent"):
     if not TOKEN.fullmatch(token):
         raise ValueError("Invalid agent token")
     data = crypt(token.encode("ascii"), True)
-    target = path()
+    target = path(kind)
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, temp = tempfile.mkstemp(dir=target.parent)
     try:
@@ -60,3 +62,10 @@ def save(token):
     finally:
         if os.path.exists(temp):
             os.unlink(temp)
+
+
+def delete(kind="agent"):
+    try:
+        path(kind).unlink(missing_ok=True)
+    except OSError:
+        pass

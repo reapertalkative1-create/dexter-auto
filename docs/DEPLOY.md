@@ -12,7 +12,7 @@ Website công khai không có màn hình login; thông tin trạng thái thiết
 ## Windows / Ubuntu
 1. Chạy DEXTER gốc như thường lệ (DEXTER.exe hoặc start-ubuntu.sh). Không mở cổng 8765 ra Internet.
 2. Tải ZIP repo mới, giải nén. Windows nhấn START-CONNECT.bat; Ubuntu chạy bash START-CONNECT.sh. Python 3.10+ cần có. Nếu muốn CPU/RAM, cài psutil trong Python chạy agent (python -m pip install psutil).
-3. URL mặc định: https://dexter-auto.finnhr.workers.dev/. Windows mở giao diện DEXTER CONNECT (Tkinter, cần Python có Tcl/Tk). Chỉ nhập BACKEND_ENROLL_TOKEN lần đầu. Agent lưu token thiết bị qua Windows DPAPI theo tài khoản Windows; không lưu mã enrollment. Lần sau tự tạo mã mới. Nút Sao chép mã và Mở web giúp ghép nối nhanh. VPS vẫn dùng terminal, URL mặc định và mã enrollment từ biến môi trường hoặc nhập lúc khởi động. Mã ghép nối 32 ký tự được tạo trên thiết bị, chỉ gửi SHA-256 lên Worker lúc tạo mã.
+3. URL mặc định: https://dexter-auto.finnhr.workers.dev/. Giao diện Windows chỉ có Sao chép mã và Tạo mã mới. Nếu máy chưa có token thiết bị, cấu hình một lần bằng SETUP-CONNECT.bat: nhập secret Cloudflare (64 hex) vào trình thiết lập riêng. Nó được mã hóa bằng Windows DPAPI theo tài khoản hiện tại, không ghi vào source. Nếu đã đặt DEXTER_ENROLL_TOKEN trong môi trường hoặc có token thiết bị còn hiệu lực, bỏ qua bước này. Sau đó START-CONNECT.bat tự tạo mã và tự thử lại khi mất mạng. Không gửi secret hoặc mã lên GitHub. VPS vẫn dùng terminal, URL mặc định và biến DEXTER_ENROLL_TOKEN hoặc nhập một lần lúc chạy. Mã ghép nối được tạo trên máy, chỉ gửi hash khi tạo mã.
 4. Trên web Tổng quan chọn đúng Windows/VPS, dán mã, nhấn Kết nối backend. Mã dùng một lần, hết hạn 10 phút. Phiên browser lưu trong tab, hết hạn sau 24h. Khi hết phiên hoặc mất tab, Windows nhấn Tạo mã mới. Tạo mã mới thay mã chờ trước đó; khi mã mới được dùng, phiên web cũ bị thu hồi. VPS khởi động lại agent để nhận mã mới.
 5. Giữ agent đang chạy; heartbeat 30 giây, offline sau 90 giây không nhận. Mất mạng agent tự thử lại. Ngắt ghép nối thu hồi phiên trên server.
 
@@ -23,3 +23,9 @@ node --test cloudflare/*.test.mjs
 python -m unittest discover -s monitor -v
 
 Triển khai Cloudflare và kiểm thử Windows/VPS thật cần thực hiện trong tài khoản và máy của người dùng. Không tuyên bố các API Telegram đã chuyển lên web.
+
+## Xử lý lỗi 403
+403 ở bước đăng ký không phải mã hết hạn: Worker hiện trả 401 cho secret sai, còn 403 có thể đến từ Cloudflare Access/WAF hoặc cấu hình triển khai. Kiểm tra đúng URL, bản deploy mới, Events/Access trong Cloudflare. Không tắt bảo vệ chung hoặc cố vượt qua chính sách. Nếu thiếu secret, cấu hình BACKEND_ENROLL_TOKEN trên Worker và chạy SETUP-CONNECT.bat một lần. Không lưu khóa vào GitHub.
+
+## Kiểm thử lặp
+GitHub Actions chạy 100 chu kỳ tạo mã / ghép nối / thu hồi qua storage giả lập và 100 chu kỳ controller trên mỗi OS. Kiểm thử GUI chạy trên Ubuntu Xvfb bằng backend giả. Không kết nối tài khoản Telegram, không gửi 100 yêu cầu vào Worker đang sử dụng.

@@ -18,4 +18,9 @@ jobs:
           python-version: '3.12'
       - run: node --test cloudflare/worker.test.mjs cloudflare/pairing.test.mjs
       - run: python -m unittest discover -s monitor -v
-      - run: python -m py_compile monitor/agent_gui.py monitor/vault.py monitor/agent.py
+      - run: python -m py_compile monitor/agent_gui.py monitor/vault.py monitor/agent.py monitor/controller.py monitor/provision.py
+      - name: GUI smoke test (Xvfb)
+        if: runner.os == 'Linux'
+        env:
+          DEXTER_GUI_TEST: '1'
+        run: xvfb-run -a python -m unittest discover -s monitor -p test_gui.py -v
