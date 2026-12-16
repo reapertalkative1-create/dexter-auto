@@ -1,0 +1,6 @@
+{
+  "name": "dexter-auto",
+  "main": "cloudflare/worker.mjs",
+  "compatibility_date": "2026-12-16",
+  "workers_dev": true
+}

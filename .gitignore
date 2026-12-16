@@ -1,0 +1,12 @@
+.env
+.env.*
+.dev.vars*
+node_modules/
+.wrangler/
+__pycache__/
+*.pyc
+data/
+*.session*
+*.db
+*.sqlite*
+secrets.json
