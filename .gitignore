@@ -10,3 +10,7 @@ data/
 *.db
 *.sqlite*
 secrets.json
+
+dist/
+build/
+*.spec

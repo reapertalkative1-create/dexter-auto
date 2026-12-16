@@ -84,7 +84,7 @@ class Connector:
                     self._reset()
             enrollment = self.enroll()
             if not enrollment:
-                raise ConnectError("Chưa cấp quyền lần đầu. Chạy SETUP-CONNECT.bat một lần.")
+                raise ConnectError("Chưa cấp quyền lần đầu. Chạy DEXTER-SETUP.exe hoặc SETUP-CONNECT.bat một lần.")
             token, code, expiry = self.issue(self.url, self.mode, enrollment=enrollment)
             self.token = token
             warning = ""

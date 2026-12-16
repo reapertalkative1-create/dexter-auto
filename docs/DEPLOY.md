@@ -29,3 +29,6 @@ Triển khai Cloudflare và kiểm thử Windows/VPS thật cần thực hiện 
 
 ## Kiểm thử lặp
 GitHub Actions chạy 100 chu kỳ tạo mã / ghép nối / thu hồi qua storage giả lập và 100 chu kỳ controller trên mỗi OS. Kiểm thử GUI chạy trên Ubuntu Xvfb bằng backend giả. Không kết nối tài khoản Telegram, không gửi 100 yêu cầu vào Worker đang sử dụng.
+
+## Bản EXE Windows
+Xem [WINDOWS-EXE.md](WINDOWS-EXE.md). Workflow Build DEXTER Windows EXE đóng gói và kiểm tra file thực thi, không chứa secret.
