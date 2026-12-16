@@ -3,7 +3,7 @@ import re
 import json
 import urllib.request
 import urllib.error
-from agent import DEFAULT_URL, NoRedirect, measure
+from agent import DEFAULT_URL, NoRedirect, measure, CLIENT_USER_AGENT
 
 
 def normalize_code(value):
@@ -21,7 +21,7 @@ class InviteClient:
         self.device = self.token = ""
 
     def _post(self, path, payload, token=""):
-        headers = {"Content-Type":"application/json"}
+        headers = {"Content-Type":"application/json", "Accept":"application/json", "User-Agent":CLIENT_USER_AGENT}
         if token:
             headers["Authorization"] = "Bearer " + token
         req = urllib.request.Request(DEFAULT_URL+"/api/invite/"+path,
@@ -51,7 +51,16 @@ class InviteClient:
 def explain(exc):
     if isinstance(exc,urllib.error.HTTPError):
         if exc.code in (401,404):return "Mã hoặc phiên đã hết hạn. Tạo mã mới trên web."
-        if exc.code==403:return "Cloudflare từ chối kết nối. Kiểm tra Access/WAF."
+        if exc.code==403:
+            headers = exc.headers or {}
+            ray = headers.get("CF-Ray", "")
+            ray = ray if re.fullmatch(r"[a-fA-F0-9]+(?:-[A-Za-z0-9]+)?", ray) else ""
+            hint = "Cloudflare từ chối kết nối (403)."
+            if headers.get("cf-mitigated", "").lower() == "challenge":
+                hint += " Yêu cầu xác minh trình duyệt; kiểm tra chính sách Cloudflare."
+            else:
+                hint += " Kiểm tra Access/WAF."
+            return hint + (" Ray ID: " + ray if ray else "")
         if exc.code==429:return "Thao tác quá nhanh. Thử lại sau."
         if exc.code>=500:return "Máy chủ chưa sẵn sàng. Thử lại sau."
     if isinstance(exc,ValueError):return str(exc)

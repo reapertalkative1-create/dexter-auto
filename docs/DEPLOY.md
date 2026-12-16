@@ -7,3 +7,6 @@
 Cloudflare Workers: deploy từ main, npx wrangler@4 deploy. Migration v2-invites tạo binding INVITE_DEVICES. Không cần BACKEND_ENROLL_TOKEN cho luồng mới. API cũ vẫn tương thích, không công khai secret. Mỗi phiên mới được cách ly bằng mã ngẫu nhiên, token browser/agent riêng; có giới hạn tạo mã và thời hạn lưu. Không cần Tunnel. Nếu Cloudflare trả 403, kiểm tra Access/WAF, không vượt qua chính sách.
 
 Windows: GitHub Actions Build DEXTER Windows EXE tạo DEXTER.exe duy nhất (không ký Authenticode), cùng hướng dẫn và SHA256 trong ZIP. Kiểm thử chạy dữ liệu giả, không chứng minh kết nối Cloudflare thật.
+
+## Lỗi 403 từ workers.dev
+Cloudflare Browser Integrity Check có thể từ chối User-Agent Python urllib mặc định (1010). Client khai báo tên ứng dụng thật DEXTER-Connect theo https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-1xxx-errors/error-1010/. Không giả mạo trình duyệt, không vô hiệu hóa WAF. Nếu vẫn lỗi, xem CF-Ray trong thông báo và kiểm tra Access/Cloudflare logs. Không chia sẻ mã kết nối.

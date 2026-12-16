@@ -14,6 +14,7 @@ import urllib.request
 
 
 DEFAULT_URL = "https://dexter-auto.finnhr.workers.dev"
+CLIENT_USER_AGENT = "DEXTER-Connect/1.0 (+https://github.com/reapertalkative1-create/dexter-auto)"
 
 
 def validate_url(value):
@@ -30,7 +31,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def post(base, mode, action, auth, data=None):
     req = urllib.request.Request(f"{base}/api/pair/{mode}/{action}", data=json.dumps(data or {}).encode(), method="POST",
-                                 headers={"Content-Type": "application/json", "Authorization": "Bearer " + auth})
+                                 headers={"Content-Type": "application/json", "Accept": "application/json", "User-Agent": CLIENT_USER_AGENT, "Authorization": "Bearer " + auth})
     with urllib.request.build_opener(NoRedirect()).open(req, timeout=12) as res:
         return json.loads(res.read(8192))
 

@@ -1,5 +1,8 @@
 import unittest
-from invite_client import InviteClient, normalize_code
+from unittest.mock import patch, MagicMock
+import urllib.error
+from agent import CLIENT_USER_AGENT
+from invite_client import InviteClient, normalize_code, explain
 
 
 class InviteClientTests(unittest.TestCase):
@@ -20,3 +23,26 @@ class InviteClientTests(unittest.TestCase):
     def test_validation(self):
         for code in ("", "a"*31, "g"*32):
             with self.assertRaises(ValueError):normalize_code(code)
+
+    def test_http_identifies_real_application(self):
+        with patch("invite_client.urllib.request.build_opener") as build:
+            response = MagicMock()
+            response.__enter__.return_value.read.return_value = b'{"ok":true}'
+            build.return_value.open.return_value = response
+            client = InviteClient()
+            self.assertEqual(client._post("claim", {"code":"a"*32,"mode":"windows"}), {"ok":True})
+            req = build.return_value.open.call_args.args[0]
+            self.assertEqual(req.get_header("User-agent"), CLIENT_USER_AGENT)
+            self.assertEqual(req.get_header("Accept"), "application/json")
+            self.assertIsNone(req.get_header("Authorization"))
+            client._post("a"*64+"/heartbeat", {"online":True}, "b"*64)
+            req = build.return_value.open.call_args.args[0]
+            self.assertEqual(req.get_header("User-agent"), CLIENT_USER_AGENT)
+            self.assertEqual(req.get_header("Authorization"), "Bearer "+"b"*64)
+
+    def test_403_reports_safe_ray(self):
+        exc=urllib.error.HTTPError("https://example.test",403,"Forbidden",{"CF-Ray":"ab123-SIN","cf-mitigated":"challenge"},None)
+        self.assertIn("ab123-SIN",explain(exc))
+        self.assertIn("xác minh",explain(exc))
+        exc=urllib.error.HTTPError("https://example.test",403,"Forbidden",{"CF-Ray":"invalid token"},None)
+        self.assertNotIn("invalid token",explain(exc))
