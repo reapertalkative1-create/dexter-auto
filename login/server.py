@@ -4,7 +4,7 @@ import json
 import os
 import re
 import secrets
-import sys
+import time
 import tkinter as tk
 import webbrowser
 from pathlib import Path
@@ -12,7 +12,7 @@ from backend import Backend
 
 PORT=18769
 
-async def serve(home):
+async def serve(home, start_login=False):
     from tkinter import messagebox
     key=secrets.token_hex(32)
     host=f"127.0.0.1:{PORT}"
@@ -22,6 +22,19 @@ async def serve(home):
     html=html.replace("<script>",f'<script nonce="{nonce}">').replace("<style>",f'<style nonce="{nonce}">').replace("__DEXTER_KEY__",key)
     backend=None
     job=None
+    def submit(action="add", slot=0):
+        nonlocal job
+        if backend.busy:
+            for child in root.winfo_children():
+                if isinstance(child,tk.Toplevel) and child.winfo_viewable():
+                    child.lift()
+                    child.focus_force()
+            return False
+        backend.busy=True
+        backend.note="Đang xử lý… Kiểm tra cửa sổ DEXTER nếu cần xác nhận."
+        job=asyncio.create_task(backend.command(action,slot))
+        return True
+
     async def request(reader,writer):
         nonlocal job
         code, data, mime = 403, b"{}", "application/json"
@@ -39,27 +52,36 @@ async def serve(home):
                     elif method=="POST" and headers.get("origin")==origin:
                         match=re.fullmatch(r"/(login|check|stop|logout)/([1-9]|[1-4][0-9]|50)",path)
                         if path=="/add" or match:
-                            if backend.busy:
-                                code=409
-                            else:
-                                backend.busy=True
-                                backend.note="Đang xử lý… Kiểm tra cửa sổ DEXTER nếu cần xác nhận."
-                                job=asyncio.create_task(backend.command(*((match[1],int(match[2])) if match else ("add",0))))
-                                code=202
+                            args=(match[1],int(match[2])) if match else ("add",0)
+                            code=202 if submit(*args) else 409
         except Exception:
             code=400
         try:
             writer.write((f"HTTP/1.1 {code} Response\r\nConnection: close\r\nContent-Type: {mime}; charset=utf-8\r\n"
-                f"Content-Length: {len(data)}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n"
+                f"Content-Length: {len(data)}\r\nCache-Control: no-store\r\nReferrer-Policy: same-origin\r\n"
                 "X-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: same-origin\r\n"
                 f"Content-Security-Policy: default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n\r\n").encode()+data)
             await writer.drain()
         finally:
             writer.close()
+    marker=home/"telegram"/"active"
+    signal=home/"telegram"/"login.request"
     try:
         server=await asyncio.start_server(request,"127.0.0.1",PORT,limit=8192)
     except OSError:
-        messagebox.showinfo("DEXTER","Backend đang chạy hoặc cổng 18769 đang bận. Dùng nút Mở danh sách trong cửa sổ DEXTER đã chạy.")
+        if marker.is_file() and marker.stat().st_size==32:
+            if start_login:
+                temp=signal.with_suffix("."+secrets.token_hex(8))
+                temp.write_bytes(marker.read_bytes())
+                temp.replace(signal)
+                for _ in range(60):
+                    await asyncio.sleep(.05)
+                    if not signal.exists():
+                        return
+            elif time.time()-marker.stat().st_mtime<15:
+                webbrowser.open(origin)
+                return
+        messagebox.showinfo("DEXTER","Cổng 18769 đang bận. Hãy đóng DEXTER cũ và chạy lại MO-SESSION.cmd.")
         return
     backend=Backend(home/"telegram")
     root=tk.Tk()
@@ -67,6 +89,9 @@ async def serve(home):
     root.configure(bg="#191916",padx=24,pady=24)
     tk.Label(root,text="DEXTER   /   TELEGRAM",fg="#e49c75",bg="#191916",font=("Consolas",15,"bold")).pack(anchor="w")
     tk.Label(root,text="Backend đang chạy · Có thể đóng tab trình duyệt",bg="#191916",fg="#f3efe8",pady=14).pack()
+    tk.Button(root,text="Đăng nhập Telegram",bg="#e49c75",fg="#191916",command=submit).pack(fill="x",pady=4)
+    progress=tk.Label(root,text="",wraplength=380,bg="#191916",fg="#f3efe8")
+    progress.pack(pady=6)
     tk.Button(root,text="Mở danh sách tài khoản",bg="#e49c75",fg="#191916",command=lambda:webbrowser.open(origin)).pack(fill="x")
     closing=False
     def close():
@@ -76,9 +101,14 @@ async def serve(home):
         elif messagebox.askyesno("DEXTER","Dừng backend và ngắt kết nối? Các phiên đã lưu sẽ được giữ lại."):
             closing=True
     root.protocol("WM_DELETE_WINDOW",close)
+    pulse=marker
+    instance=secrets.token_hex(16).encode()
+    pulse.write_bytes(instance)
+    signal.unlink(missing_ok=True)
     webbrowser.open(origin)
+    if start_login:
+        submit()
     try:
-        pulse=home/"telegram"/"active"
         last=0
         while not closing:
             now=asyncio.get_running_loop().time()
@@ -88,6 +118,11 @@ async def serve(home):
                 for item in backend.snapshot()["accounts"]:
                     if item["state"]=="unknown":
                         backend.registry.state(item["slot"],"unknown")
+            if signal.is_file():
+                if signal.read_bytes()==instance:
+                    submit()
+                signal.unlink(missing_ok=True)
+            progress.configure(text=backend.note)
             root.update()
             await asyncio.sleep(.05)
     finally:

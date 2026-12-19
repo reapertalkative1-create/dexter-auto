@@ -46,6 +46,7 @@ class Backend:
         self.busy = False
         self.note = ""
         self.credentials = None
+        self.reset_config = False
 
     def snapshot(self):
         rows = self.registry.rows()
@@ -89,6 +90,7 @@ class Backend:
                 registry.remove(slot)
                 return "Đã đăng xuất."
             if action=="login" and not await asyncio.wait_for(client.is_user_authorized(),20):
+                self.note="Đang tạo QR · Quét mã trong cửa sổ DEXTER bằng Telegram trên điện thoại."
                 message = await authorize(client, f"DEXTER · Phiên {slot:02d}")
                 if message:
                     cancelled = True
@@ -107,7 +109,10 @@ class Backend:
         except errors.PasswordHashInvalidError:
             return "Mật khẩu xác minh hai bước chưa đúng."
         except errors.ApiIdInvalidError:
-            return "API ID hoặc API Hash không hợp lệ."
+            self.credentials=None
+            self.reset_config=True
+            cancelled=True
+            return "API ID hoặc API Hash không hợp lệ. Nhấn Đăng nhập Telegram để nhập lại."
         except (errors.UnauthorizedError,errors.SessionRevokedError,errors.SessionExpiredError):
             registry.state(slot,"reauth")
             return "Phiên hết hiệu lực. Hãy đăng nhập lại."
@@ -144,12 +149,18 @@ class Backend:
                 self.note="Đã hủy đăng xuất."
                 return
             if action!="stop" and not self.credentials:
-                self.credentials=config(self.registry.folder,"DEXTER · Telegram")
+                self.note="Nhập API ID và API Hash trong cửa sổ DEXTER trên máy backend."
+                self.credentials=await config(self.registry.folder,"DEXTER · Telegram",self.reset_config)
                 if not self.credentials:
                     self.note="Đã hủy thiết lập."
                     return
+            self.note="Đang kết nối tới Telegram…"
             self.note=await self.perform(action,slot,self.credentials)
-        except Exception:
-            self.note="Không thể hoàn tất. Kiểm tra cấu hình và quyền truy cập dữ liệu."
+        except sqlite3.Error:
+            self.note="Phiên đang bận. Đóng bản DEXTER khác đang dùng cùng phiên rồi thử lại."
+        except ImportError:
+            self.note="Thiếu thư viện đăng nhập. Hãy chạy lại bộ cài DEXTER mới."
+        except Exception as exc:
+            self.note=f"Không hoàn tất được thao tác ({type(exc).__name__}). Kiểm tra cấu hình và quyền truy cập thư mục DEXTER."
         finally:
             self.busy=False

@@ -20,7 +20,7 @@ await new Promise(r=>server.listen(0,"127.0.0.1",r));
 const browser=await chromium.launch();
 mkdirSync("qa-results",{recursive:true});
 try{
- const page=await browser.newPage({viewport:{width:1200,height:700}});
+ const page=await browser.newPage({reducedMotion:"reduce",viewport:{width:1200,height:700}});
  page.setDefaultTimeout(5000);
  await page.goto("http://127.0.0.1:"+server.address().port);
  for(let i=1;i<=3;i++){
@@ -34,7 +34,7 @@ try{
  await page.reload();
  await second.getByText("Kết nối",{exact:true}).waitFor();
  await page.setViewportSize({width:390,height:844});
- await page.screenshot({path:"qa-results/backend-mobile.png",fullPage:true});
+ await page.screenshot({path:"qa-results/backend-mobile.png",fullPage:true,animations:"disabled"});
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  await second.getByText("Kết nối",{exact:true}).click();
  await second.getByText("Check Live").click();

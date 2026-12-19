@@ -35,6 +35,24 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("403 Response",await send("POST","/check/51",header+"Origin: "+self.address+"\r\n"))
                 self.assertIn("202 Response",await send("POST","/check/1",header+"Origin: "+self.address+"\r\n"))
                 await asyncio.sleep(.1)
+                from unittest.mock import AsyncMock
+                pending=asyncio.Event()
+                async def settings(*args):
+                    await pending.wait()
+                    return None
+                with patch("telegram_ui.config",AsyncMock(side_effect=settings)) as cfg:
+                    await server.serve(Path(d),start_login=True)
+                    await asyncio.sleep(.15)
+                    cfg.assert_awaited_once()
+                    snapshot=await send(path="/accounts",headers=header)
+                    self.assertIn('"busy": true',snapshot)
+                    self.assertIn("409 Response",await send("POST","/add",header+"Origin: "+self.address+"\r\n"))
+                    pending.set()
+                    await asyncio.sleep(.12)
+                    self.assertIn('"busy": false',await send(path="/accounts",headers=header))
+                    self.assertIn("202 Response",await send("POST","/add",header+"Origin: "+self.address+"\r\n"))
+                    await asyncio.sleep(.12)
+                    self.assertEqual(cfg.await_count,2)
                 self.quit_backend()
                 await asyncio.wait_for(task,2)
             finally:

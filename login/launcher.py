@@ -54,6 +54,16 @@ if __name__ == "__main__":
             sys.path.insert(0,str(Path(__file__).resolve().parent))
         import server
         try:
-            asyncio.run(server.serve(HOME))
+            login=bool(sys.argv[1:])
+            if login:
+                import tkinter as tk
+                dialog=tk.Tk()
+                dialog.withdraw()
+                dialog.attributes("-topmost",True)
+                accepted=messagebox.askokcancel("DEXTER","Bạn vừa yêu cầu đăng nhập Telegram trên máy này?",parent=dialog)
+                dialog.destroy()
+                if not accepted:
+                    sys.exit(0)
+            asyncio.run(server.serve(HOME,start_login=login))
         except Exception:
             messagebox.showerror("DEXTER","Không khởi động được backend. Kiểm tra bộ cài và thư mục dữ liệu.")

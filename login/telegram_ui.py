@@ -8,32 +8,85 @@ import time
 from tkinter import messagebox, simpledialog
 import tkinter as tk
 
-def config(folder, title):
+def front(view):
+    view.deiconify()
+    view.lift()
+    view.attributes("-topmost",True)
+    view.after(120,lambda: view.focus_force() if view.winfo_exists() else None)
+
+
+async def prompt(title, fields, remember=False):
+    # Let the main Tk pump and asyncio continue handling requests during input.
+    window=tk.Toplevel()
+    window.title(title)
+    window.resizable(False,False)
+    body=tk.Frame(window,padx=22,pady=18)
+    body.pack()
+    entries=[]
+    for label,mask in fields:
+        tk.Label(body,text=label,anchor="w").pack(fill="x",pady=(6,3))
+        entry=tk.Entry(body,width=42,show="*" if mask else "")
+        entry.pack(ipady=5)
+        entries.append(entry)
+    save=tk.BooleanVar(master=window,value=False)
+    if remember:
+        tk.Checkbutton(body,text="Lưu cấu hình trên máy này",variable=save).pack(anchor="w",pady=6)
+    error=tk.Label(body,text="",fg="#b43124")
+    error.pack()
+    result=None
+    def done(event=None):
+        nonlocal result
+        values=[entry.get() for entry in entries]
+        if remember:
+            values=[value.strip() for value in values]
+            if not re.fullmatch("[0-9]{1,10}",values[0]) or not 0<int(values[0])<=2147483647:
+                error.configure(text="Kiểm tra API ID (chỉ gồm chữ số).")
+                return
+            if not re.fullmatch("[a-fA-F0-9]{32}",values[1]):
+                error.configure(text="API Hash phải có 32 ký tự hex.")
+                return
+        if not all(values):
+            error.configure(text="Hãy nhập đủ thông tin.")
+            return
+        result=(values,save.get())
+        window.destroy()
+    tk.Button(body,text="Tiếp tục",command=done).pack(fill="x",ipady=4)
+    tk.Button(body,text="Hủy",command=window.destroy).pack(fill="x",pady=(6,0))
+    window.bind("<Return>",done)
+    window.bind("<Escape>",lambda event: window.destroy())
+    front(window)
+    window.after(180,entries[0].focus_set)
+    while window.winfo_exists():
+        await asyncio.sleep(.08)
+    return result
+
+
+async def config(folder, title, reset=False):
     path = folder / "app.cfg"
-    if path.exists():
-        data = path.read_bytes()
-        if os.name == "nt":
-            from vault import crypt
-            data = crypt(data, False)
-        number, key = data.decode("ascii").split()
-        return int(number), key
-    number = simpledialog.askinteger(title, "API ID của ứng dụng Telegram tại my.telegram.org/apps", minvalue=1, maxvalue=2147483647)
-    if not number:
+    if path.exists() and not reset:
+        try:
+            data=path.read_bytes()
+            if os.name=="nt":
+                from vault import crypt
+                data=crypt(data,False)
+            number,key=data.decode("ascii").split()
+            if re.fullmatch("[0-9a-fA-F]{32}",key) and 0<int(number)<=2147483647:
+                return int(number),key
+        except (OSError,ValueError):
+            pass
+    response=await prompt(title,[("API ID · my.telegram.org/apps",False),("API Hash",True)],True)
+    if not response:
         return
-    key = simpledialog.askstring(title, "API Hash của ứng dụng (32 ký tự)", show="*")
-    if not key:
-        return
-    if not re.fullmatch("[0-9a-fA-F]{32}", key.strip()):
-        raise ValueError("API Hash không hợp lệ.")
-    key = key.strip()
-    if messagebox.askyesno(title, "Lưu API ID và API Hash trên máy này để dùng lần sau?"):
-        data = f"{number} {key}".encode("ascii")
-        if os.name == "nt":
+    (number,key),save=response
+    if save:
+        data=f"{number} {key}".encode("ascii")
+        if os.name=="nt":
             from vault import crypt
-            data = crypt(data, True)
-        with path.open("xb") as stream:
-            stream.write(data)
-    return number, key
+            data=crypt(data,True)
+        tmp=path.with_suffix(".tmp")
+        tmp.write_bytes(data)
+        tmp.replace(path)
+    return int(number),key
 
 
 async def authorize(client, title):
@@ -55,10 +108,10 @@ async def authorize(client, title):
                 image.put("black", to=(x*6, y*6, x*6+6, y*6+6))
     tk.Label(view, image=image).pack()
     tk.Label(view, text="Chỉ quét mã của bạn. Đóng cửa sổ để hủy.", pady=12).pack()
+    front(view)
     waiting = asyncio.create_task(qr.wait())
     try:
         while not waiting.done():
-            view.update()
             if not view.winfo_exists():
                 waiting.cancel()
                 with suppress(asyncio.CancelledError):
@@ -70,10 +123,10 @@ async def authorize(client, title):
         return "Mã QR đã hết hạn. Nhấn Đăng nhập Telegram để tạo mã mới."
     except errors.SessionPasswordNeededError:
         view.withdraw()
-        password = simpledialog.askstring(title, "Mật khẩu xác minh hai bước Telegram", show="*")
-        if not password:
+        answer = await prompt(title,[("Mật khẩu xác minh hai bước Telegram",True)])
+        if not answer:
             return "Đã hủy xác minh hai bước."
-        await asyncio.wait_for(client.sign_in(password=password), 25)
+        await asyncio.wait_for(client.sign_in(password=answer[0][0]), 25)
     finally:
         if view.winfo_exists():
             view.destroy()

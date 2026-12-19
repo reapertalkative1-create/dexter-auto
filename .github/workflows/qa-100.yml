@@ -59,7 +59,9 @@ jobs:
       - run: npm install --no-save --package-lock=false playwright@1.51.1
       - run: npx playwright install --with-deps chromium
       - if: matrix.shard == 0 && matrix.viewport == 'desktop'
-        run: node scripts/local-manager.mjs && node qa/accounts.mjs
+        run: sudo apt-get install -y python3-tk
+      - if: matrix.shard == 0 && matrix.viewport == 'desktop'
+        run: node scripts/local-manager.mjs && node qa/accounts.mjs && node qa/loopback.mjs
       - run: node qa/browser.mjs ${{ matrix.shard }} ${{ matrix.viewport }}
       - uses: actions/upload-artifact@v4
         if: always()

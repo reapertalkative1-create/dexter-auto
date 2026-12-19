@@ -18,3 +18,8 @@ Phiên và danh sách SQLite nằm trong %LOCALAPPDATA%/DexterLogin/telegram tr�
 
 ## Xem từ web đã ghép nối
 Triển khai Worker mới từ source với npx wrangler@4 deploy trong tài khoản được phép. Nếu muốn xem tên và trạng thái từ xa, mở windows/DEXTER.exe trên cùng máy backend, bật Chia sẻ tên, @username và trạng thái rồi ghép mã. Ubuntu có thể chạy DEXTER_SHARE_ACCOUNTS=1 bash START-CONNECT.sh. Tùy chọn mặc định tắt. Thông tin chia sẻ gồm tên, username, số thứ tự, trạng thái, thời điểm kiểm tra. Worker lưu bản cập nhật gần nhất và chỉ hiển thị cho trình duyệt ghép nối khi máy còn kết nối. Tắt chia sẻ và chờ lần cập nhật tiếp theo để xóa danh sách khỏi bản ghi kết nối. Không gửi tệp phiên hay mã đăng nhập. Thao tác quản lý thực hiện trên máy chạy backend. Nút trên web chỉ mở backend cài ở chính máy đang duyệt.
+
+## Khi nhấn Đăng nhập Telegram
+- Đóng cửa sổ backend cũ, giải nén bản cập nhật và chạy MO-SESSION.cmd. Giữ nguyên thư mục dữ liệu cũ.
+- Trên web, cho phép mở DEXTER rồi xác nhận yêu cầu do chính bạn khởi tạo. Nếu trình duyệt không mở ứng dụng, bấm Đăng nhập Telegram trực tiếp trong cửa sổ DEXTER trên máy.
+- Lần đầu nhập thông tin ứng dụng tại cửa sổ trên máy. Quét mã QR bằng Telegram. Nếu đã có tab cũ, nhấn Ctrl+R sau khi cập nhật backend.
