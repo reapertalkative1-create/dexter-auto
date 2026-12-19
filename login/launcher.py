@@ -39,9 +39,16 @@ def browser():
 
 
 def install():
-    browser()
     HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
-    shutil.copyfile(__file__, APP)
+    frozen = getattr(sys, "frozen", False)
+    if frozen:
+        target = HOME / "DexterLogin.exe"
+        if Path(sys.executable).resolve() != target.resolve():
+            shutil.copyfile(sys.executable, target)
+    else:
+        shutil.copyfile(__file__, APP)
+        shutil.copyfile(Path(__file__).with_name("telegram_ui.py"), HOME / "telegram_ui.py")
+        shutil.copyfile(Path(__file__).parent.parent / "monitor/vault.py", HOME / "vault.py")
     if WINDOWS:
         import winreg
         key = r"Software\Classes\dexter-login"
@@ -52,7 +59,7 @@ def install():
             winreg.SetValueEx(reg, "", 0, winreg.REG_SZ, "URL:DEXTER Login")
             winreg.SetValueEx(reg, "URL Protocol", 0, winreg.REG_SZ, "")
             with winreg.CreateKey(reg, r"shell\open\command") as command:
-                winreg.SetValueEx(command, "", 0, winreg.REG_SZ, f'"{exe}" -I "{APP}" "%1"')
+                winreg.SetValueEx(command, "", 0, winreg.REG_SZ, f'"{target}" "%1"' if frozen else f'"{exe}" -I "{APP}" "%1"')
     else:
         desktop = HOME.parent / "applications" / "dexter-login.desktop"
         desktop.parent.mkdir(parents=True, exist_ok=True)
@@ -80,6 +87,14 @@ if __name__ == "__main__":
     elif len(sys.argv) == 2:
         from tkinter import messagebox
         try:
-            launch(sys.argv[1], messagebox.askokcancel)
+            if sys.argv[1].startswith("dexter-login://open/"):
+                launch(sys.argv[1], messagebox.askokcancel)
+            else:
+                if not WINDOWS:
+                    os.umask(0o077)
+                if not getattr(sys,"frozen",False):
+                    sys.path.insert(0,str(Path(__file__).resolve().parent))
+                import telegram_ui
+                telegram_ui.execute(sys.argv[1], HOME)
         except (ValueError, RuntimeError, OSError) as exc:
             messagebox.showerror("DEXTER", str(exc))

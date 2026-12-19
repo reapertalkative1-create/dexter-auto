@@ -1,21 +1,15 @@
-# DEXTER · Mở nhiều phiên Telegram Web
+# DEXTER · Đăng nhập và Check Live Telegram
 
-## Windows
+1. Giải nén gói vào một thư mục. Windows chạy MO-SESSION.cmd. Ubuntu Desktop cần Python 3.10+, python3-venv, python3-tk và xdg-utils, chạy bash install-login.sh trong source rồi mở DEXTER-SESSION.html. Nếu dùng mã nguồn GitHub, chạy node scripts/local-manager.mjs trong thư mục mã nguồn để tạo HTML và chạy bộ cài tương ứng. Bản source cần Python với Tk và Internet để cài thư viện. Windows có thể dùng bản DexterLogin.exe chưa ký đi kèm gói thay cho Python.
+2. Chọn số phiên, bấm Đăng nhập Telegram và xác nhận mở DEXTER. Lần đầu cần API ID và API Hash của ứng dụng tại https://my.telegram.org/apps. Nhập trực tiếp trong cửa sổ trên máy. Nếu chọn lưu, Windows sử dụng DPAPI, Ubuntu lưu tệp app.cfg trong thư mục riêng của người dùng. Để đặt lại API, đóng ứng dụng rồi di chuyển app.cfg ra ngoài thư mục telegram.
+3. Trên Telegram điện thoại chọn Cài đặt → Thiết bị → Liên kết thiết bị. Quét QR vừa yêu cầu trên máy cá nhân. Nếu tài khoản có xác minh hai bước, nhập mật khẩu trong cửa sổ DEXTER. Không gửi ảnh QR, mật khẩu hoặc tệp phiên cho người khác.
+4. Chọn đúng số phiên và bấm Check Live. Xác nhận thao tác. Cửa sổ DEXTER hiển thị LIVE và giờ kiểm tra nếu Telegram trả về chính tài khoản đã đăng nhập. Đây là trạng thái xác thực tại thời điểm kiểm tra, không kiểm tra hạn chế nhắn tin hoặc trạng thái online của người khác. Lỗi mạng không được coi là phiên đã chết.
+5. Đăng xuất từng phiên khi không dùng nữa. Nếu không thể đăng xuất từ DEXTER, kiểm tra trong mục Thiết bị của Telegram. Phiên nằm trong %LOCALAPPDATA%/DexterLogin/telegram hoặc ~/.local/share/DexterLogin/telegram. Tệp phiên có quyền truy cập tài khoản. Chỉ sử dụng trên máy cá nhân. Không chia sẻ thư mục này.
 
-1. Giải nén toàn bộ gói vào thư mục cố định. Cần Python 3.10 trở lên có Tk và Microsoft Edge hoặc Google Chrome.
-2. Chạy source/INSTALL-LOGIN.cmd một lần bằng tài khoản Windows đang dùng. Trình cài đăng ký liên kết dexter-login cho người dùng hiện tại.
-3. Mở source/DEXTER-SESSION.html trong Edge hoặc Chrome. Bản cục bộ dùng được độc lập với Cloudflare và DEXTER.exe. Nếu tự tải mã từ GitHub, chạy node scripts/local-manager.mjs từ thư mục mã nguồn để tạo tệp HTML.
-4. Thêm một bí danh cho mỗi tài khoản. Chọn các ô bên trái rồi bấm Mở Telegram. Xác nhận mở ứng dụng và số cửa sổ. Tối đa 6 cửa sổ mỗi lượt. Khi thiết lập lần đầu, có thể mở lần lượt để dễ phân biệt tài khoản.
-5. Xác nhận từng tài khoản trong Telegram Web. Chỉ quét mã trên trang web.telegram.org. Lần sau hãy chọn lại đúng các bí danh để mở các phiên còn hiệu lực. DEXTER không kiểm tra trạng thái đăng nhập bên trong Telegram.
+## Các cửa sổ Web cũ
 
-## Ubuntu Desktop
+Có thể mở cùng lúc tối đa 6 cửa sổ trên Edge hoặc Chrome. Phiên trình duyệt và phiên QR của DEXTER độc lập. Check Live chỉ kiểm tra phiên QR đã đăng nhập từ DEXTER trên máy đang dùng. Nếu cần xem danh sách Web cũ, dùng cùng trình duyệt và đường dẫn tệp HTML hoặc chọn đúng thiết bị trên web. Các hồ sơ và tác vụ cũ vẫn được lưu, giao diện quản trị cũ đã gỡ.
 
-Cần Python 3, python3-tk, xdg-utils, Chrome hoặc Edge và môi trường đồ họa. Trong thư mục source chạy bash install-login.sh rồi mở DEXTER-SESSION.html. Không hỗ trợ máy chủ chỉ có dòng lệnh hoặc điện thoại để mở nhiều cửa sổ riêng biệt.
+## Cài đặt và gỡ
 
-## Lưu trữ
-
-Bản HTML và bản Cloudflare có danh sách riêng. Nếu dùng web đã triển khai, ghép thiết bị rồi chọn Tải dữ liệu. Telegram luôn mở trên máy đang duyệt web. Danh sách cục bộ phụ thuộc trình duyệt và đường dẫn tệp. Sao lưu JSON trước khi đổi thư mục hoặc xóa dữ liệu trình duyệt. JSON chỉ có bí danh và công việc. Chỉ phục hồi tệp bạn tin cậy vì ID cũ sẽ nối lại với hồ sơ trình duyệt cũ trong cùng không gian.
-
-Mỗi hồ sơ dùng dữ liệu trình duyệt riêng dưới %LOCALAPPDATA%\\DexterLogin hoặc ~/.local/share/DexterLogin. Đổi tên giữ nguyên phiên. Xóa bí danh, gỡ trình mở hoặc ngắt kết nối thiết bị không đăng xuất Telegram. Hãy đăng xuất trong Telegram trước khi xóa hồ sơ hoặc bàn giao máy. Không chia sẻ thư mục trình duyệt.
-
-Để gỡ đăng ký trên Windows, xóa khóa HKEY_CURRENT_USER\\Software\\Classes\\dexter-login do trình cài tạo. Trên Ubuntu, gỡ tệp ~/.local/share/applications/dexter-login.desktop. Có thể gỡ riêng launcher.py sau khi gỡ đăng ký.
+Trình cài đặt đăng ký giao thức dexter-login cho người dùng hiện tại. Chỉ chấp nhận yêu cầu do chính bạn vừa thực hiện. Nếu nâng cấp, chạy lại INSTALL-LOGIN.cmd để thay phiên bản trước. Để gỡ đăng ký, xóa riêng khóa HKEY_CURRENT_USER/Software/Classes/dexter-login hoặc tệp ~/.local/share/applications/dexter-login.desktop sau khi đăng xuất. Trên Ubuntu bỏ phần mềm trong ~/.local/share/DexterLogin sau khi kiểm tra dữ liệu cần giữ.

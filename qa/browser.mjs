@@ -47,38 +47,23 @@ try{
    await card.getByRole("button",{name:"Đổi tên"}).click();await page.locator("#dexDialogInput").fill("Windows Edited");await click("#dexDialogSubmit");await waitText("#fleetList","Windows Edited");await dismiss();mark("custom-rename");
    await fill("fleetSearch","Ubuntu");assert.equal(await page.locator("#fleetList .fleet-card").count(),1);await fill("fleetSearch","");await page.locator("#fleetFilter").selectOption("windows");assert.equal(await page.locator("#fleetList .fleet-card").count(),1);await page.locator("#fleetFilter").selectOption("all");mark("filters");
    await nav("manager");await waitText("#profileSummary","Hồ sơ: 2");
-   await page.locator("#adminDevice").selectOption({label:"Windows Edited · Windows"});await click("#adminLoad");await waitText("#adminNotice","Đã tải");
-   await fill("adminProfileName","QA Profile");await click("#adminProfileForm button");await waitText("#adminProfiles","QA Profile");
-   await fill("adminTaskName","QA Task");await click("#adminTaskForm button");await waitText("#adminTasks","QA Task");
-   await page.locator("#adminTasks").getByRole("button",{name:"Hoàn thành",exact:true}).click();await waitText("#adminTasks p","Hoàn thành");await dismiss();
-   const action=async (root,name)=>page.locator(root).getByRole("button",{name,exact:true}).click();
-   for(const [root,label] of [["#adminProfiles","Edited Profile"],["#adminTasks","Edited Task"]]){
-    await action(root,"Đổi tên");await fill("dexDialogInput",label);await click("#dexDialogSubmit");await waitText(root+" strong",label);await dismiss();
+   assert.equal(await page.locator("#adminTasks,#adminProfileForm").count(),0);
+   await page.locator("#teleSlot").selectOption("2");
+   for(const [id,action] of [["teleLogin","login"],["teleCheck","check"],["teleLogout","logout"]]){
+    assert.ok(await page.locator("#"+id).isVisible());
+    assert.equal(await page.evaluate(action=>teleURI(action,slot.value),action),"dexter-login://"+action+"/2");
    }
-   await action("#adminProfiles","Lưu trữ");await waitText("#adminProfiles p","Đã lưu trữ");await dismiss();
-   await action("#adminProfiles","Khôi phục");await waitText("#adminProfiles p","Đang quản lý");await dismiss();
-   await action("#adminTasks","Mở lại");await waitText("#adminTasks p","Chưa hoàn thành");await dismiss();
-   mark("rename-archive-reopen");
-   const download=page.waitForEvent("download");await click("#adminExport");const file=await download;assert.equal(file.suggestedFilename(),"DEXTER-workspace-backup.json");
-   const buffer=readFileSync(await file.path()),backup=JSON.parse(buffer);
-   assert.deepEqual(Object.keys(backup).sort(),["profiles","tasks","version"]);
-   assert.equal(backup.profiles[0].label,"Edited Profile");assert.equal(backup.tasks[0].state,"pending");
-   for(const root of ["#adminProfiles","#adminTasks"]){
-    await action(root,"Xóa");await click("#dexDialogSubmit");await waitText(root,"Chưa có mục nào");await dismiss();
-   }
-   await page.locator("#adminFile").setInputFiles({name:"backup.json",mimeType:"application/json",buffer});
-   await click("#dexDialogSubmit");await waitText("#adminProfiles","Edited Profile");await waitText("#adminTasks","Edited Task");await dismiss();
-   await click("#adminLoad");await waitText("#adminTasks","Edited Task");mark("admin-crud-backup-restore");
-   await fill("adminProfileName","Hỗ trợ khách hàng");await click("#adminProfileForm button");await waitText("#adminProfiles","Hỗ trợ khách hàng");await dismiss();
-   await page.locator("#ssAll").check();
-   assert.equal(await page.locator("#adminProfiles input:checked").count(),2);
+   await page.locator("#webSessions input").nth(0).check();
+   await page.locator("#webSessions input").nth(1).check();
+   assert.equal(await page.locator("#webSessions input:checked").count(),2);
    assert.equal(await page.locator("#ssOpen").isEnabled(),true);
-   const link=await page.evaluate(()=>loginLink(adminId,[...choices]));
+   const link=await page.evaluate(()=>loginLink(source.value,chosen()));
    assert.match(link,/^dexter-login:\/\/open\/[0-9a-f]{64}\/[0-9a-f]{32},[0-9a-f]{32}$/);
    if(!shard&&!i)await page.locator('[data-page="manager"]').screenshot({path:"qa-results/manager-"+(mobile?"mobile":"desktop")+".png"});
-   await fill("ssSearch","Hỗ trợ");assert.equal(await page.locator("#adminProfiles input:checked").count(),1);
-   await page.locator("#ssFilter").selectOption("archived");assert.equal(await page.locator("#ssOpen").isDisabled(),true);
-   mark("multi-select-no-launch");
+   await page.locator("#webSource").selectOption({label:"Windows Edited"});
+   await waitText("#webNotice","chưa có phiên");
+   assert.equal(await page.locator("#ssOpen").isDisabled(),true);
+   mark("telegram-controls-no-live-account");
    await nav("forward");await fill("forwardLink","https://t.me/example_channel/123");await fill("forwardText","QA draft");await page.locator("#forwardConsent").check();assert.ok((await page.locator("#forwardOpen").getAttribute("href")).startsWith("https://t.me/share/url?"));mark("manual-draft-no-send");
    await nav("network-diagnostic");await click("#networkCheck");await waitText("#networkResult","Phản hồi thành công");mark("https-diagnostic");
    await nav("terminal");await waitText("#eventLog","Kết nối online");const logDownload=page.waitForEvent("download");await click("#exportLogs");assert.equal((await logDownload).suggestedFilename(),"DEXTER-connection-log.txt");await click("#clearLogs");await click("#dexDialogSubmit");await waitText("#eventLog","Chưa có sự kiện");mark("logs-export-clear");
