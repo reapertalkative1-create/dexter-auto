@@ -198,7 +198,7 @@ class LoginJobs:
         self.finished={}
         self.slots=set()
 
-    def start(self, identity, method="qr"):
+    def start(self, identity, method="qr", *, confirm=False):
         from copy import copy
         if identity in self.tasks or self.finished.get(identity,{}).get("ok"):
             return False
@@ -211,6 +211,7 @@ class LoginJobs:
         view.credentials=None
         view.reset_config=False
         view.reserved=slot
+        view.confirming=confirm
         view.method=method
         view.tag="Số điện thoại" if method=="phone" else "QR"
         view.note="Đang mở cửa sổ "+view.tag+"…"
@@ -220,15 +221,34 @@ class LoginJobs:
         self.tasks[identity]=asyncio.create_task(self.run(identity,view))
         return True
 
+    def phase(self,identity):
+        view=self.views.get(identity)
+        if view:
+            return "confirm" if view.confirming else "running"
+        result=self.finished.get(identity)
+        if not result:
+            return "missing"
+        return "success" if result["ok"] else "stopped"
+
     async def run(self,identity,view):
         try:
+            if view.confirming:
+                from telegram_ui import confirm_desktop
+                view.note="Chờ xác nhận trên máy này."
+                if not await confirm_desktop(view.method):
+                    view.note="Đã hủy yêu cầu đăng nhập từ web."
+                    return
+                view.confirming=False
             await view.command("add",view.reserved)
+        except Exception:
+            view.note="Không mở được cửa sổ đăng nhập. Mở lại DEXTER Login."
         finally:
             n=view.reserved
             self.tasks.pop(identity,None)
             self.views.pop(identity,None)
             self.slots.discard(n)
             ok=n in self.owner.clients
+            self.owner.note=view.note
             self.finished[identity]={"busy":False,"note":view.note,"ok":ok}
             if len(self.finished)>100:
                 self.finished.pop(next(iter(self.finished)))

@@ -164,3 +164,33 @@ async def authorize_phone(client, title):
         return "Mã xác nhận chưa đúng. Vui lòng thử lại."
     except errors.PhoneCodeExpiredError:
         return "Mã xác nhận đã hết hạn. Vui lòng đăng nhập lại."
+
+
+async def confirm_desktop(method):
+    """Confirm on this computer without blocking the loopback server."""
+    view = tk.Toplevel()
+    view.title("DEXTER Login · Xác nhận")
+    view.resizable(False,False)
+    mode = "quét mã QR" if method == "qr" else "nhập số điện thoại"
+    tk.Label(view,text="Bạn vừa chọn "+mode+" trên DEXTER?",font=("Segoe UI",11,"bold"),
+             padx=18,pady=14).pack()
+    tk.Label(view,text="Chỉ tiếp tục nếu chính bạn yêu cầu đăng nhập trên máy này.").pack(padx=16)
+    accepted = False
+
+    def accept():
+        nonlocal accepted
+        accepted = True
+        view.destroy()
+
+    tk.Button(view,text="Tiếp tục",command=accept,bg="#e49c75",fg="#191916").pack(fill="x",padx=16,pady=(16,4))
+    tk.Button(view,text="Hủy",command=view.destroy).pack(fill="x",padx=16,pady=(0,16))
+    view.bind("<Escape>",lambda event:view.destroy())
+    front(view)
+    try:
+        deadline = asyncio.get_running_loop().time()+60
+        while view.winfo_exists() and asyncio.get_running_loop().time()<deadline:
+            await asyncio.sleep(.08)
+        return accepted
+    finally:
+        if view.winfo_exists():
+            view.destroy()

@@ -11,6 +11,35 @@ from pathlib import Path
 from backend import Backend, LoginJobs
 
 PORT=18769
+WEB_ORIGIN="https://dexter-auto.finnhr.workers.dev"
+
+
+def desktop_request(verb, path, headers, backend, logins):
+    """Only request a native confirmation or read an opaque request's phase."""
+    if headers.get("origin") != WEB_ORIGIN:
+        return 403, {}, ""
+    start = re.fullmatch(r"/desktop/start/(qr|phone)/([a-f0-9]{32})", path)
+    status = re.fullmatch(r"/desktop/status/([a-f0-9]{32})", path)
+    if not (start or status):
+        return 403, {}, ""
+    required = "POST" if start else "GET"
+    cors = (f"Access-Control-Allow-Origin: {WEB_ORIGIN}\r\n"
+            f"Access-Control-Allow-Methods: {required}\r\n"
+            "Access-Control-Allow-Headers: X-Dexter-Desktop\r\n"
+            "Vary: Origin\r\n")
+    if verb == "OPTIONS" and headers.get("access-control-request-method") == required:
+        if headers.get("access-control-request-private-network") == "true":
+            cors += "Access-Control-Allow-Private-Network: true\r\n"
+        return 204, {}, cors
+    if verb != required or headers.get("x-dexter-desktop") != "1":
+        return 403, {}, ""
+    if start:
+        if (backend.busy or logins.tasks or start[2] in logins.finished
+                or not logins.start(start[2], start[1], confirm=True)):
+            return 409, {"phase":"busy"}, cors
+        return 202, {"phase":"confirm"}, cors
+    return 200, {"phase":logins.phase(status[1])}, cors
+
 
 async def serve(home, start_login=False, login_id="", method="qr"):
     from tkinter import messagebox
@@ -37,13 +66,17 @@ async def serve(home, start_login=False, login_id="", method="qr"):
 
     async def request(reader,writer):
         nonlocal job
+        cors = ""
         code, data, mime = 403, b"{}", "application/json"
         try:
             raw=await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"),3)
             lines=raw.decode("ascii").split("\r\n")
             method,path,_=lines[0].split()
             headers={k.lower():v.strip() for k,v in (l.split(":",1) for l in lines[1:] if ":" in l)}
-            if headers.get("host")==host and headers.get("sec-fetch-site","none") in ("none","same-origin"):
+            if headers.get("host")==host and path.startswith("/desktop/"):
+                code, payload, cors = desktop_request(method,path,headers,backend,logins)
+                data = b"" if code==204 else json.dumps(payload).encode()
+            elif headers.get("host")==host and headers.get("sec-fetch-site","none") in ("none","same-origin"):
                 if method=="GET" and path=="/":
                     code,data,mime=200,html.encode(),"text/html"
                 elif secrets.compare_digest(headers.get("x-dexter",""),key):
@@ -60,7 +93,7 @@ async def serve(home, start_login=False, login_id="", method="qr"):
         except Exception:
             code=400
         try:
-            writer.write((f"HTTP/1.1 {code} Response\r\nConnection: close\r\nContent-Type: {mime}; charset=utf-8\r\n"
+            writer.write((f"HTTP/1.1 {code} Response\r\n{cors}Connection: close\r\nContent-Type: {mime}; charset=utf-8\r\n"
                 f"Content-Length: {len(data)}\r\nCache-Control: no-store\r\nReferrer-Policy: same-origin\r\n"
                 "X-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: same-origin\r\n"
                 f"Content-Security-Policy: default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n\r\n").encode()+data)
@@ -89,11 +122,22 @@ async def serve(home, start_login=False, login_id="", method="qr"):
     backend=Backend(home/"telegram")
     logins=LoginJobs(backend)
     root=tk.Tk()
-    root.title("DEXTER · Backend Telegram")
+    root.title("DEXTER Login · Telegram")
     root.configure(bg="#191916",padx=24,pady=24)
     tk.Label(root,text="DEXTER   /   TELEGRAM",fg="#e49c75",bg="#191916",font=("Consolas",15,"bold")).pack(anchor="w")
     tk.Label(root,text="Backend đang chạy · Có thể đóng tab trình duyệt",bg="#191916",fg="#f3efe8",pady=14).pack()
-    tk.Button(root,text="Đăng nhập Telegram",bg="#e49c75",fg="#191916",command=lambda:webbrowser.open(origin+"/#login")).pack(fill="x",pady=4)
+    def launch_native(mode):
+        if backend.busy or logins.tasks:
+            for window in root.winfo_children():
+                if isinstance(window,tk.Toplevel) and window.winfo_viewable():
+                    window.lift()
+                    window.focus_force()
+            return
+        open_card(secrets.token_hex(16),mode)
+
+    for caption,mode in (("Quét mã QR","qr"),("Nhập số điện thoại","phone")):
+        tk.Button(root,text=caption,bg="#e49c75",fg="#191916",
+                  command=lambda m=mode:launch_native(m)).pack(fill="x",pady=4)
     progress=tk.Label(root,text="",wraplength=380,bg="#191916",fg="#f3efe8")
     progress.pack(pady=6)
     tk.Button(root,text="Mở danh sách tài khoản",bg="#e49c75",fg="#191916",command=lambda:webbrowser.open(origin)).pack(fill="x")
@@ -133,7 +177,8 @@ async def serve(home, start_login=False, login_id="", method="qr"):
                     if request_file.read_bytes()==instance:
                         open_card(m[1],m[2] or "qr")
                     request_file.unlink(missing_ok=True)
-            progress.configure(text=f"Đang đăng nhập · {len(logins.tasks)} phiên" if logins.tasks else backend.note)
+            current = next(iter(logins.views.values()),None)
+            progress.configure(text=current.note if current else backend.note)
             root.update()
             await asyncio.sleep(.05)
     finally:
