@@ -19,12 +19,13 @@ Phiên và danh sách SQLite nằm trong %LOCALAPPDATA%/DexterLogin/telegram tr�
 ## Xem từ web đã ghép nối
 Triển khai Worker mới từ source với npx wrangler@4 deploy trong tài khoản được phép. Nếu muốn xem tên và trạng thái từ xa, mở windows/DEXTER.exe trên cùng máy backend, bật Chia sẻ tên, @username và trạng thái rồi ghép mã. Ubuntu có thể chạy DEXTER_SHARE_ACCOUNTS=1 bash START-CONNECT.sh. Tùy chọn mặc định tắt. Thông tin chia sẻ gồm tên, username, số thứ tự, trạng thái, thời điểm kiểm tra. Worker lưu bản cập nhật gần nhất và chỉ hiển thị cho trình duyệt ghép nối khi máy còn kết nối. Tắt chia sẻ và chờ lần cập nhật tiếp theo để xóa danh sách khỏi bản ghi kết nối. Không gửi tệp phiên hay mã đăng nhập. Thao tác quản lý thực hiện trên máy chạy backend. Nút trên web chỉ mở backend cài ở chính máy đang duyệt.
 
-## Khi nhấn Đăng nhập Telegram
-- Đóng cửa sổ backend cũ, giải nén bản cập nhật và chạy MO-SESSION.cmd. Giữ nguyên thư mục dữ liệu cũ.
-- Trên web, cho phép mở DEXTER rồi xác nhận yêu cầu do chính bạn khởi tạo. Nếu trình duyệt không mở ứng dụng, bấm Đăng nhập Telegram trực tiếp trong cửa sổ DEXTER trên máy.
-- Lần đầu nhập thông tin ứng dụng tại cửa sổ trên máy. Quét mã QR bằng Telegram. Nếu đã có tab cũ, nhấn Ctrl+R sau khi cập nhật backend.
+## Dùng hai nút đăng nhập
 
-## Hộp thoại đăng nhập
-Nhấn + Đăng nhập Telegram để mở một hộp thoại duy nhất. Chọn Quét mã QR hoặc Nhập số điện thoại. Trên Cloudflare, cho phép trình duyệt mở DEXTER trên máy này. QR và các trường xác nhận chỉ xuất hiện trong ứng dụng trên máy. Không gửi mã cho người khác.
+1. Trên Windows, chạy MO-SESSION.cmd trong gói đầy đủ hoặc giải nén gói DEXTER-Telegram-Client rồi mở DexterLogin.exe. Cửa sổ DEXTER Login có hai nút Quét mã QR và Nhập số điện thoại. Có thể dùng trực tiếp cả khi trình duyệt không mở ứng dụng. DEXTER Connect (windows/DEXTER.exe) chỉ giám sát và chia sẻ trạng thái.
+2. Trên trang Quản lý Session, nhấn + Đăng nhập Telegram. Chọn cách đăng nhập. Nếu trình duyệt hỏi quyền truy cập mạng cục bộ, bạn có thể cho phép để kết nối ứng dụng trên máy này. Chỉ bấm Tiếp tục trong DEXTER Login nếu bạn vừa gửi yêu cầu.
+3. Nhập thông tin ứng dụng nếu được hỏi. Quét QR hoặc nhập số có mã quốc gia, mã Telegram và mật khẩu xác minh hai bước nếu có. Chỉ nhập tại cửa sổ ứng dụng trên máy. Đóng cửa sổ QR hoặc bấm Hủy để hủy đăng nhập. Dấu × trên web chỉ đóng bảng chọn.
+4. Nếu không kết nối được, kiểm tra ứng dụng đang mở trên cùng máy. Nếu chỉ có DEXTER Connect, tải thêm DEXTER Login. Nếu đã cài bằng MO-SESSION.cmd có thể chọn Mở ứng dụng đã cài. Khi trình duyệt chặn, dùng trực tiếp hai nút của DexterLogin.exe. Xem kết quả và danh sách bằng Mở danh sách tài khoản.
 
-Dùng số điện thoại có mã quốc gia. Điền mã Telegram và mật khẩu xác minh hai bước nếu có yêu cầu. Để hủy, đóng cửa sổ QR hoặc bấm Hủy trong ứng dụng. Dấu × và phím Esc trên trang chỉ đóng hộp thoại chọn phương thức. Trang cục bộ tự cập nhật sau khi đăng nhập. Muốn thêm tài khoản khác, mở lại hộp thoại.
+## Kết nối web
+
+Ứng dụng chỉ lắng nghe tại 127.0.0.1 trên cổng 18769. Cầu nối dành cho https://dexter-auto.finnhr.workers.dev chỉ cho phép yêu cầu xác nhận trên máy và đọc trạng thái của yêu cầu theo mã ngẫu nhiên. Không chuyển QR, mã xác thực, mật khẩu, nội dung phiên hoặc danh sách tài khoản qua cầu nối. Các trang dùng tên miền khác có thể đăng nhập trực tiếp trong ứng dụng.

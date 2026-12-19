@@ -47,9 +47,26 @@ test('dashboard uses original workspace navigation and theme initialization',asy
  assert.equal((await handle(req('/api/session'),{})).status,404);
 });
 
-test('paired dashboard contains connection form and no localhost redirects',async()=>{const html=await (await handle(req('/'),{})).text();const js=await (await handle(req('/app.js'),{})).text();assert.match(html,/id="pairForm"/);assert.doesNotMatch(html,/http:\/\/127\.0\.0\.1/);assert.doesNotMatch(js,/http:\/\/127\.0\.0\.1/);assert.equal((await handle(req('/api/pair/windows/status'),{})).status,503);});
+test('dashboard limits desktop connections to the login bridge and never redirects to localhost',async()=>{
+ const page=await handle(req('/'),{});
+ const html=await page.text(),js=await(await handle(req('/app.js'),{})).text();
+ assert.match(html,/id="pairForm"/);
+ assert.doesNotMatch(html,/http:\/\/127\.0\.0\.1/);
+ const endpoint='http://127.0.0.1:18769/desktop/';
+ assert.ok(page.headers.get('Content-Security-Policy').includes("connect-src 'self' "+endpoint+";"));
+ assert.equal(js.split(endpoint).length,2);
+ assert.doesNotMatch(js,/location(?:.href)?\s*=\s*desktopBase/);
+ assert.equal((await handle(req('/api/pair/windows/status'),{})).status,503);
+});
 
-test('download verified Windows build in pairing panel with workflow fallback',async()=>{const page=await (await handle(req('/'),{})).text();assert.match(page,/Tải backend Windows/);assert.ok(page.includes('https://github.com/reapertalkative1-create/dexter-auto/actions/runs/49795174741/artifacts/16997477560'));assert.ok(page.includes('https://github.com/reapertalkative1-create/dexter-auto/actions/workflows/windows-exe.yml'));assert.match(page,/không bao gồm backend nghiệp vụ/);});
+test('distinct downloads for login and monitoring with workflow fallback',async()=>{
+ const page=await(await handle(req('/'),{})).text();
+ assert.match(page,/Tải DEXTER Connect/);
+ assert.ok(page.includes('https://github.com/reapertalkative1-create/dexter-auto/actions/runs/49795174741/artifacts/16997477560'));
+ assert.ok(page.includes('https://github.com/reapertalkative1-create/dexter-auto/actions/workflows/windows-exe.yml'));
+ assert.match(page,/id="tgDownload" href="https:\/\/github.com\/reapertalkative1-create\/dexter-auto\/actions\/runs\/\d+\/artifacts\/\d+"/);
+ assert.match(page,/session-client.yml/);
+});
 
 test('dashboard connection labels depend on real heartbeat, not on local service port',async()=>{
  const script=await (await handle(req('/app.js'),{})).text();

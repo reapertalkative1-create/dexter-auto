@@ -55,6 +55,17 @@ try{
    assert.equal(await page.locator(".loginCard,#loginCards").count(),0);
    for(const sel of ["#tgQr","#tgPhone"])assert.ok(await page.isVisible(sel));
    if(!shard&&!i)await page.screenshot({path:"qa-results/manager-"+(mobile?"mobile":"desktop")+".png"});
+   await page.route("http://127.0.0.1:18769/desktop/**",route=>route.abort("connectionrefused"));
+   for(const selector of ["#tgQr","#tgPhone"]){
+    await click(selector);
+    await page.locator("#tgRecovery").waitFor({state:"visible"});
+    assert.ok(await page.isVisible("#tgDownload"));
+    assert.ok(await page.isVisible("#tgLaunch"));
+    assert.ok(await page.isEnabled(selector));
+    assert.ok((await page.textContent("#tgStatus")).includes(selector==="#tgQr"?"QR":"điện thoại"));
+   }
+   if(!shard&&!i)await page.screenshot({path:"qa-results/login-recovery-"+(mobile?"mobile":"desktop")+".png"});
+   mark("both-login-options-when-offline");
    await page.keyboard.press("Escape");
    await click("#teleLogin");await click("#tgClose");
    assert.equal(await page.locator("#tgModal[open]").count(),0);
