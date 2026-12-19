@@ -26,7 +26,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: node qa/repeat.mjs ${{ matrix.shard }}
+      - name: Repeat with Windows GUI and DPAPI
+        if: runner.os == 'Windows'
+        env:
+          DEXTER_GUI_TEST: '1'
+        run: node qa/repeat.mjs ${{ matrix.shard }}
+      - name: Repeat with Linux GUI
+        if: runner.os == 'Linux'
+        env:
+          DEXTER_GUI_TEST: '1'
+        run: xvfb-run -a node qa/repeat.mjs ${{ matrix.shard }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
