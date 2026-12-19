@@ -10,7 +10,7 @@ import server
 async def main():
     async def fake_command(self, action, slot):
         assert action=="add"
-        self.note="TEST LOGIN STARTED"
+        self.note="TEST LOGIN STARTED "+self.method
         await asyncio.sleep(2)
         self.busy=False
         self.note="TEST LOGIN CANCELLED"

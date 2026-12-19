@@ -70,7 +70,7 @@ class Backend:
 
     async def perform(self, action, slot, credentials):
         from telethon import TelegramClient, errors, functions, types
-        from telegram_ui import authorize
+        from telegram_ui import authorize, authorize_phone
         registry = self.registry
         if action=="stop":
             await self.stop(slot)
@@ -95,7 +95,11 @@ class Backend:
                 registry.remove(slot)
                 return "Đã đăng xuất."
             if action=="login" and not await asyncio.wait_for(client.is_user_authorized(),20):
-                self.note="Đang tạo QR · Quét mã trong cửa sổ DEXTER bằng Telegram trên điện thoại."
+                if getattr(self,"method","qr")=="phone":
+                    authorize=authorize_phone
+                    self.note="Tiếp tục bằng số điện thoại trong cửa sổ DEXTER."
+                else:
+                    self.note="Quét mã trong cửa sổ DEXTER bằng Telegram trên điện thoại."
                 message = await authorize(client, f"DEXTER · {self.tag} · Phiên {slot:02d}")
                 if message:
                     cancelled = True
@@ -194,7 +198,7 @@ class LoginJobs:
         self.finished={}
         self.slots=set()
 
-    def start(self, identity):
+    def start(self, identity, method="qr"):
         from copy import copy
         if identity in self.tasks or self.finished.get(identity,{}).get("ok"):
             return False
@@ -207,7 +211,8 @@ class LoginJobs:
         view.credentials=None
         view.reset_config=False
         view.reserved=slot
-        view.tag=identity[:6].upper()
+        view.method=method
+        view.tag="Số điện thoại" if method=="phone" else "QR"
         view.note="Đang mở cửa sổ "+view.tag+"…"
         view.busy=True
         self.finished.pop(identity,None)

@@ -3,18 +3,19 @@ import {createServer} from "node:http";
 import {readFileSync,mkdirSync} from "node:fs";
 import assert from "node:assert/strict";
 const html=readFileSync("login/DEXTER-SESSION.html","utf8").replace("__DEXTER_KEY__","test-only");
-let accounts=[],paths=[];
+let accounts=[],paths=[],logins={};
 const server=createServer((req,res)=>{
  if(req.url==="/"){res.setHeader("Content-Type","text/html;charset=utf-8");return res.end(html)}
  if(req.headers["x-dexter"]!=="test-only"){res.writeHead(403);return res.end()}
  if(req.method==="POST"){
+  if(req.url.startsWith("/add/")){logins[req.url.split("/")[2]]={ok:true,busy:false,note:"OK"};res.statusCode=202}
   paths.push(req.url.startsWith("/add/")?"/add":req.url);
   if(req.url.startsWith("/add/"))accounts.push({slot:accounts.length+1,name:["Minh Anh","Hoàng Nam","Thu Hương"][accounts.length],username:"demo_"+(accounts.length+1),state:"live",checked:Math.floor(Date.now()/1000)});
   if(req.url==="/stop/2")accounts[1].state="saved";
   if(req.url==="/check/2")accounts[1].state="live";
   if(req.url==="/logout/2")accounts.splice(1,1);
  }
- res.end(JSON.stringify({accounts,busy:false,note:""}))
+ res.end(JSON.stringify({accounts,logins,busy:false,note:""}))
 });
 await new Promise(r=>server.listen(0,"127.0.0.1",r));
 const browser=await chromium.launch();
@@ -25,7 +26,7 @@ try{
  await page.goto("http://127.0.0.1:"+server.address().port);
  for(let i=1;i<=3;i++){
   await page.click("#teleLogin");
-  await page.locator(".startLogin").first().click();
+  await page.click(i===2?"#tgPhone":"#tgQr");
   await page.getByText("@demo_"+i,{exact:false}).waitFor();
  }
  const second=page.locator(".account-row").nth(1);
@@ -34,13 +35,10 @@ try{
  await page.reload();
  await page.locator(".account-row").first().waitFor();
  await page.click("#teleLogin");
- await page.click("#teleLogin");
- const drafts=page.locator(".loginCard");
- assert.equal(await drafts.count(),2);
- assert.notEqual(await drafts.nth(0).getAttribute("data-id"),await drafts.nth(1).getAttribute("data-id"));
+ await page.evaluate(()=>document.getElementById("teleLogin").click());
+ assert.equal(await page.locator("#tgModal[open]").count(),1);
  await page.screenshot({path:"qa-results/backend-pc.png"});
- await drafts.first().locator(".closeLogin").click();
- assert.equal(await drafts.count(),1);
+ await page.click("#tgClose");
  assert.equal(paths.length,4);
  await page.reload();
  await second.getByText("Kết nối",{exact:true}).waitFor();
@@ -48,6 +46,7 @@ try{
  await page.click("#teleLogin");
  await page.screenshot({path:"qa-results/backend-mobile.png",fullPage:true,animations:"disabled"});
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+ await page.keyboard.press("Escape");
  await second.getByText("Kết nối",{exact:true}).click();
  await second.getByText("Check Live").click();
  await second.getByText("Đăng xuất").click();

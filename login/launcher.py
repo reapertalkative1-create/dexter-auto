@@ -50,7 +50,7 @@ if __name__ == "__main__":
         os.umask(0o077)
     if sys.argv[1:]==["--install"]:
         install()
-    elif len(sys.argv)==1 or (len(sys.argv)==2 and re.fullmatch(r"dexter-login://manager(?:/[0-9a-f]{32})?/?",sys.argv[1])):
+    elif len(sys.argv)==1 or (len(sys.argv)==2 and re.fullmatch(r"dexter-login://manager(?:/(?:(?:qr|phone)/)?[0-9a-f]{32})?/?",sys.argv[1])):
         if not getattr(sys,"frozen",False):
             sys.path.insert(0,str(Path(__file__).resolve().parent))
         import server
@@ -64,10 +64,10 @@ if __name__ == "__main__":
                 dialog=tk.Tk()
                 dialog.withdraw()
                 dialog.attributes("-topmost",True)
-                accepted=messagebox.askokcancel("DEXTER · "+login_id[:6].upper(),"Bạn vừa yêu cầu đăng nhập Telegram trên máy này?",parent=dialog)
+                accepted=messagebox.askokcancel("DEXTER · Đăng nhập Telegram","Bạn vừa yêu cầu đăng nhập Telegram trên máy này?",parent=dialog)
                 dialog.destroy()
                 if not accepted:
                     sys.exit(0)
-            asyncio.run(server.serve(HOME,start_login=login,login_id=login_id))
+            asyncio.run(server.serve(HOME,start_login=login,login_id=login_id,method="phone" if login and "/phone/" in sys.argv[1] else "qr"))
         except Exception:
             messagebox.showerror("DEXTER","Không khởi động được backend. Kiểm tra bộ cài và thư mục dữ liệu.")

@@ -53,3 +53,22 @@ class Live(unittest.IsolatedAsyncioTestCase):
         with patch("telegram_ui.authorize",AsyncMock(return_value="cancelled")):
             self.assertEqual(await self.b.perform("login",1,(1,"fake")),"cancelled")
         self.assertEqual(self.b.snapshot()["accounts"],[])
+
+class PhoneLogin(unittest.IsolatedAsyncioTestCase):
+    async def test_phone_then_password(self):
+        from telegram_ui import authorize_phone
+        client=AsyncMock()
+        client.sign_in.side_effect=[errors.SessionPasswordNeededError(None),None]
+        with patch("telegram_ui.prompt",AsyncMock(side_effect=[(["+1 202 555 0100"],False),(["00000"],False),(["dummy"],False)])):
+            self.assertIsNone(await authorize_phone(client,"Test"))
+        client.send_code_request.assert_awaited_once_with("+12025550100")
+        self.assertEqual(client.sign_in.await_count,2)
+        client.sign_in.assert_awaited_with(password="dummy")
+
+    async def test_cancel_and_invalid(self):
+        from telegram_ui import authorize_phone
+        client=AsyncMock()
+        with patch("telegram_ui.prompt",AsyncMock(side_effect=[None,(["bad"],False)])):
+            for _ in range(2):
+                self.assertTrue(await authorize_phone(client,"Test"))
+        client.send_code_request.assert_not_awaited()

@@ -12,7 +12,7 @@ from backend import Backend, LoginJobs
 
 PORT=18769
 
-async def serve(home, start_login=False, login_id=""):
+async def serve(home, start_login=False, login_id="", method="qr"):
     from tkinter import messagebox
     key=secrets.token_hex(32)
     host=f"127.0.0.1:{PORT}"
@@ -51,9 +51,9 @@ async def serve(home, start_login=False, login_id=""):
                         code,data=200,json.dumps({**backend.snapshot(),"logins":logins.snapshot()}).encode()
                     elif method=="POST" and headers.get("origin")==origin:
                         match=re.fullmatch(r"/(login|check|stop|logout)/([1-9]|[1-4][0-9]|50)",path)
-                        card=re.fullmatch(r"/add/([a-f0-9]{32})",path)
+                        card=re.fullmatch(r"/add/([a-f0-9]{32})(?:/(qr|phone))?",path)
                         if card:
-                            code=202 if not backend.busy and logins.start(card[1]) else 409
+                            code=202 if not backend.busy and logins.start(card[1],card[2] or "qr") else 409
                         elif path=="/add" or match:
                             args=(match[1],int(match[2])) if match else ("add",0)
                             code=202 if submit(*args) else 409
@@ -68,7 +68,7 @@ async def serve(home, start_login=False, login_id=""):
         finally:
             writer.close()
     marker=home/"telegram"/"active"
-    signal=home/"telegram"/("login."+login_id+".request" if login_id else "login.request")
+    signal=home/"telegram"/("login."+login_id+"."+method+".request" if login_id else "login.request")
     try:
         server=await asyncio.start_server(request,"127.0.0.1",PORT,limit=8192)
     except OSError:
@@ -93,7 +93,7 @@ async def serve(home, start_login=False, login_id=""):
     root.configure(bg="#191916",padx=24,pady=24)
     tk.Label(root,text="DEXTER   /   TELEGRAM",fg="#e49c75",bg="#191916",font=("Consolas",15,"bold")).pack(anchor="w")
     tk.Label(root,text="Backend đang chạy · Có thể đóng tab trình duyệt",bg="#191916",fg="#f3efe8",pady=14).pack()
-    tk.Button(root,text="Đăng nhập Telegram",bg="#e49c75",fg="#191916",command=lambda:open_card(secrets.token_hex(16))).pack(fill="x",pady=4)
+    tk.Button(root,text="Đăng nhập Telegram",bg="#e49c75",fg="#191916",command=lambda:webbrowser.open(origin+"/#login")).pack(fill="x",pady=4)
     progress=tk.Label(root,text="",wraplength=380,bg="#191916",fg="#f3efe8")
     progress.pack(pady=6)
     tk.Button(root,text="Mở danh sách tài khoản",bg="#e49c75",fg="#191916",command=lambda:webbrowser.open(origin)).pack(fill="x")
@@ -110,13 +110,13 @@ async def serve(home, start_login=False, login_id=""):
     pulse.write_bytes(instance)
     signal.unlink(missing_ok=True)
     webbrowser.open(origin)
-    def open_card(tag):
+    def open_card(tag,mode="qr"):
         if not tag:
             submit()
-        elif backend.busy or not logins.start(tag):
-            backend.note="Ô đăng nhập đã mở hoặc hết chỗ. Hãy kiểm tra danh sách."
+        elif backend.busy or not logins.start(tag,mode):
+            backend.note="Đã có yêu cầu hoặc hết chỗ. Hãy kiểm tra danh sách."
     if start_login:
-        open_card(login_id)
+        open_card(login_id,method)
     try:
         last=0
         while not closing:
@@ -128,12 +128,12 @@ async def serve(home, start_login=False, login_id=""):
                     if item["state"]=="unknown":
                         backend.registry.state(item["slot"],"unknown")
             for request_file in marker.parent.glob("login*.request"):
-                m=re.fullmatch(r"login(?:\.([a-f0-9]{32}))?\.request",request_file.name)
+                m=re.fullmatch(r"login(?:\.([a-f0-9]{32})(?:\.(qr|phone))?)?\.request",request_file.name)
                 if m and request_file.is_file():
                     if request_file.read_bytes()==instance:
-                        open_card(m[1])
+                        open_card(m[1],m[2] or "qr")
                     request_file.unlink(missing_ok=True)
-            progress.configure(text=f"Đang đăng nhập · {len(logins.tasks)} ô" if logins.tasks else backend.note)
+            progress.configure(text=f"Đang đăng nhập · {len(logins.tasks)} phiên" if logins.tasks else backend.note)
             root.update()
             await asyncio.sleep(.05)
     finally:

@@ -132,3 +132,35 @@ async def authorize(client, title):
             view.destroy()
 
 
+
+
+async def authorize_phone(client, title):
+    """Interactive sign-in on the local desktop. No credentials in HTTP or job data."""
+    from telethon import errors
+    answer = await prompt(title, [("Số điện thoại gồm mã quốc gia (ví dụ +84…)", False)])
+    if not answer:
+        return "Đã hủy đăng nhập."
+    phone = re.sub(r"[ ()-]", "", answer[0][0].strip())
+    if not re.fullmatch(r"\+[1-9][0-9]{6,14}", phone):
+        return "Kiểm tra số điện thoại và mã quốc gia rồi thử lại."
+    try:
+        sent = await asyncio.wait_for(client.send_code_request(phone), 25)
+        answer = await prompt(title, [("Mã xác nhận Telegram của bạn", True)])
+        if not answer:
+            return "Đã hủy đăng nhập."
+        code = answer[0][0].strip()
+        if not re.fullmatch(r"[0-9]+", code):
+            return "Mã xác nhận phải gồm chữ số."
+        await asyncio.wait_for(client.sign_in(phone=phone, code=code,
+                               phone_code_hash=sent.phone_code_hash), 25)
+    except errors.SessionPasswordNeededError:
+        answer = await prompt(title, [("Mật khẩu xác minh hai bước Telegram", True)])
+        if not answer:
+            return "Đã hủy xác minh hai bước."
+        await asyncio.wait_for(client.sign_in(password=answer[0][0]), 25)
+    except errors.PhoneNumberInvalidError:
+        return "Telegram từ chối số điện thoại. Kiểm tra mã quốc gia."
+    except errors.PhoneCodeInvalidError:
+        return "Mã xác nhận chưa đúng. Vui lòng thử lại."
+    except errors.PhoneCodeExpiredError:
+        return "Mã xác nhận đã hết hạn. Vui lòng đăng nhập lại."

@@ -24,7 +24,7 @@ Triển khai Worker mới từ source với npx wrangler@4 deploy trong tài kho
 - Trên web, cho phép mở DEXTER rồi xác nhận yêu cầu do chính bạn khởi tạo. Nếu trình duyệt không mở ứng dụng, bấm Đăng nhập Telegram trực tiếp trong cửa sổ DEXTER trên máy.
 - Lần đầu nhập thông tin ứng dụng tại cửa sổ trên máy. Quét mã QR bằng Telegram. Nếu đã có tab cũ, nhấn Ctrl+R sau khi cập nhật backend.
 
-## Mỗi lần bấm tạo một ô mới
-Nhấn + Đăng nhập Telegram để tạo ô trống. Bấm tiếp để tạo ô khác. Mỗi ô có mã định danh riêng. Chọn Mở mã QR ở ô muốn đăng nhập, sau đó đối chiếu mã trên ô với tiêu đề cửa sổ DEXTER trên máy. Nhập API ID và API Hash riêng trong cửa sổ tương ứng nếu được hỏi. Cấu hình lưu cho từng phiên mới nằm trong thư mục config-N của phiên đó. Các tài khoản cũ giữ cách đọc cấu hình trước đây.
+## Hộp thoại đăng nhập
+Nhấn + Đăng nhập Telegram để mở một hộp thoại duy nhất. Chọn Quét mã QR hoặc Nhập số điện thoại. Trên Cloudflare, cho phép trình duyệt mở DEXTER trên máy này. QR và các trường xác nhận chỉ xuất hiện trong ứng dụng trên máy. Không gửi mã cho người khác.
 
-Chỉ quét QR do bạn vừa yêu cầu. Có thể mở ô khác trong lúc đang chờ. Để hủy thao tác, đóng cửa sổ QR tương ứng hoặc bấm Hủy trong hộp nhập. Dấu × chỉ đóng ô trên trang, không đăng xuất tài khoản. Ô trống chưa bắt đầu không tồn tại sau khi tải lại trang. Trạng thái đăng nhập chi tiết hiển thị tại trang backend trên máy. Trên Cloudflare, nút Mở mã QR chuyển yêu cầu đến trình mở DEXTER đã cài trên máy.
+Dùng số điện thoại có mã quốc gia. Điền mã Telegram và mật khẩu xác minh hai bước nếu có yêu cầu. Để hủy, đóng cửa sổ QR hoặc bấm Hủy trong ứng dụng. Dấu × và phím Esc trên trang chỉ đóng hộp thoại chọn phương thức. Trang cục bộ tự cập nhật sau khi đăng nhập. Muốn thêm tài khoản khác, mở lại hộp thoại.
