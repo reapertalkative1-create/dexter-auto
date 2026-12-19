@@ -69,6 +69,16 @@ try{
    await page.locator("#adminFile").setInputFiles({name:"backup.json",mimeType:"application/json",buffer});
    await click("#dexDialogSubmit");await waitText("#adminProfiles","Edited Profile");await waitText("#adminTasks","Edited Task");await dismiss();
    await click("#adminLoad");await waitText("#adminTasks","Edited Task");mark("admin-crud-backup-restore");
+   await fill("adminProfileName","Hỗ trợ khách hàng");await click("#adminProfileForm button");await waitText("#adminProfiles","Hỗ trợ khách hàng");await dismiss();
+   await page.locator("#ssAll").check();
+   assert.equal(await page.locator("#adminProfiles input:checked").count(),2);
+   assert.equal(await page.locator("#ssOpen").isEnabled(),true);
+   const link=await page.evaluate(()=>loginLink(adminId,[...choices]));
+   assert.match(link,/^dexter-login:\/\/open\/[0-9a-f]{64}\/[0-9a-f]{32},[0-9a-f]{32}$/);
+   if(!shard&&!i)await page.locator('[data-page="manager"]').screenshot({path:"qa-results/manager-"+(mobile?"mobile":"desktop")+".png"});
+   await fill("ssSearch","Hỗ trợ");assert.equal(await page.locator("#adminProfiles input:checked").count(),1);
+   await page.locator("#ssFilter").selectOption("archived");assert.equal(await page.locator("#ssOpen").isDisabled(),true);
+   mark("multi-select-no-launch");
    await nav("forward");await fill("forwardLink","https://t.me/example_channel/123");await fill("forwardText","QA draft");await page.locator("#forwardConsent").check();assert.ok((await page.locator("#forwardOpen").getAttribute("href")).startsWith("https://t.me/share/url?"));mark("manual-draft-no-send");
    await nav("network-diagnostic");await click("#networkCheck");await waitText("#networkResult","Phản hồi thành công");mark("https-diagnostic");
    await nav("terminal");await waitText("#eventLog","Kết nối online");const logDownload=page.waitForEvent("download");await click("#exportLogs");assert.equal((await logDownload).suggestedFilename(),"DEXTER-connection-log.txt");await click("#clearLogs");await click("#dexDialogSubmit");await waitText("#eventLog","Chưa có sự kiện");mark("logs-export-clear");
