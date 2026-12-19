@@ -17,10 +17,10 @@ try {
   const posted=p.waitForResponse(r=>r.url().endsWith("/"+method));
   await p.click(method==="qr"?"#tgQr":"#tgPhone");
   assert.equal((await posted).status(),202);
-  await p.getByText("TEST LOGIN STARTED "+method).waitFor();
+  await p.locator("#tgStatus").filter({hasText:"TEST LOGIN STARTED "+method}).waitFor();
   assert.ok(await p.isDisabled("#tgQr")&&await p.isDisabled("#tgPhone"));
   await p.click("#tgClose");await p.click("#teleLogin");
-  await p.getByText("TEST LOGIN CANCELLED").waitFor({timeout:4500});
+  await p.locator("#tgStatus").filter({hasText:"TEST LOGIN CANCELLED"}).waitFor({timeout:4500});
   assert.ok(await p.isEnabled("#tgQr"));
   await p.click("#tgClose");
  }
