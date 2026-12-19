@@ -2,7 +2,7 @@
 1. Mở https://dexter-auto.finnhr.workers.dev/ và chọn Windows hoặc VPS, nhấn Tạo mã kết nối.
 2. Mở DEXTER.exe (Windows) hoặc bash START-CONNECT.sh (Ubuntu, cần Python 3.10+). Dán mã và nhấn Kết nối. Không cần nhập URL, secret HEX 64 ký tự hoặc chạy SETUP.
 3. Giữ ứng dụng chạy. Web tự đọc trạng thái, CPU/RAM và độ trễ TCP. Mỗi mã dùng một lần, hết hạn 10 phút; phiên tự gia hạn khi hoạt động. Nếu đóng ứng dụng, tạo mã mới khi mở lại. Ngắt trên web thu hồi quyền agent ngay. Ngắt trên ứng dụng chỉ dừng gửi dữ liệu.
-4. Backend DEXTER gốc vẫn chạy riêng ở cổng 8765. Đây là giám sát chỉ đọc, không chứa hoặc mở từ xa chức năng Telegram, proxy hay SSH.
+4. Backend DEXTER gốc vẫn chạy riêng ở cổng 8765. Đây là giám sát chỉ đọc, không chứa hoặc mở từ xa chức năng Telegram hay SSH.
 
 Cloudflare Workers: deploy từ main, npx wrangler@4 deploy. Migration v2-invites tạo binding INVITE_DEVICES. Không cần BACKEND_ENROLL_TOKEN cho luồng mới. API cũ vẫn tương thích, không công khai secret. Mỗi phiên mới được cách ly bằng mã ngẫu nhiên, token browser/agent riêng; có giới hạn tạo mã và thời hạn lưu. Không cần Tunnel. Nếu Cloudflare trả 403, kiểm tra Access/WAF, không vượt qua chính sách.
 

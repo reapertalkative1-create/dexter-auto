@@ -41,7 +41,7 @@ test('dashboard uses original workspace navigation and theme initialization',asy
  const page=await (await handle(req('/'),{})).text();
  assert.match(page,/class="shell"/);
  assert.match(page,/id="themeToggle"/);
- assert.equal((page.match(/<a[^>]*href="#[^"]+"[^>]*><svg class="dex-icon"/g)||[]).length,7);
+ assert.equal((page.match(/<a[^>]*href="#[^"]+"[^>]*><svg class="dex-icon"/g)||[]).length,6);
  assert.ok(page.indexOf('/theme-init.js')<page.indexOf('/style.css'));
  assert.match(page,/Web online/);
  assert.equal((await handle(req('/api/session'),{})).status,404);
@@ -66,7 +66,7 @@ test('dashboard connection labels depend on real heartbeat, not on local service
  assert.equal(context.connectionView({connected:false,claimed:false}).label,'Chờ ghép nối');
 });
 
-test('DEXTER vector brand and seven SVG navigation icons',async()=>{const page=await (await handle(req('/'),{})).text();const nav=page.match(/<nav[^>]*>[\s\S]*?<\/nav>/)[0];assert.match(page,/class="dex-brand-logo"/);assert.equal((nav.match(/<svg class="dex-icon"/g)||[]).length,7);assert.doesNotMatch(nav,/[⌘▦◎▣▤◇⚙]/);assert.match(page,/id="eyebrowText"/);const fav=await handle(req('/favicon.svg'),{});assert.equal(fav.status,200);assert.equal(fav.headers.get('content-type'),'image/svg+xml');});
+test('DEXTER vector brand and six SVG navigation icons',async()=>{const page=await (await handle(req('/'),{})).text();const nav=page.match(/<nav[^>]*>[\s\S]*?<\/nav>/)[0];assert.match(page,/class="dex-brand-logo"/);assert.equal((nav.match(/<svg class="dex-icon"/g)||[]).length,6);assert.doesNotMatch(nav,/[⌘▦◎▣▤◇⚙]/);assert.match(page,/id="eyebrowText"/);const fav=await handle(req('/favicon.svg'),{});assert.equal(fav.status,200);assert.equal(fav.headers.get('content-type'),'image/svg+xml');});
 
 test('Ubuntu VPS is merged into operations center',async()=>{const page=await (await handle(req('/'),{})).text();const js=await (await handle(req('/app.js'),{})).text();assert.doesNotMatch(page,/href="#vps-setup"/);assert.match(page,/id="vps-guide"/);assert.ok(page.indexOf('id="vps-guide"')>page.indexOf('data-page="support"'));assert.ok(page.indexOf('id="vps-guide"')<page.indexOf('data-page="settings"'));assert.ok(js.includes('raw==="vps-setup"?"support"'));});
 
@@ -74,7 +74,16 @@ test('fleet adds independent devices, migrates old slots and removes only select
 
 test('custom accessible notifications replace all browser popups',async()=>{const page=await(await handle(req('/'),{})).text(),script=await(await handle(req('/app.js'),{})).text();assert.match(page,/<dialog id="dexDialog"/);assert.match(page,/aria-labelledby="dexDialogTitle"/);assert.match(page,/id="dexToasts"[^>]*aria-live="polite"/);assert.doesNotMatch(script,/\b(?:alert|confirm|prompt)\s*\(/);assert.match(script,/await openDexDialog/);assert.match(script,/dexDialog.showModal\(\)/);assert.match(script,/heading.textContent=title;p.textContent=message/);assert.doesNotThrow(()=>new vm.Script(script));});
 
-test('separate real workspace pages and fixed HTTPS health endpoint',async()=>{const page=await(await handle(req('/'),{})).text(),js=await(await handle(req('/app.js'),{})).text();for(const key of ['manager','forward','network-diagnostic','terminal'])assert.ok(page.includes('data-page="'+key+'"'));assert.doesNotMatch(page,/data-page="local"/);assert.doesNotThrow(()=>new vm.Script(js));assert.deepEqual(await(await handle(req('/api/health'),{})).json(),{ok:true});});
+test('navigation and overview link to exactly the supported workspace pages',async()=>{
+ const page=await(await handle(req('/'),{})).text();
+ const js=await(await handle(req('/app.js'),{})).text();
+ const expected=['forward','manager','overview','settings','support','terminal'];
+ assert.deepEqual([...page.matchAll(/data-page="([^"]+)"/g)].map(m=>m[1]).sort(),expected);
+ const links=html=>[...html.matchAll(/href="#([^"]+)"/g)].map(m=>m[1]).sort();
+ assert.deepEqual(links(page.match(/<nav\b[\s\S]*?<\/nav>/)[0]),expected);
+ assert.deepEqual(links(page.split('class="overview-actions"')[1].split('</section>')[0]),expected.filter(p=>p!=='overview'));
+ assert.doesNotThrow(()=>new vm.Script(js));
+});
 
 test('account list replaces browser slots and device summary',async()=>{
  const page=await(await handle(req('/'),{})).text(),js=await(await handle(req('/app.js'),{})).text();

@@ -2,6 +2,7 @@ import {PAGE,UI,CSS} from "../cloudflare/dashboard.mjs";
 import {writeFileSync} from "node:fs";
 import vm from "node:vm";
 const panel=PAGE.slice(PAGE.indexOf('<section class="workspace-page" data-page="manager"'),PAGE.indexOf('<section class="workspace-page" data-page="forward"')).replace('data-page="manager" hidden','data-page="manager"');
+if(!panel.includes('id="teleLogin"') || panel.match(/data-page=/g)?.length!==1)throw Error("Expected only the session manager panel");
 const js=`"use strict";
 document.querySelector("#switchMode").onclick=()=>{const r=document.documentElement;r.dataset.theme=r.dataset.theme==="dark"?"light":"dark"};
 ${UI.match(/function element\([^\n]+/)[0]}

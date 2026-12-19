@@ -64,7 +64,12 @@ try{
    assert.equal(await page.locator(".account-row").count(),1);
    await page.locator("#accountFilter").selectOption("");mark("backend-accounts");
    await nav("forward");await fill("forwardLink","https://t.me/example_channel/123");await fill("forwardText","QA draft");await page.locator("#forwardConsent").check();assert.ok((await page.locator("#forwardOpen").getAttribute("href")).startsWith("https://t.me/share/url?"));mark("manual-draft-no-send");
-   await nav("network-diagnostic");await click("#networkCheck");await waitText("#networkResult","Phản hồi thành công");mark("https-diagnostic");
+   await nav("overview");
+   const links=await page.locator(".overview-actions a").evaluateAll(els=>els.map(el=>el.hash).sort());
+   assert.deepEqual(links,["#forward","#manager","#settings","#support","#terminal"]);
+   assert.equal(await page.locator("nav a").count(),6);
+   if(!shard&&!i)await page.screenshot({path:"qa-results/overview-"+(mobile?"mobile":"desktop")+".png",fullPage:true});
+   mark("workspace-links");
    await nav("terminal");await waitText("#eventLog","Kết nối online");const logDownload=page.waitForEvent("download");await click("#exportLogs");assert.equal((await logDownload).suggestedFilename(),"DEXTER-connection-log.txt");await click("#clearLogs");await click("#dexDialogSubmit");await waitText("#eventLog","Chưa có sự kiện");mark("logs-export-clear");
    await nav("settings");await page.locator("#themeSelect").selectOption("light");await page.locator('html[data-theme="light"]').waitFor();await page.locator("#themeSelect").selectOption("dark");await page.locator('html[data-theme="dark"]').waitFor();mark("theme");
    await nav("support");await page.reload();await page.locator("#fleetList").waitFor();await waitText("#fleetList","Windows Edited");const target=page.locator("#fleetList .fleet-card").filter({hasText:"Ubuntu QA"});

@@ -35,7 +35,7 @@ class HealthTests(unittest.TestCase):
     def test_unauthorized(self):
         self.assertEqual(self.request('/health', authorized=False)[0], 401)
 
-    def test_no_proxy(self):
+    def test_rejects_other_routes_and_post(self):
         self.assertEqual(self.request('/api/state')[0], 404)
         self.assertEqual(self.request('/health', method='POST')[0], 405)
 
