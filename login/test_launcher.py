@@ -27,3 +27,36 @@ class StoreTest(unittest.IsolatedAsyncioTestCase):
             b=Backend(folder)
             self.assertEqual([row["slot"] for row in b.snapshot()["accounts"]],[2])
             b.registry.db.close()
+
+class LoginCards(unittest.IsolatedAsyncioTestCase):
+    async def test_two_independent_requests(self):
+        import asyncio
+        from backend import LoginJobs
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            owner=Backend(Path(tmp))
+            jobs=LoginJobs(owner)
+            signals=[asyncio.Event(),asyncio.Event()]
+            folders=[]
+            async def configure(folder,title,reset):
+                folders.append(folder)
+                await signals[len(folders)-1].wait()
+                return None
+            with patch("telegram_ui.config",configure):
+                a,b="a"*32,"b"*32
+                self.assertTrue(jobs.start(a))
+                self.assertTrue(jobs.start(b))
+                self.assertFalse(jobs.start(a))
+                await asyncio.sleep(.02)
+                self.assertEqual(len(set(folders)),2)
+                self.assertEqual(jobs.slots,{1,2})
+                signals[1].set()
+                await asyncio.sleep(.05)
+                self.assertFalse(jobs.snapshot()[b]["busy"])
+                self.assertTrue(jobs.snapshot()[a]["busy"])
+                self.assertEqual(jobs.slots,{1})
+                signals[0].set()
+                await asyncio.gather(*jobs.tasks.values())
+                self.assertFalse(jobs.slots)
+                self.assertEqual(owner.registry.rows(),[])
+            owner.registry.db.close()

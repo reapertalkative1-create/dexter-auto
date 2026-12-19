@@ -47,6 +47,11 @@ class Backend:
         self.note = ""
         self.credentials = None
         self.reset_config = False
+        self.tag = ""
+        self.reserved = None
+        self.per_slot = {}
+        self.session_config = {}
+
 
     def snapshot(self):
         rows = self.registry.rows()
@@ -91,7 +96,7 @@ class Backend:
                 return "Đã đăng xuất."
             if action=="login" and not await asyncio.wait_for(client.is_user_authorized(),20):
                 self.note="Đang tạo QR · Quét mã trong cửa sổ DEXTER bằng Telegram trên điện thoại."
-                message = await authorize(client, f"DEXTER · Phiên {slot:02d}")
+                message = await authorize(client, f"DEXTER · {self.tag} · Phiên {slot:02d}")
                 if message:
                     cancelled = True
                     return message
@@ -137,7 +142,7 @@ class Backend:
         try:
             known = {r["slot"]:r for r in self.registry.rows()}
             if action=="add":
-                slot=next((n for n in range(1,51) if n not in known),None)
+                slot=self.reserved or next((n for n in range(1,51) if n not in known),None)
                 if not slot:
                     self.note="Đã đủ 50 phiên."
                     return
@@ -148,14 +153,29 @@ class Backend:
             if action=="logout" and not messagebox.askyesno("DEXTER",f"Đăng xuất phiên {slot:02d} · {known[slot]['name']}?"):
                 self.note="Đã hủy đăng xuất."
                 return
+            folder=self.registry.folder
+            private=folder/("config-"+str(slot))
+            if self.reserved or private.exists():
+                private.mkdir(mode=0o700,exist_ok=True)
+                folder=private
+                self.credentials=self.session_config.get(slot)
             if action!="stop" and not self.credentials:
                 self.note="Nhập API ID và API Hash trong cửa sổ DEXTER trên máy backend."
-                self.credentials=await config(self.registry.folder,"DEXTER · Telegram",self.reset_config)
+                self.credentials=await config(folder,f"DEXTER · {self.tag} · Phiên {slot:02d}",self.reset_config)
                 if not self.credentials:
                     self.note="Đã hủy thiết lập."
                     return
             self.note="Đang kết nối tới Telegram…"
             self.note=await self.perform(action,slot,self.credentials)
+            if folder==private:
+                if action=="logout" and not any(r["slot"]==slot for r in self.registry.rows()):
+                    self.session_config.pop(slot,None)
+                    (private/"app.cfg").unlink(missing_ok=True)
+                elif self.credentials and action!="stop":
+                    self.session_config[slot]=self.credentials
+                elif self.reset_config:
+                    self.session_config.pop(slot,None)
+                    (private/"app.cfg").unlink(missing_ok=True)
         except sqlite3.Error:
             self.note="Phiên đang bận. Đóng bản DEXTER khác đang dùng cùng phiên rồi thử lại."
         except ImportError:
@@ -164,3 +184,54 @@ class Backend:
             self.note=f"Không hoàn tất được thao tác ({type(exc).__name__}). Kiểm tra cấu hình và quyền truy cập thư mục DEXTER."
         finally:
             self.busy=False
+
+class LoginJobs:
+    """Reserve a different local slot before the first await in each login."""
+    def __init__(self, owner):
+        self.owner=owner
+        self.tasks={}
+        self.views={}
+        self.finished={}
+        self.slots=set()
+
+    def start(self, identity):
+        from copy import copy
+        if identity in self.tasks or self.finished.get(identity,{}).get("ok"):
+            return False
+        known={r["slot"] for r in self.owner.registry.rows()}
+        slot=next((i for i in range(1,51) if i not in known and i not in self.slots),None)
+        if slot is None:
+            return False
+        self.slots.add(slot)
+        view=copy(self.owner)
+        view.credentials=None
+        view.reset_config=False
+        view.reserved=slot
+        view.tag=identity[:6].upper()
+        view.note="Đang mở cửa sổ "+view.tag+"…"
+        view.busy=True
+        self.finished.pop(identity,None)
+        self.views[identity]=view
+        self.tasks[identity]=asyncio.create_task(self.run(identity,view))
+        return True
+
+    async def run(self,identity,view):
+        try:
+            await view.command("add",view.reserved)
+        finally:
+            n=view.reserved
+            self.tasks.pop(identity,None)
+            self.views.pop(identity,None)
+            self.slots.discard(n)
+            ok=n in self.owner.clients
+            self.finished[identity]={"busy":False,"note":view.note,"ok":ok}
+            if len(self.finished)>100:
+                self.finished.pop(next(iter(self.finished)))
+            if not ok and not any(r["slot"]==n for r in view.registry.rows()):
+                self.owner.session_config.pop(n,None)
+                with suppress(OSError):
+                    (view.registry.folder/f"config-{n}"/"app.cfg").unlink(missing_ok=True)
+
+    def snapshot(self):
+        return {**self.finished,**{k:{"busy":True,"ok":False,"note":v.note}
+                                  for k,v in self.views.items()}}

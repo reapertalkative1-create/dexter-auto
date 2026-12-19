@@ -49,6 +49,10 @@ try{
    await nav("manager");await waitText("#accounts","Minh Anh");
    assert.equal(await page.locator("#teleStats,#profileSummary,#webSessions,#adminTasks").count(),0);
    assert.equal(await page.locator(".account-row").count(),2);
+   await click("#teleLogin");await click("#teleLogin");
+   assert.equal(await page.locator(".loginCard").count(),2);
+   await page.locator(".closeLogin").last().click();
+   assert.equal(await page.locator(".loginCard").count(),1);
    if(!shard&&!i)await page.locator('[data-page="manager"]').screenshot({path:"qa-results/manager-"+(mobile?"mobile":"desktop")+".png"});
    await fill("accountSearch","@nam_qa");assert.equal(await page.locator(".account-row").count(),1);
    await fill("accountSearch","");await page.locator("#accountFilter").selectOption("live");

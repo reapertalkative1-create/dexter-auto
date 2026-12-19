@@ -11,13 +11,21 @@ try {
  const p=await browser.newPage();
  p.setDefaultTimeout(6000);
  await p.goto("http://127.0.0.1:18769/");
- const posted=p.waitForResponse(r=>r.url().endsWith("/add"));
  await p.click("#teleLogin");
- assert.equal((await posted).status(),202);
- await p.getByText("TEST LOGIN STARTED").waitFor();
- assert.equal(await p.isDisabled("#teleLogin"),true);
- await p.getByText("TEST LOGIN CANCELLED").waitFor();
- assert.equal(await p.isEnabled("#teleLogin"),true);
+ await p.click("#teleLogin");
+ const cards=p.locator(".loginCard");
+ const ids=await cards.evaluateAll(els=>els.map(el=>el.dataset.id));
+ assert.equal(new Set(ids).size,2);
+ for(let n=0;n<2;n++){
+  const posted=p.waitForResponse(r=>r.url().endsWith("/add/"+ids[n]));
+  await cards.nth(n).locator(".startLogin").click();
+  assert.equal((await posted).status(),202);
+  await cards.nth(n).getByText("TEST LOGIN STARTED").waitFor();
+  assert.equal(await p.isEnabled("#teleLogin"),true);
+ }
+ await cards.first().getByText("TEST LOGIN CANCELLED").waitFor();
+ await cards.nth(1).getByText("TEST LOGIN CANCELLED").waitFor();
+ assert.equal(await cards.first().locator(".startLogin").isEnabled(),true);
 }finally{
  proc.kill();
  if(browser)await browser.close();

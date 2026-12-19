@@ -8,8 +8,8 @@ const server=createServer((req,res)=>{
  if(req.url==="/"){res.setHeader("Content-Type","text/html;charset=utf-8");return res.end(html)}
  if(req.headers["x-dexter"]!=="test-only"){res.writeHead(403);return res.end()}
  if(req.method==="POST"){
-  paths.push(req.url);
-  if(req.url==="/add")accounts.push({slot:accounts.length+1,name:["Minh Anh","Hoàng Nam","Thu Hương"][accounts.length],username:"demo_"+(accounts.length+1),state:"live",checked:Math.floor(Date.now()/1000)});
+  paths.push(req.url.startsWith("/add/")?"/add":req.url);
+  if(req.url.startsWith("/add/"))accounts.push({slot:accounts.length+1,name:["Minh Anh","Hoàng Nam","Thu Hương"][accounts.length],username:"demo_"+(accounts.length+1),state:"live",checked:Math.floor(Date.now()/1000)});
   if(req.url==="/stop/2")accounts[1].state="saved";
   if(req.url==="/check/2")accounts[1].state="live";
   if(req.url==="/logout/2")accounts.splice(1,1);
@@ -25,15 +25,27 @@ try{
  await page.goto("http://127.0.0.1:"+server.address().port);
  for(let i=1;i<=3;i++){
   await page.click("#teleLogin");
+  await page.locator(".startLogin").first().click();
   await page.getByText("@demo_"+i,{exact:false}).waitFor();
  }
  const second=page.locator(".account-row").nth(1);
  await second.getByText("Tạm dừng").click();
  await second.getByText("Đã lưu").waitFor();
+ await page.reload();
+ await page.locator(".account-row").first().waitFor();
+ await page.click("#teleLogin");
+ await page.click("#teleLogin");
+ const drafts=page.locator(".loginCard");
+ assert.equal(await drafts.count(),2);
+ assert.notEqual(await drafts.nth(0).getAttribute("data-id"),await drafts.nth(1).getAttribute("data-id"));
  await page.screenshot({path:"qa-results/backend-pc.png"});
+ await drafts.first().locator(".closeLogin").click();
+ assert.equal(await drafts.count(),1);
+ assert.equal(paths.length,4);
  await page.reload();
  await second.getByText("Kết nối",{exact:true}).waitFor();
  await page.setViewportSize({width:390,height:844});
+ await page.click("#teleLogin");
  await page.screenshot({path:"qa-results/backend-mobile.png",fullPage:true,animations:"disabled"});
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  await second.getByText("Kết nối",{exact:true}).click();

@@ -8,11 +8,11 @@ import time
 import tkinter as tk
 import webbrowser
 from pathlib import Path
-from backend import Backend
+from backend import Backend, LoginJobs
 
 PORT=18769
 
-async def serve(home, start_login=False):
+async def serve(home, start_login=False, login_id=""):
     from tkinter import messagebox
     key=secrets.token_hex(32)
     host=f"127.0.0.1:{PORT}"
@@ -24,7 +24,7 @@ async def serve(home, start_login=False):
     job=None
     def submit(action="add", slot=0):
         nonlocal job
-        if backend.busy:
+        if backend.busy or slot in logins.slots or (action=="add" and logins.tasks):
             for child in root.winfo_children():
                 if isinstance(child,tk.Toplevel) and child.winfo_viewable():
                     child.lift()
@@ -48,10 +48,13 @@ async def serve(home, start_login=False):
                     code,data,mime=200,html.encode(),"text/html"
                 elif secrets.compare_digest(headers.get("x-dexter",""),key):
                     if method=="GET" and path=="/accounts":
-                        code,data=200,json.dumps(backend.snapshot()).encode()
+                        code,data=200,json.dumps({**backend.snapshot(),"logins":logins.snapshot()}).encode()
                     elif method=="POST" and headers.get("origin")==origin:
                         match=re.fullmatch(r"/(login|check|stop|logout)/([1-9]|[1-4][0-9]|50)",path)
-                        if path=="/add" or match:
+                        card=re.fullmatch(r"/add/([a-f0-9]{32})",path)
+                        if card:
+                            code=202 if not backend.busy and logins.start(card[1]) else 409
+                        elif path=="/add" or match:
                             args=(match[1],int(match[2])) if match else ("add",0)
                             code=202 if submit(*args) else 409
         except Exception:
@@ -65,7 +68,7 @@ async def serve(home, start_login=False):
         finally:
             writer.close()
     marker=home/"telegram"/"active"
-    signal=home/"telegram"/"login.request"
+    signal=home/"telegram"/("login."+login_id+".request" if login_id else "login.request")
     try:
         server=await asyncio.start_server(request,"127.0.0.1",PORT,limit=8192)
     except OSError:
@@ -84,19 +87,20 @@ async def serve(home, start_login=False):
         messagebox.showinfo("DEXTER","Cổng 18769 đang bận. Hãy đóng DEXTER cũ và chạy lại MO-SESSION.cmd.")
         return
     backend=Backend(home/"telegram")
+    logins=LoginJobs(backend)
     root=tk.Tk()
     root.title("DEXTER · Backend Telegram")
     root.configure(bg="#191916",padx=24,pady=24)
     tk.Label(root,text="DEXTER   /   TELEGRAM",fg="#e49c75",bg="#191916",font=("Consolas",15,"bold")).pack(anchor="w")
     tk.Label(root,text="Backend đang chạy · Có thể đóng tab trình duyệt",bg="#191916",fg="#f3efe8",pady=14).pack()
-    tk.Button(root,text="Đăng nhập Telegram",bg="#e49c75",fg="#191916",command=submit).pack(fill="x",pady=4)
+    tk.Button(root,text="Đăng nhập Telegram",bg="#e49c75",fg="#191916",command=lambda:open_card(secrets.token_hex(16))).pack(fill="x",pady=4)
     progress=tk.Label(root,text="",wraplength=380,bg="#191916",fg="#f3efe8")
     progress.pack(pady=6)
     tk.Button(root,text="Mở danh sách tài khoản",bg="#e49c75",fg="#191916",command=lambda:webbrowser.open(origin)).pack(fill="x")
     closing=False
     def close():
         nonlocal closing
-        if backend.busy:
+        if backend.busy or logins.tasks:
             messagebox.showinfo("DEXTER","Hoàn tất hoặc hủy thao tác hiện tại trước khi đóng.")
         elif messagebox.askyesno("DEXTER","Dừng backend và ngắt kết nối? Các phiên đã lưu sẽ được giữ lại."):
             closing=True
@@ -106,8 +110,13 @@ async def serve(home, start_login=False):
     pulse.write_bytes(instance)
     signal.unlink(missing_ok=True)
     webbrowser.open(origin)
+    def open_card(tag):
+        if not tag:
+            submit()
+        elif backend.busy or not logins.start(tag):
+            backend.note="Ô đăng nhập đã mở hoặc hết chỗ. Hãy kiểm tra danh sách."
     if start_login:
-        submit()
+        open_card(login_id)
     try:
         last=0
         while not closing:
@@ -118,11 +127,13 @@ async def serve(home, start_login=False):
                 for item in backend.snapshot()["accounts"]:
                     if item["state"]=="unknown":
                         backend.registry.state(item["slot"],"unknown")
-            if signal.is_file():
-                if signal.read_bytes()==instance:
-                    submit()
-                signal.unlink(missing_ok=True)
-            progress.configure(text=backend.note)
+            for request_file in marker.parent.glob("login*.request"):
+                m=re.fullmatch(r"login(?:\.([a-f0-9]{32}))?\.request",request_file.name)
+                if m and request_file.is_file():
+                    if request_file.read_bytes()==instance:
+                        open_card(m[1])
+                    request_file.unlink(missing_ok=True)
+            progress.configure(text=f"Đang đăng nhập · {len(logins.tasks)} ô" if logins.tasks else backend.note)
             root.update()
             await asyncio.sleep(.05)
     finally:
