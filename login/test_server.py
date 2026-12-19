@@ -62,47 +62,48 @@ class DesktopBridgeTest(unittest.IsolatedAsyncioTestCase):
     async def test_bridge(self):
         from unittest.mock import AsyncMock
         from backend import Backend, LoginJobs
+        from contextlib import closing
         with tempfile.TemporaryDirectory() as folder:
             backend=Backend(Path(folder))
-            self.addCleanup(backend.registry.db.close)
-            jobs=LoginJobs(backend)
-            headers={"origin":server.WEB_ORIGIN,"x-dexter-desktop":"1"}
+            with closing(backend.registry.db):
+                jobs=LoginJobs(backend)
+                headers={"origin":server.WEB_ORIGIN,"x-dexter-desktop":"1"}
 
-            def dispatch(path,verb="POST",h=None):
-                return server.desktop_request(verb,path,headers if h is None else h,backend,jobs)
+                def dispatch(path,verb="POST",h=None):
+                    return server.desktop_request(verb,path,headers if h is None else h,backend,jobs)
 
-            for mode in ("qr","phone"):
-                identity=("b" if mode=="qr" else "c")*32
-                start="/desktop/start/"+mode+"/"+identity
-                status="/desktop/status/"+identity
-                self.assertEqual(dispatch(start,"GET")[0],403)
-                self.assertEqual(dispatch(start,h={"origin":server.WEB_ORIGIN})[0],403)
-                self.assertEqual(dispatch(start,h={**headers,"origin":"https://other.invalid"})[0],403)
-                self.assertEqual(dispatch("/accounts","GET")[0],403)
-                self.assertEqual(dispatch("/desktop/start/other/"+identity)[0],403)
-                self.assertEqual(dispatch(start,"OPTIONS",{"origin":server.WEB_ORIGIN,
-                    "access-control-request-method":"POST"})[0],204)
-                self.assertEqual(dispatch(status,"GET")[1],{"phase":"missing"})
-                pending=asyncio.Event()
-                async def confirm(selected):
-                    self.assertEqual(selected,mode)
-                    await pending.wait()
-                    return mode=="phone"
+                for mode in ("qr","phone"):
+                    identity=("b" if mode=="qr" else "c")*32
+                    start="/desktop/start/"+mode+"/"+identity
+                    status="/desktop/status/"+identity
+                    self.assertEqual(dispatch(start,"GET")[0],403)
+                    self.assertEqual(dispatch(start,h={"origin":server.WEB_ORIGIN})[0],403)
+                    self.assertEqual(dispatch(start,h={**headers,"origin":"https://other.invalid"})[0],403)
+                    self.assertEqual(dispatch("/accounts","GET")[0],403)
+                    self.assertEqual(dispatch("/desktop/start/other/"+identity)[0],403)
+                    self.assertEqual(dispatch(start,"OPTIONS",{"origin":server.WEB_ORIGIN,
+                        "access-control-request-method":"POST"})[0],204)
+                    self.assertEqual(dispatch(status,"GET")[1],{"phase":"missing"})
+                    pending=asyncio.Event()
+                    async def confirm(selected):
+                        self.assertEqual(selected,mode)
+                        await pending.wait()
+                        return mode=="phone"
 
-                with patch("telegram_ui.confirm_desktop",AsyncMock(side_effect=confirm)) as prompt,patch.object(Backend,"command",AsyncMock()) as command:
-                    code,data,cors=dispatch(start)
-                    self.assertEqual(code,202)
-                    self.assertIn("Access-Control-Allow-Origin: "+server.WEB_ORIGIN,cors)
-                    self.assertEqual(data,{"phase":"confirm"})
-                    self.assertEqual(dispatch(start)[0],409)
-                    await asyncio.sleep(.02)
-                    command.assert_not_awaited()
-                    self.assertEqual(dispatch(status,"GET")[1],{"phase":"confirm"})
-                    pending.set()
-                    await asyncio.gather(*jobs.tasks.values())
-                    prompt.assert_awaited_once_with(mode)
-                    self.assertEqual(command.await_count,int(mode=="phone"))
-                    self.assertEqual(dispatch(status,"GET")[1],{"phase":"stopped"})
-                    self.assertEqual(dispatch(start)[0],409)
-                    self.assertNotIn("note",dispatch(status,"GET")[1])
-                    self.assertFalse(jobs.slots)
+                    with patch("telegram_ui.confirm_desktop",AsyncMock(side_effect=confirm)) as prompt,patch.object(Backend,"command",AsyncMock()) as command:
+                        code,data,cors=dispatch(start)
+                        self.assertEqual(code,202)
+                        self.assertIn("Access-Control-Allow-Origin: "+server.WEB_ORIGIN,cors)
+                        self.assertEqual(data,{"phase":"confirm"})
+                        self.assertEqual(dispatch(start)[0],409)
+                        await asyncio.sleep(.02)
+                        command.assert_not_awaited()
+                        self.assertEqual(dispatch(status,"GET")[1],{"phase":"confirm"})
+                        pending.set()
+                        await asyncio.gather(*jobs.tasks.values())
+                        prompt.assert_awaited_once_with(mode)
+                        self.assertEqual(command.await_count,int(mode=="phone"))
+                        self.assertEqual(dispatch(status,"GET")[1],{"phase":"stopped"})
+                        self.assertEqual(dispatch(start)[0],409)
+                        self.assertNotIn("note",dispatch(status,"GET")[1])
+                        self.assertFalse(jobs.slots)
