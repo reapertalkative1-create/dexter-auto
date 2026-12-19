@@ -76,12 +76,10 @@ test('custom accessible notifications replace all browser popups',async()=>{cons
 
 test('separate real workspace pages and fixed HTTPS health endpoint',async()=>{const page=await(await handle(req('/'),{})).text(),js=await(await handle(req('/app.js'),{})).text();for(const key of ['manager','forward','network-diagnostic','terminal'])assert.ok(page.includes('data-page="'+key+'"'));assert.doesNotMatch(page,/data-page="local"/);assert.doesNotThrow(()=>new vm.Script(js));assert.deepEqual(await(await handle(req('/api/health'),{})).json(),{ok:true});});
 
-test('session login, live check and logout replace admin forms',async()=>{
+test('account list replaces browser slots and device summary',async()=>{
  const page=await(await handle(req('/'),{})).text(),js=await(await handle(req('/app.js'),{})).text();
- for(const id of ['teleLogin','teleCheck','teleLogout','teleSlot','ssOpen'])assert.ok(page.includes('id="'+id+'"'));
- assert.doesNotMatch(page,/adminTaskForm|adminProfileForm|Quản lý hồ sơ và tác vụ/);
- const fn=vm.runInNewContext(js.slice(js.indexOf('function teleURI'),js.indexOf('for(const [id,action]'))+';teleURI');
- assert.equal(fn("check","1"),"dexter-login://check/1");
- assert.throws(()=>fn("check","2,3"));
- assert.throws(()=>fn("anything","4"));
+ for(const id of ['teleLogin','accounts','accountFilter','accountSearch'])assert.ok(page.includes('id="'+id+'"'));
+ assert.doesNotMatch(page,/adminTaskForm|adminProfileForm|webSessions|profileSummary|teleStats|Telegram Web/);
+ assert.doesNotMatch(js,/dexter-login:\/\/open|dexter.local.manager/);
+ assert.match(js,/dexter-login:\/\/manager/);
 });

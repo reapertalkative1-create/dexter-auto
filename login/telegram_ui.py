@@ -8,18 +8,6 @@ import time
 from tkinter import messagebox, simpledialog
 import tkinter as tk
 
-ACTIONS = {"login": "Đăng nhập Telegram", "check": "Check Live", "logout": "Đăng xuất"}
-UNKNOWN = "Chưa xác định · Kiểm tra mạng và thử lại."
-REAUTH = "Cần đăng nhập lại · Telegram không xác nhận phiên này."
-
-
-def parse(uri):
-    match = re.fullmatch(r"dexter-login://(login|check|logout)/([1-9]|[1-4][0-9]|50)/?", uri)
-    if not match:
-        raise ValueError("Yêu cầu không hợp lệ.")
-    return match.groups()
-
-
 def config(folder, title):
     path = folder / "app.cfg"
     if path.exists():
@@ -91,65 +79,3 @@ async def authorize(client, title):
             view.destroy()
 
 
-async def operate(client, action, title):
-    from telethon import errors, functions, types
-    try:
-        await asyncio.wait_for(client.connect(), 20)
-        if action == "logout":
-            return "Đã đăng xuất." if await asyncio.wait_for(client.log_out(), 20) else "Chưa xác nhận đăng xuất."
-        if action == "login" and not await asyncio.wait_for(client.is_user_authorized(), 20):
-            notice = await authorize(client, title)
-            if notice:
-                return notice
-        # A new authenticated RPC, never a cached device or connection flag.
-        result = await asyncio.wait_for(client(functions.users.GetUsersRequest([types.InputUserSelf()])), 20)
-        if not result or not isinstance(result[0], types.User):
-            return "Chưa xác định · Không nhận được thông tin tài khoản."
-        if result[0].deleted:
-            return "Tài khoản đã bị xóa."
-        if not result[0].is_self:
-            return "Chưa xác định · Không xác nhận được chủ phiên."
-        return "LIVE · Telegram xác nhận phiên lúc " + time.strftime("%H:%M:%S")
-    except errors.FloodWaitError as exc:
-        return f"Telegram giới hạn yêu cầu. Thử lại sau {exc.seconds} giây."
-    except errors.PasswordHashInvalidError:
-        return "Sai mật khẩu xác minh hai bước."
-    except errors.ApiIdInvalidError:
-        return "API ID hoặc API Hash không hợp lệ. Kiểm tra cấu hình ứng dụng."
-    except (errors.UnauthorizedError, errors.AuthKeyUnregisteredError, errors.SessionRevokedError, errors.SessionExpiredError):
-        return REAUTH
-    except (errors.RPCError, OSError, asyncio.TimeoutError):
-        return UNKNOWN
-    finally:
-        await client.disconnect()
-
-
-async def run(path, credentials, action, title):
-    from telethon import TelegramClient
-    client = TelegramClient(str(path), *credentials, connection_retries=1, request_retries=0,
-                            flood_sleep_threshold=0, receive_updates=action=="login",
-                            device_model="DEXTER Desktop")
-    return await operate(client, action, title)
-
-
-def execute(uri, home):
-    action, number = parse(uri)
-    title = f"DEXTER · Phiên {int(number):02d}"
-    folder = home / "telegram"
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    path = folder / ("slot-" + number + ".session")
-    if action != "login" and not path.is_file():
-        messagebox.showinfo(title, "Chưa đăng nhập phiên này. Hãy chọn Đăng nhập Telegram.")
-        return
-    if not messagebox.askokcancel(title, ACTIONS[action]+" cho phiên "+number+" trên máy này?"):
-        return
-    try:
-        credentials = config(folder, title)
-        if not credentials:
-            return
-        status = asyncio.run(run(path, credentials, action, title))
-        messagebox.showinfo(title, status)
-    except sqlite3.Error:
-        messagebox.showerror(title, "Không đọc được phiên. Đóng cửa sổ đang dùng phiên này rồi thử lại.")
-    except (OSError, ValueError, ImportError, RuntimeError):
-        messagebox.showerror(title, "Không mở được phiên. Kiểm tra bộ cài, cấu hình ứng dụng và kết nối.")

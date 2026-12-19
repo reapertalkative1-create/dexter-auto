@@ -1,30 +1,29 @@
+import tempfile
 import unittest
-from unittest.mock import patch
-from tempfile import TemporaryDirectory
 from pathlib import Path
-import launcher
+from types import SimpleNamespace
+from backend import Backend
 
-prefix = "dexter-login://open/"+"a"*64+"/"
-uri = prefix+"b"*32+","+"c"*32
+class StoreTest(unittest.IsolatedAsyncioTestCase):
+    async def test_restart(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder=Path(d)
+            b=Backend(folder)
+            for i in range(1,4):
+                b.registry.save(i,SimpleNamespace(first_name="QA",last_name=str(i),username="test",phone="private"))
+            self.assertNotIn("private",str(b.snapshot()))
+            b.registry.db.close()
+            other=Backend(folder)
+            self.assertEqual([row["state"] for row in other.snapshot()["accounts"]],["saved"]*3)
+            other.registry.remove(2)
+            self.assertEqual([row["slot"] for row in other.snapshot()["accounts"]],[1,3])
+            other.registry.db.close()
 
-class LauncherTest(unittest.TestCase):
-    def test_invalid(self):
-        for raw in ("", "https://example.com", uri+"?a=1", uri+"/../../", prefix+",".join(["a"*32]*7), uri+' "x'):
-            with self.assertRaises(ValueError):
-                launcher.profiles(raw)
-
-    def test_storage(self):
-        self.assertEqual(len(launcher.profiles(uri)),2)
-        self.assertEqual(launcher.profiles(uri),launcher.profiles(uri+","+"c"*32))
-        self.assertNotEqual(launcher.profiles(uri),launcher.profiles(uri.replace("a"*64,"d"*64)))
-
-    def test_launch(self):
-        with TemporaryDirectory() as tmp, patch.object(launcher,"HOME",Path(tmp)), patch.object(launcher,"browser",return_value="chrome"),patch("launcher.subprocess.Popen") as run:
-            launcher.launch(uri,lambda *_:False)
-            run.assert_not_called()
-            launcher.launch(uri,lambda *_:True)
-            calls=[a.args[0] for a in run.call_args_list]
-            self.assertEqual(len(calls),2)
-            self.assertNotEqual(calls[0][1],calls[1][1])
-            for args in calls:
-                self.assertEqual(args[-1],"https://web.telegram.org/k/")
+    async def test_legacy(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder=Path(d)
+            (folder/"slot-2.session").write_bytes(b"test")
+            (folder/"slot-51.session").write_bytes(b"test")
+            b=Backend(folder)
+            self.assertEqual([row["slot"] for row in b.snapshot()["accounts"]],[2])
+            b.registry.db.close()

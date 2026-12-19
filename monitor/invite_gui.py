@@ -14,7 +14,7 @@ class App:
     def __init__(self,root,client=None):
         self.root=root; self.client=client or InviteClient(); self.events=queue.Queue()
         self.busy=False; self.connected=False; self.closed=False; self.timer=None
-        root.title("DEXTER / Connect");root.geometry("550x455");root.minsize(520,435);root.configure(bg=BG)
+        root.title("DEXTER / Connect");root.geometry("580x495");root.minsize(550,475);root.configure(bg=BG)
         outer=tk.Frame(root,bg=BG,padx=26,pady=22);outer.pack(fill="both",expand=True)
         def label(parent,text,fg=TEXT,bg=BG,font=("Segoe UI",10),**kw):
             return tk.Label(parent,text=text,fg=fg,bg=bg,font=font,justify="left",anchor="w",**kw)
@@ -27,17 +27,14 @@ class App:
         self.entry.pack(fill="x",ipady=8,pady=10);self.entry.bind("<Return>",lambda e:self.connect())
         self.button=tk.Button(card,text="Kết nối",command=self.connect,bg=ACCENT,fg=BG,activebackground="#ba7e65",relief="flat",pady=9,font=("Segoe UI",10,"bold"))
         self.button.pack(fill="x")
-        tk.Button(card,text="Chọn thư mục dữ liệu gốc (chỉ gửi số lượng hồ sơ)",command=self.choose_profiles,bg=PANEL,fg=MUTED,relief="flat").pack(fill="x",pady=(8,0))
+        self.share=tk.BooleanVar(value=self.client.share_accounts)
+        tk.Checkbutton(card,text="Chia sẻ tên, @username và trạng thái với web đã ghép nối",
+            variable=self.share,command=lambda:setattr(self.client,"share_accounts",self.share.get()),
+            bg=PANEL,fg=MUTED,selectcolor=BG,activebackground=PANEL,activeforeground=TEXT).pack(pady=(8,0))
         self.status=label(outer,"●  Chờ mã từ website",ACCENT,wraplength=470);self.status.pack(fill="x")
         self.metrics=label(outer,"CPU —   RAM —   TCP —",MUTED,font=("Consolas",11));self.metrics.pack(anchor="w",pady=7)
         label(outer,"Giữ ứng dụng chạy · Tự gia hạn khi hoạt động.",MUTED).pack(anchor="w")
         root.protocol("WM_DELETE_WINDOW",self.close);root.after(100,self.poll);self.entry.focus_set()
-
-    def choose_profiles(self):
-        directory=filedialog.askdirectory(title="Chọn thư mục data của DEXTER gốc")
-        if directory:
-            self.client.profile_directory=directory
-            self.status.configure(text="Đã chọn thư mục · Chỉ đồng bộ số lượng hồ sơ",fg=ACCENT)
 
     def connect(self):
         if self.busy:return

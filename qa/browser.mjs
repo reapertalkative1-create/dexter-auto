@@ -38,7 +38,7 @@ try{
    assert.match(current,/^[a-f0-9]{32}$/i);assert.notEqual(current,before);
    await waitText(".dex-toast","Đã tạo mã kết nối");await dismiss();
    const code=await page.locator("#pairCode").inputValue(),agent=await api("claim",{mode,code});
-   await api(agent.id+"/heartbeat",{online:false,cpu_percent:17,ram_percent:38,profile_counts:{total:2,with_session:1,authorized:0}},agent.agent_token);return agent
+   await api(agent.id+"/heartbeat",{online:false,cpu_percent:17,ram_percent:38,accounts:mode==="windows"?[{slot:1,name:"Minh Anh",username:"minhanh_qa",state:"live",checked:1700000000},{slot:2,name:"Hoàng Nam",username:"nam_qa",state:"saved",checked:0}]:[]},agent.agent_token);return agent
   }
   try{
    await page.goto(base);await nav("support");await pair("windows","Windows QA");await pair("vps","Ubuntu QA");
@@ -46,24 +46,14 @@ try{
    const card=page.locator("#fleetList .fleet-card").filter({hasText:"Windows QA"});
    await card.getByRole("button",{name:"Đổi tên"}).click();await page.locator("#dexDialogInput").fill("Windows Edited");await click("#dexDialogSubmit");await waitText("#fleetList","Windows Edited");await dismiss();mark("custom-rename");
    await fill("fleetSearch","Ubuntu");assert.equal(await page.locator("#fleetList .fleet-card").count(),1);await fill("fleetSearch","");await page.locator("#fleetFilter").selectOption("windows");assert.equal(await page.locator("#fleetList .fleet-card").count(),1);await page.locator("#fleetFilter").selectOption("all");mark("filters");
-   await nav("manager");await waitText("#profileSummary","Hồ sơ: 2");
-   assert.equal(await page.locator("#adminTasks,#adminProfileForm").count(),0);
-   await page.locator("#teleSlot").selectOption("2");
-   for(const [id,action] of [["teleLogin","login"],["teleCheck","check"],["teleLogout","logout"]]){
-    assert.ok(await page.locator("#"+id).isVisible());
-    assert.equal(await page.evaluate(action=>teleURI(action,slot.value),action),"dexter-login://"+action+"/2");
-   }
-   await page.locator("#webSessions input").nth(0).check();
-   await page.locator("#webSessions input").nth(1).check();
-   assert.equal(await page.locator("#webSessions input:checked").count(),2);
-   assert.equal(await page.locator("#ssOpen").isEnabled(),true);
-   const link=await page.evaluate(()=>loginLink(source.value,chosen()));
-   assert.match(link,/^dexter-login:\/\/open\/[0-9a-f]{64}\/[0-9a-f]{32},[0-9a-f]{32}$/);
+   await nav("manager");await waitText("#accounts","Minh Anh");
+   assert.equal(await page.locator("#teleStats,#profileSummary,#webSessions,#adminTasks").count(),0);
+   assert.equal(await page.locator(".account-row").count(),2);
    if(!shard&&!i)await page.locator('[data-page="manager"]').screenshot({path:"qa-results/manager-"+(mobile?"mobile":"desktop")+".png"});
-   await page.locator("#webSource").selectOption({label:"Windows Edited"});
-   await waitText("#webNotice","chưa có phiên");
-   assert.equal(await page.locator("#ssOpen").isDisabled(),true);
-   mark("telegram-controls-no-live-account");
+   await fill("accountSearch","@nam_qa");assert.equal(await page.locator(".account-row").count(),1);
+   await fill("accountSearch","");await page.locator("#accountFilter").selectOption("live");
+   assert.equal(await page.locator(".account-row").count(),1);
+   await page.locator("#accountFilter").selectOption("");mark("backend-accounts");
    await nav("forward");await fill("forwardLink","https://t.me/example_channel/123");await fill("forwardText","QA draft");await page.locator("#forwardConsent").check();assert.ok((await page.locator("#forwardOpen").getAttribute("href")).startsWith("https://t.me/share/url?"));mark("manual-draft-no-send");
    await nav("network-diagnostic");await click("#networkCheck");await waitText("#networkResult","Phản hồi thành công");mark("https-diagnostic");
    await nav("terminal");await waitText("#eventLog","Kết nối online");const logDownload=page.waitForEvent("download");await click("#exportLogs");assert.equal((await logDownload).suggestedFilename(),"DEXTER-connection-log.txt");await click("#clearLogs");await click("#dexDialogSubmit");await waitText("#eventLog","Chưa có sự kiện");mark("logs-export-clear");

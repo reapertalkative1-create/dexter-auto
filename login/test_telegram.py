@@ -1,45 +1,55 @@
+import tempfile
 import unittest
-from unittest.mock import AsyncMock, patch
-import telegram_ui as ui
-
-class TestLinks(unittest.TestCase):
-    def test_reject(self):
-        for link in ("check/0","check/51","login/01","check/1,2","check/../1","login/3?q","check/1/evil","delete/1"):
-            with self.assertRaises(ValueError):
-                ui.parse("dexter-login://"+link)
-        self.assertEqual(ui.parse("dexter-login://check/50"), ("check","50"))
+from pathlib import Path
+from unittest.mock import AsyncMock,MagicMock,patch
+from backend import Backend
+from telethon import types,errors,functions
 
 class Live(unittest.IsolatedAsyncioTestCase):
-    async def test_real_request_shape(self):
-        from telethon import types, functions, errors
-        c = AsyncMock()
-        c.return_value=[types.User(id=1,is_self=True)]
-        self.assertTrue((await ui.operate(c,"check","")).startswith("LIVE"))
-        request=c.await_args.args[0]
-        self.assertIsInstance(request,functions.users.GetUsersRequest)
-        self.assertIsInstance(request.id[0],types.InputUserSelf)
-        c.disconnect.assert_awaited_once()
-        c.is_user_authorized.assert_not_called()
-        c.return_value=[types.User(id=1,is_self=True,deleted=True)]
-        self.assertIn("đã bị xóa",await ui.operate(c,"check",""))
-        c.return_value=[]
-        self.assertIn("Chưa xác định",await ui.operate(c,"check",""))
-        for error,result in [(TimeoutError(),ui.UNKNOWN),(errors.AuthKeyUnregisteredError(None),ui.REAUTH),
-                            (errors.SessionRevokedError(None),ui.REAUTH),(errors.FloodWaitError(None,capture=20),"20 giây")]:
-            c.side_effect=error
-            self.assertIn(result,await ui.operate(c,"check",""))
-
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.b=Backend(Path(self.tmp.name))
+        self.c=MagicMock()
+        self.c.is_connected.return_value=True
+        self.c.is_user_authorized=AsyncMock(return_value=True)
+        self.c.disconnect=AsyncMock()
+        self.c.log_out=AsyncMock(return_value=True)
+        self.c2=AsyncMock(return_value=[types.User(id=1,is_self=True,first_name="Lan",username="qa_lan")])
+        self.c2.is_connected=self.c.is_connected
+        self.c2.is_user_authorized=self.c.is_user_authorized
+        self.c2.disconnect=self.c.disconnect
+        self.c2.log_out=self.c.log_out
+        self.p=patch("telethon.TelegramClient",return_value=self.c2)
+        self.p.start()
+    def tearDown(self):
+        self.p.stop()
+        self.b.registry.db.close()
+        self.tmp.cleanup()
+    async def test_lifecycle(self):
+        b=self.b
+        b.credentials=(1,"fake")
+        await b.command("add",0)
+        self.assertEqual(b.snapshot()["accounts"][0]["name"],"Lan")
+        self.assertEqual(b.snapshot()["accounts"][0]["state"],"live")
+        self.c.disconnect.assert_not_awaited()
+        (b.registry.folder/"slot-1.session").touch()
+        await b.command("check",1)
+        self.assertIsInstance(self.c2.await_args.args[0],functions.users.GetUsersRequest)
+        await b.command("stop",1)
+        self.c.disconnect.assert_awaited_once()
+        self.assertEqual(b.snapshot()["accounts"][0]["state"],"saved")
+        with patch("tkinter.messagebox.askyesno",return_value=True):
+            await b.command("logout",1)
+        self.assertEqual(b.snapshot()["accounts"],[])
+    async def test_errors(self):
+        await self.b.perform("login",1,(1,"fake"))
+        (self.b.registry.folder/"slot-1.session").touch()
+        for exc,state in [(TimeoutError(),"unknown"),(errors.FloodWaitError(None,capture=20),"unknown"),(errors.AuthKeyUnregisteredError(None),"reauth")]:
+            self.c2.side_effect=exc
+            await self.b.perform("check",1,(1,"fake"))
+            self.assertEqual(self.b.snapshot()["accounts"][0]["state"],state)
     async def test_cancel(self):
-        c=AsyncMock()
-        c.is_user_authorized.return_value=False
-        with patch.object(ui,"authorize",AsyncMock(return_value="cancelled")):
-            self.assertEqual(await ui.operate(c,"login",""),"cancelled")
-        c.assert_not_awaited()
-        c.disconnect.assert_awaited_once()
-
-    async def test_logout(self):
-        c=AsyncMock()
-        c.log_out.return_value=False
-        self.assertIn("Chưa",await ui.operate(c,"logout",""))
-        c.log_out.return_value=True
-        self.assertEqual(await ui.operate(c,"logout",""),"Đã đăng xuất.")
+        self.c.is_user_authorized.return_value=False
+        with patch("telegram_ui.authorize",AsyncMock(return_value="cancelled")):
+            self.assertEqual(await self.b.perform("login",1,(1,"fake")),"cancelled")
+        self.assertEqual(self.b.snapshot()["accounts"],[])

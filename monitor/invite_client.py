@@ -1,4 +1,4 @@
-"""Web-generated code client. Telemetry only; no local account data."""
+"""Web-generated code client. Account labels are opt-in."""
 import re
 import os
 from pathlib import Path
@@ -54,6 +54,7 @@ class InviteClient:
         self.sample = sample or measure
         self.device = self.token = ""
         self.expires_at = None
+        self.share_accounts = os.environ.get("DEXTER_SHARE_ACCOUNTS") == "1"
         self.profile_directory = os.environ.get("DEXTER_PROFILE_DATA_DIR", "")
 
     def _post(self, path, payload, token=""):
@@ -80,6 +81,9 @@ class InviteClient:
         data=self.sample()
         counts=profile_counts(self.profile_directory)
         if counts is not None:data={**data,"profile_counts":counts}
+        if self.share_accounts:
+            rows=account_summary()
+            if rows is not None:data={**data,"accounts":rows}
         reply=self.request(self.device+"/heartbeat",data,self.token)
         if isinstance(reply,dict) and isinstance(reply.get("expires_at"),(int,float)):
             self.expires_at=reply["expires_at"]
@@ -107,3 +111,22 @@ def explain(exc):
         if exc.code>=500:return "Máy chủ chưa sẵn sàng. Thử lại sau."
     if isinstance(exc,ValueError):return str(exc)
     return "Không kết nối được. Kiểm tra mạng."
+
+def account_summary(folder=None):
+    import sqlite3
+    from contextlib import closing
+    import time
+    if folder is None:
+        base=Path(os.environ["LOCALAPPDATA"]) if os.name=="nt" else Path.home()/".local"/"share"
+        folder=base/"DexterLogin"/"telegram"
+    db=folder/"accounts.sqlite"
+    try:
+        if not db.exists():return []
+        with closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True,timeout=.3)) as conn:
+            rows=conn.execute("SELECT slot,name,username,state,checked FROM accounts ORDER BY slot LIMIT 50").fetchall()
+        pulse=folder/"active"
+        online=pulse.exists() and abs(time.time()-pulse.stat().st_mtime)<20
+        return [dict(slot=n,name=name[:80],username=user[:32],state=state if state!="live" or online else "saved",checked=checked)
+                for n,name,user,state,checked in rows]
+    except (sqlite3.Error,OSError,ValueError,TypeError):
+        return None

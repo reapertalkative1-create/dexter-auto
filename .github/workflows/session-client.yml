@@ -15,8 +15,9 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r login/requirements.txt pyinstaller
+      - run: node scripts/local-manager.mjs
       - run: python -m unittest discover -s login -v
-      - run: python -m PyInstaller --onefile --noconsole --name DexterLogin --paths monitor --hidden-import vault --hidden-import telegram_ui --paths login --collect-all telethon --collect-all qrcode login/launcher.py
+      - run: python -m PyInstaller --onefile --noconsole --name DexterLogin --paths monitor --hidden-import vault --hidden-import telegram_ui --hidden-import server --hidden-import backend --add-data "login/DEXTER-SESSION.html:." --paths login --collect-all telethon --collect-all qrcode login/launcher.py
       - run: |
           Start-Process -FilePath dist/DexterLogin.exe -ArgumentList "--install" -Wait
           if (!(Test-Path "$env:LOCALAPPDATA/DexterLogin/DexterLogin.exe")) { throw "Install failed" }

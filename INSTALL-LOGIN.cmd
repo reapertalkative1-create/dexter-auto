@@ -1,5 +1,6 @@
 @echo off
 cd /d "%~dp0"
+if not exist "DexterLogin.exe" if not exist "login\DEXTER-SESSION.html" node scripts\local-manager.mjs
 if exist "DexterLogin.exe" (
  start /wait "" "DexterLogin.exe" --install
  exit /b
