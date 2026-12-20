@@ -130,6 +130,17 @@ try{
  assert.equal(await panel.locator("#error").textContent(),"");
  await panel.locator("#cancel").click();
  assert.equal(page.url(),origin+"/#manager");
+ // A restart used to leave the open tab holding a stale panel token, so the
+ // "Kết nối lại" button could only ever answer 403 and the panel stayed
+ // locked. Simulate that exact state and prove the tab recovers by itself.
+ const panelFrame=page.frames().find(f=>f.url().includes("/desktop/panel"));
+ assert.ok(panelFrame,"panel frame not found");
+ await panelFrame.evaluate(()=>localStorage.setItem("dexter-control","0".repeat(64)));
+ await page.evaluate(()=>document.getElementById("desktopRetry").click());
+ await panel.getByText("Backend đang chạy").first().waitFor({timeout:20000});
+ const healed=await panelFrame.evaluate(()=>localStorage.getItem("dexter-control"));
+ assert.match(healed,/^[a-f0-9]{64}$/);
+ assert.notEqual(healed,"0".repeat(64));
  assert.equal(context.pages().length,1);
  assert.deepEqual(failures,[]);
  console.log("PASS Chrome: dashboard, settings, autosave, QR and phone in a single hosted tab.");
