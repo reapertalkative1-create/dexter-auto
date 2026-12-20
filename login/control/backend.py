@@ -174,9 +174,6 @@ class Registry:
     def slots(self):
         return {row[0] for row in self.db.execute("SELECT slot FROM accounts")}
 
-    def restorable(self):
-        return [row[0] for row in self.db.execute(
-            "SELECT slot FROM accounts WHERE state IN ('saved','unknown') ORDER BY slot")]
 
     def keyed(self):
         """Map a session-key fingerprint to the slot already holding it."""
@@ -1342,12 +1339,6 @@ class Backend:
         atomic(self.folder/"app.cfg",f"{cfg[0]} {cfg[1]}".encode("ascii"))
         self.config=cfg
         self.notice="Đã lưu API trên backend."
-        self.restore()
-
-    def restore(self):
-        for n in self.registry.restorable():
-            if n not in self.tasks:
-                self.start("restore", n)
 
     def next_free(self, known=None):
         known = self.registry.slots() if known is None else known

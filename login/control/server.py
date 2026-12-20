@@ -137,7 +137,6 @@ class Controller:
         self.monitor=Monitor(self.home,self.port)
         atomic(self.marker,self.authority.encode())
         await self.http.start_serving()
-        self.backend.restore()
         self.monitor_task=asyncio.create_task(self.monitor.run())
         self.pulse_task=asyncio.create_task(self.maintain())
         if not background:await asyncio.to_thread(self.opener,dashboard_url(self.authority))

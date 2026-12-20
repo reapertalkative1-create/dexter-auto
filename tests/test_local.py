@@ -197,6 +197,11 @@ class Local(unittest.IsolatedAsyncioTestCase):
         # The panel token must survive a restart: a browser already holding it
         # keeps working, so "Kết nối lại" is not stuck on 403 forever.
         self.assertEqual(before,self.ctrl.token)
+        # A restart no longer reopens every stored session by itself.
+        self.assertFalse(self.b.clients)
+        self.assertEqual(self.b.snapshot()["accounts"][0]["state"],"saved")
+        await self.post("/check/1")
+        await self.finish()
         self.assertEqual(self.b.snapshot()["accounts"][0]["state"],"live")
     async def test_pause_resume(self):
         await self.qr()
@@ -206,6 +211,37 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.b.snapshot()["accounts"][0]["paused"])
         await self.post("/check/1");await self.finish()
         self.assertTrue(self.b.clients)
+    async def test_launch_never_connects_stored_accounts(self):
+        # Stored sessions must stay closed when the app starts or the API is saved.
+        # Opening them all made every account look "Đang xử lý…" and dropped the
+        # live ones, even when the user had ticked a single row.
+        await self.config()
+        for i in range(1,4):
+            (self.home/"telegram"/f"slot-{i}.session").write_bytes(b"authorized")
+        with self.b.db:
+            for i in range(1,4):
+                self.b.db.execute("INSERT INTO accounts(slot,name,state) VALUES(?, '', 'saved')",(i,))
+        await self.ctrl.close()
+        opened=len(Fake.opened)
+        await self.start()
+        await asyncio.sleep(.2)
+        # A launch must open no session at all, not even one.
+        self.assertEqual(len(Fake.opened),opened)
+        self.assertEqual(self.b.tasks,{})
+        self.assertFalse(self.b.clients)
+        self.assertEqual([r["state"] for r in self.b.snapshot()["accounts"]],["saved"]*3)
+        # Saving API settings must not sweep every stored session either.
+        await self.post("/configure",dict(api_id="4321",api_hash="c"*32,replace=True))
+        await asyncio.sleep(.2)
+        self.assertEqual(len(Fake.opened),opened)
+        # One ticked row runs only itself; the other two are untouched.
+        before=len(Fake.opened)
+        await self.post("/bulk",{"op":"check","slots":[2]})
+        await self.finish()
+        self.assertEqual(len(Fake.opened)-before,1)
+        states={r["slot"]:r["state"] for r in self.b.snapshot()["accounts"]}
+        self.assertEqual(states[2],"live")
+        self.assertEqual((states[1],states[3]),("saved","saved"))
     async def test_logout_removed(self):
         await self.qr()
         self.assertEqual((await self.request("/logout/1",{"confirm":True}))[0],404)
@@ -765,7 +801,10 @@ class Local(unittest.IsolatedAsyncioTestCase):
         atomic(folder/"config-2/app.cfg",b"3456 "+b"a"*32)
         (folder/"slot-2.session").write_bytes(b"authorized")
         (folder/"accounts.sqlite").unlink()
-        await self.start();await self.finish()
+        await self.start()
+        # Nothing opens by itself now; connect the account explicitly.
+        await self.post("/check/2")
+        await self.finish()
         self.assertEqual(self.b.clients[2].creds,(3456,"a"*32))
         self.assertEqual(self.b.config,(3456,"a"*32))
     async def test_isolation(self):
