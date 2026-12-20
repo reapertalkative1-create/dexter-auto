@@ -1,0 +1,237 @@
+import asyncio, os, tempfile, sys, unittest, json
+from types import SimpleNamespace
+from pathlib import Path
+from datetime import datetime, timezone, timedelta
+root=Path(__file__).resolve().parents[1]
+sys.path[:0]=[str(root/"login"/"control"),str(root/"monitor")]
+from launcher import reopen
+from server import Controller,WEB_ORIGIN
+from backend import atomic,read_config,Problem,errors
+from telethon import TelegramClient
+
+class Fake:
+    opened=[]
+    def __init__(self,path,*creds,**opts):
+        self.path=Path(path)
+        self.path.touch()
+        self.creds=creds
+        self.connected=False
+        self.wait=asyncio.Event()
+        self.opened.append(self)
+    async def connect(self):self.connected=True
+    async def disconnect(self): self.connected=False
+    def is_connected(self):return self.connected
+    async def is_user_authorized(self):return self.path.read_bytes()==b"authorized"
+    async def qr_login(self):
+        async def scan():
+            await self.wait.wait()
+            self.path.write_bytes(b"authorized")
+        return SimpleNamespace(expires=datetime.now(timezone.utc)+timedelta(seconds=30),url="tg://login?token=TEST_LOCAL_ONLY",wait=scan)
+    async def send_code_request(self,phone):return SimpleNamespace(phone_code_hash="sample-only")
+    async def sign_in(self,**kw):
+        if kw.get("code")=="99999":raise errors.PhoneCodeInvalidError(None)
+        if kw.get("code")=="00000":raise errors.SessionPasswordNeededError(None)
+        if kw.get("password")!="secret-test":raise AssertionError()
+        self.path.write_bytes(b"authorized")
+    async def get_me(self):
+        if not await self.is_user_authorized():return None
+        return SimpleNamespace(first_name="QA", last_name="Local",is_self=True,deleted=False,username="fake")
+    async def log_out(self):self.path.unlink();return True
+
+class Local(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.home=Path(self.tmp.name)
+        self.pages=[]
+        await self.start()
+    async def start(self):
+        self.ctrl=Controller(self.home,0,self.pages.append)
+        await self.ctrl.open(True,Fake)
+        self.b=self.ctrl.backend
+        self.auth={"host":self.ctrl.host,"x-dexter":self.ctrl.token,"origin":self.ctrl.origin,"content-type":"application/json"}
+    async def asyncTearDown(self):
+        await self.ctrl.close()
+        self.tmp.cleanup()
+    async def request(self,path,body=None,headers=None):
+        port=self.ctrl.port
+        reader,writer=await asyncio.open_connection("127.0.0.1",port)
+        data=json.dumps(body).encode() if body is not None else b""
+        verb="POST" if body is not None else "GET"
+        h=self.auth if headers is None else headers
+        writer.write((f"{verb} {path} HTTP/1.1\r\n"+"".join(f"{k}: {v}\r\n" for k,v in h.items())+f"Content-Length: {len(data)}\r\n\r\n").encode()+data)
+        await writer.drain()
+        h,raw=(await reader.read()).split(b"\r\n\r\n",1)
+        writer.close();await writer.wait_closed()
+        self.assertIn(b"no-store",h)
+        return int(h.split()[1]),json.loads(raw) if path!="/" else raw
+    async def post(self,path,body={}):
+        n,d=await self.request(path,body)
+        self.assertEqual(n,202,d)
+    async def phase(self,phase):
+        for i in range(200):
+            view=self.b.snapshot()["login"]
+            if view and view["phase"]==phase:return view
+            await asyncio.sleep(.005)
+        self.fail((phase,self.b.snapshot()))
+    async def answer(self,phase,text):
+        job=await self.phase(phase)
+        await self.post("/answer",dict(id=job["id"],nonce=job["prompt"]["nonce"],value=text))
+    async def config(self):await self.post("/configure",dict(api_id="1234",api_hash="b"*32))
+    async def finish(self):
+        await asyncio.gather(*list(self.b.tasks.values()),return_exceptions=True)
+        self.assertFalse(self.b.tasks)
+    async def qr(self):
+        await self.config()
+        await self.post("/login",{"method":"qr"})
+        job=await self.phase("qr")
+        self.assertGreater(len(job["prompt"]["matrix"]),25)
+        self.assertNotIn("TEST_LOCAL_ONLY",str(job))
+        Fake.opened[-1].wait.set()
+        await self.finish()
+        self.assertEqual(self.b.snapshot()["accounts"][0]["state"],"live")
+    async def test_settings_persist_once(self):
+        from unittest.mock import patch
+        await self.config()
+        path=self.b.folder/"app.cfg"
+        self.assertEqual(read_config(path),(1234,"b"*32))
+        if os.name=="nt":
+            self.assertNotIn(b"b"*32,path.read_bytes())
+        else:
+            self.assertEqual(path.stat().st_mode & 0o777,0o600)
+        with patch("backend.atomic") as write:
+            await self.config()
+            write.assert_not_called()
+        await self.ctrl.close()
+        await self.start()
+        result=(await self.request("/accounts"))[1]
+        self.assertTrue(result["configured"])
+        self.assertNotIn("api_id",result)
+        self.assertNotIn("b"*32,str(result))
+        await self.post("/login",{"method":"qr"})
+        first=await self.phase("qr")
+        self.assertEqual(Fake.opened[-1].creds,(1234,"b"*32))
+        Fake.opened[-1].wait.set()
+        await self.finish()
+        await self.post("/login",{"method":"phone"})
+        second=await self.phase("phone")
+        self.assertNotEqual(first["slot"],second["slot"])
+        self.assertEqual(Fake.opened[-1].creds,(1234,"b"*32))
+        await self.post("/answer",dict(id=second["id"],cancel=True))
+        await self.finish()
+        await self.post("/logout/1",{"confirm":True})
+        await self.finish()
+        self.assertTrue(self.b.snapshot()["configured"])
+        self.assertEqual(read_config(path),(1234,"b"*32))
+
+    async def test_explicit_settings_change(self):
+        from unittest.mock import patch
+        await self.config()
+        new=dict(api_id="3210",api_hash="e"*32)
+        self.assertEqual((await self.request("/configure",new))[0],409)
+        self.assertEqual((await self.request("/configure",dict(new,replace=True,api_hash="xyz")))[0],409)
+        with patch("backend.os.replace",side_effect=PermissionError):
+            self.assertEqual((await self.request("/configure",dict(new,replace=True)))[0],500)
+        self.assertEqual(self.b.config,(1234,"b"*32))
+        self.assertEqual(read_config(self.b.folder/"app.cfg"),self.b.config)
+        await self.post("/configure",dict(new,replace=True))
+        await self.ctrl.close()
+        await self.start()
+        self.assertEqual(self.b.config,(3210,"e"*32))
+
+    async def test_reload_and_reopen(self):
+        await self.qr()
+        self.assertTrue(await reopen(self.home,self.ctrl.port,False,self.pages.append))
+        self.assertEqual(len(self.pages),1)
+        self.assertIn(self.ctrl.token,self.pages[0])
+        self.assertTrue(self.b.clients[1].connected)
+        before=self.ctrl.token
+        await self.ctrl.close()
+        await self.start()
+        await self.finish()
+        self.assertNotEqual(before,self.ctrl.token)
+        self.assertEqual(self.b.snapshot()["accounts"][0]["state"],"live")
+    async def test_pause_logout(self):
+        await self.qr()
+        await self.post("/stop/1");await self.finish()
+        await self.ctrl.close();await self.start()
+        self.assertFalse(self.b.clients)
+        self.assertTrue(self.b.snapshot()["accounts"][0]["paused"])
+        await self.post("/check/1");await self.finish()
+        self.assertTrue(self.b.clients)
+        self.assertEqual((await self.request("/logout/1",{}))[0],409)
+        await self.post("/logout/1",{"confirm":True});await self.finish()
+        self.assertFalse(self.b.snapshot()["accounts"])
+    async def test_phone_otp_2fa(self):
+        await self.config()
+        await self.post("/login",dict(method="phone"))
+        await self.answer("phone","+1 202 555 0199")
+        await self.answer("code","99999")
+        await self.answer("code","00000")
+        await self.answer("password","secret-test")
+        await self.finish()
+        n,result=await self.request("/accounts")
+        self.assertEqual(result["accounts"][0]["name"],"QA Local")
+        for secret in ("secret-test","00000","12025550199","b"*32,"sample-only"):
+            self.assertNotIn(secret,str(result))
+            self.assertFalse(any(secret.encode() in p.read_bytes() for p in self.home.rglob("*") if p.is_file() and p.name!="app.cfg"))
+    async def test_cancel_and_lock(self):
+        await self.config();await self.post("/login",{"method":"qr"})
+        j=await self.phase("qr")
+        self.assertEqual((await self.request("/login",dict(method="phone")))[0],409)
+        await self.post("/answer",dict(id=j["id"],cancel=True))
+        await self.finish()
+        self.assertFalse(self.b.snapshot()["accounts"])
+        self.assertIsNone(self.b.job)
+        self.assertFalse((self.home/"telegram/slot-1.session").exists())
+    async def test_old_private_config(self):
+        await self.ctrl.close()
+        folder=self.home/"telegram"
+        (folder/"config-2").mkdir()
+        atomic(folder/"config-2/app.cfg",b"3456 "+b"a"*32)
+        (folder/"slot-2.session").write_bytes(b"authorized")
+        (folder/"accounts.sqlite").unlink()
+        await self.start();await self.finish()
+        self.assertEqual(self.b.clients[2].creds,(3456,"a"*32))
+        self.assertEqual(self.b.config,(3456,"a"*32))
+    async def test_isolation(self):
+        for patch in [{"x-dexter":""},{"origin":"https://example.org"},{"sec-fetch-site":"cross-site"},{"host":"example.org"},{"origin":WEB_ORIGIN}]:
+            self.assertEqual((await self.request("/configure",{},dict(self.auth,**patch)))[0],403)
+        self.assertEqual((await self.request("/accounts",headers={"host":self.ctrl.host}))[0],403)
+        code,html=await self.request("/")
+        self.assertEqual(code,200);self.assertNotIn(self.ctrl.token.encode(),html)
+        self.assertNotIn(b"tkinter",html);self.assertIn(b'id="tgPhone"',html)
+        self.assertFalse(self.pages)
+    async def test_remote_button_only_opens_local_web(self):
+        rid="e"*32
+        h={"origin":WEB_ORIGIN,"host":self.ctrl.host,"x-dexter-desktop":"1"}
+        result=await self.request("/desktop/start/qr/"+rid,{},h)
+        self.assertEqual(result,(202,{"phase":"running"}))
+        self.assertIsNone(self.b.job)
+        self.assertEqual((await self.request("/accounts",headers=h))[0],403)
+        self.assertEqual((await self.request("/desktop/status/"+rid,headers=h))[1],{"phase":"running"})
+    async def test_no_data_config(self):
+        self.assertEqual((await self.request("/login",{"method":"phone"}))[0],409)
+        self.assertEqual((await self.request("/configure",dict(api_id="invalid",api_hash="123")))[0],409)
+        self.assertIsNone(self.b.config)
+    async def test_monitor_persist(self):
+        async def idle():await asyncio.Event().wait()
+        self.ctrl.monitor_task.cancel()
+        self.ctrl.monitor_task=asyncio.create_task(idle())
+        link=self.ctrl.monitor.link
+        link.request=lambda *args:{"id":"a"*64,"agent_token":"b"*64}
+        await self.post("/link",{"code":"e"*32})
+        from server import Monitor
+        fresh=Monitor(self.home,1234)
+        self.assertEqual(fresh.link.token,"b"*64)
+        self.assertFalse(fresh.link.share_accounts)
+        self.assertNotIn("b"*64,str(fresh.snapshot()))
+        await self.post("/unlink")
+        self.assertFalse(Monitor(self.home,1234).link.token)
+    async def test_real_telethon_sqlite_offline(self):
+        path=self.home/"telegram"/"offline.session"
+        c=TelegramClient(str(path),1234,"f"*32)
+        self.assertTrue(path.exists())
+        await c.disconnect()
+    async def test_stop_from_web(self):
+        await self.post("/shutdown",dict(confirm=True))
+        await asyncio.wait_for(self.ctrl.exit.wait(),2)

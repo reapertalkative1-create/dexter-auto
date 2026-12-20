@@ -13,4 +13,4 @@ for %%F in ("DEXTER.exe" "..\windows\DEXTER.exe") do (
 )
 call INSTALL-LOGIN.cmd
 if errorlevel 1 exit /b 1
-start "" "%LOCALAPPDATA%\DexterLogin\venv\Scripts\pythonw.exe" -I "%LOCALAPPDATA%\DexterLogin\launcher.py"
+start "" "%LOCALAPPDATA%\DexterLogin\venv\Scripts\pythonw.exe" -I "%~dp0login\control\launcher.py"

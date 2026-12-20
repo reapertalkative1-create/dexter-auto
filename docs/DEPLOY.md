@@ -12,11 +12,11 @@ dist/DEXTER.exe --self-test
 
 ## Ubuntu
 
-Trên Ubuntu Desktop, cài Python 3.10 trở lên, python3-venv, python3-tk, xdg-utils và Node.js 22. Chạy `bash START-CONNECT.sh` từ thư mục mã nguồn. Mã ghép nối trên web dùng loại Ubuntu VPS. Máy không có màn hình dùng `bash START-CONNECT.sh --monitor` để gửi trạng thái. Đăng nhập Telegram cần phiên đồ họa để người dùng xác nhận trên máy.
+Trên Ubuntu Desktop, cài Python 3.10 trở lên, python3-venv, xdg-utils và trình duyệt. Chạy `bash START-CONNECT.sh` từ thư mục mã nguồn. Mã ghép nối trên web dùng loại Ubuntu VPS. Máy không có màn hình dùng `bash START-CONNECT.sh --monitor` để gửi trạng thái. Đăng nhập Telegram cần phiên đồ họa để người dùng xác nhận trên máy.
 
 ## Ghép nối
 
-Chọn Mở web, tạo mã cho Windows hoặc Ubuntu ở Trung tâm vận hành. Dán mã trong cửa sổ DEXTER. Mã dùng một lần trong 10 phút. Mã cũ không dùng lại sau khi đóng ứng dụng. Xóa thiết bị trên web để thu hồi quyền ghép nối. Khi mất mạng, ứng dụng tự thử lại sau 30 giây.
+Trên trang cục bộ, chọn Đồng bộ trạng thái lên web, lấy mã ghép nối từ Trung tâm vận hành và dán tại đây. Mã dùng một lần. DEXTER giữ kết nối ghép nối qua các lần mở. Chọn Ngắt kết nối để xóa khóa trên máy hoặc xóa thiết bị trên web để thu hồi quyền. API Telegram được nhập riêng trong Cài đặt trên máy chạy backend.
 
 Trạng thái kết nối web dựa trên lần cập nhật gần nhất trong 90 giây. Ứng dụng máy tính kiểm tra dịch vụ nội bộ tại 127.0.0.1:18769. Trình giám sát VPS không màn hình giữ phép đo TCP cổng 8765 cho dịch vụ cũ. Trạng thái đăng nhập Telegram được kiểm tra riêng trong danh sách tài khoản.
 

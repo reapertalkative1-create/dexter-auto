@@ -1,0 +1,216 @@
+"""Local-first Telegram controller. HTTP only on loopback. No desktop UI."""
+import asyncio
+import json
+import os
+from pathlib import Path
+import secrets
+import re
+import time
+import urllib.error
+import webbrowser
+from contextlib import suppress
+from backend import Backend, Problem, atomic, protect
+from invite_client import InviteClient, explain
+from agent import DEFAULT_URL, measure
+
+PORT=18769
+WEB_ORIGIN=DEFAULT_URL
+
+class Monitor:
+    def __init__(self, home, port):
+        self.file=home/"web-link.bin"
+        self.link=InviteClient("windows" if os.name=="nt" else "vps",sample=lambda:measure(port))
+        self.link.share_accounts=False
+        self.message=""
+        self.metrics={}
+        self.lock=asyncio.Lock()
+        self.wake=asyncio.Event()
+        try:
+            d=json.loads(protect(self.file.read_bytes(),False))
+            if all(re.fullmatch("[a-f0-9]{64}",d[k]) for k in ["device","token"]):
+                self.link.device=d["device"]
+                self.link.token=d["token"]
+                self.link.share_accounts=d.get("share") is True
+        except (ValueError,TypeError,KeyError,OSError):pass
+
+    def snapshot(self):
+        return {"paired":bool(self.link.token),"share":self.link.share_accounts,
+                "message":self.message,"metrics":self.metrics}
+
+    def persist(self):
+        atomic(self.file,json.dumps({"device":self.link.device,"token":self.link.token,
+                    "share":self.link.share_accounts}).encode())
+
+    def forget(self):
+        self.file.unlink(missing_ok=True)
+        self.link.disconnect()
+        self.link.share_accounts=False
+        self.metrics={}
+
+    async def edit(self,action,data):
+        async with self.lock:
+            if action=="unlink":
+                self.forget()
+                self.message="Đã ngắt đồng bộ."
+            elif action=="link":
+                try:await asyncio.to_thread(self.link.connect,data["code"])
+                except Exception as e:raise Problem(explain(e))
+                self.link.share_accounts=data.get("share") is True
+                self.persist()
+                self.message="Đã ghép nối."
+            elif action=="share" and self.link.token:
+                self.link.share_accounts=data.get("share") is True
+                self.persist()
+            else:raise Problem("Chưa ghép nối web.")
+            self.wake.set()
+
+    async def run(self):
+        while True:
+            self.wake.clear()
+            if self.link.token:
+                async with self.lock:
+                    try:
+                        self.metrics=await asyncio.to_thread(self.link.heartbeat)
+                        self.message="Đã đồng bộ trạng thái."
+                    except Exception as exc:
+                        self.message=explain(exc)
+                        if isinstance(exc,urllib.error.HTTPError) and exc.code in (401,404):
+                            self.forget()
+            try:await asyncio.wait_for(self.wake.wait(),30)
+            except asyncio.TimeoutError:pass
+
+
+class Controller:
+    def __init__(self,home,port=PORT,opener=webbrowser.open):
+        self.home=Path(home)
+        self.home.mkdir(parents=True,exist_ok=True,mode=0o700)
+        self.marker=self.home/"controller.key"
+        self.port=port
+        self.opener=opener
+        self.token=secrets.token_hex(32)
+        self.nonce=secrets.token_hex(16)
+        self.exit=asyncio.Event()
+        self.requests={}
+        self.last_open=-100
+        self.processing=set()
+
+    async def open(self,background=False,factory=None):
+        self.http=await asyncio.start_server(self.handle,"127.0.0.1",self.port,limit=16384,start_serving=False)
+        self.port=self.http.sockets[0].getsockname()[1]
+        self.host=f"127.0.0.1:{self.port}"
+        self.origin="http://"+self.host
+        page=Path(__file__).with_name("DEXTER-SESSION.html").read_text(encoding="utf-8")
+        self.page=page.replace("<script>",f'<script nonce="{self.nonce}">').replace("<style>",f'<style nonce="{self.nonce}">').encode()
+        self.backend=Backend(self.home/"telegram",**({"factory":factory} if factory else {}))
+        self.pulse=self.backend.folder/"active"
+        self.pulse.write_bytes(secrets.token_hex(16).encode())
+        self.monitor=Monitor(self.home,self.port)
+        atomic(self.marker,self.token.encode())
+        await self.http.start_serving()
+        self.backend.restore()
+        self.monitor_task=asyncio.create_task(self.monitor.run())
+        self.pulse_task=asyncio.create_task(self.maintain())
+        if not background:self.launch()
+
+    async def maintain(self):
+        while True:
+            self.pulse.touch()
+            now=time.monotonic()
+            for k in list(self.requests):
+                if self.requests[k][1]<now:
+                    self.requests.pop(k,None)
+                    self.backend.remote_status.pop(k,None)
+            await asyncio.sleep(5)
+
+    def launch(self,fragment=""):
+        self.last_open=time.monotonic()
+        asyncio.create_task(asyncio.to_thread(self.opener,self.origin+"/#"+self.token+fragment))
+
+    async def close(self):
+        self.http.close()
+        await self.http.wait_closed()
+        for job in (self.pulse_task,self.monitor_task):job.cancel()
+        await asyncio.gather(self.pulse_task,self.monitor_task,return_exceptions=True)
+        await self.backend.close()
+        self.pulse.unlink(missing_ok=True)
+        self.marker.unlink(missing_ok=True)
+
+    def bridge(self,verb,path,h):
+        # Existing Worker buttons can only open the local login chooser and poll a coarse phase.
+        m=re.fullmatch(r"/desktop/(start/(qr|phone)|status)/([a-f0-9]{32})",path)
+        if not m or h.get("origin")!=WEB_ORIGIN: return 403,{},""
+        method="POST" if m[2] else "GET"
+        cors=f"Access-Control-Allow-Origin: {WEB_ORIGIN}\r\nAccess-Control-Allow-Methods: {method}\r\nAccess-Control-Allow-Headers: X-Dexter-Desktop\r\nVary: Origin\r\n"
+        if verb=="OPTIONS" and h.get("access-control-request-method")==method:
+            return 204,{},cors+"Access-Control-Allow-Private-Network: true\r\n"
+        if verb!=method or h.get("x-dexter-desktop")!="1":return 403,{},""
+        rid=m[3]
+        if method=="POST":
+            if self.backend.job or rid in self.requests or time.monotonic()-self.last_open<2:
+                return 409,{"phase":"busy"},cors
+            self.requests[rid]=(m[2],time.monotonic()+360)
+            self.launch("/"+m[2]+"/"+rid)
+            return 202,{"phase":"running"},cors
+        phase=self.backend.remote_status.get(rid,"running" if rid in self.requests else "missing")
+        return 200,{"phase":phase},cors
+
+    async def dispatch(self,verb,path,h,body):
+        if h.get("host")!=self.host:return 403,{},""
+        if path.startswith("/desktop/"):return self.bridge(verb,path,h)
+        if h.get("sec-fetch-site","none") not in ("none","same-origin"):return 403,{},""
+        if verb=="GET" and path=="/":return 200,self.page,""
+        if verb=="GET" and path=="/health":return 200,{"service":"dexter-local-background"},""
+        if not secrets.compare_digest(self.token,h.get("x-dexter","")):return 403,{},""
+        if verb=="GET" and path=="/accounts":
+            return 200,{**self.backend.snapshot(),"web":self.monitor.snapshot()},""
+        if verb!="POST" or h.get("origin")!=self.origin or h.get("content-type","").split(";")[0]!="application/json":
+            return 403,{},""
+        data=json.loads(body)
+        if not isinstance(data,dict):raise ValueError()
+        m=re.fullmatch(r"/(check|stop|logout)/([1-9]|[1-4][0-9]|50)",path)
+        if path=="/configure":self.backend.configure(data)
+        elif path=="/login":
+            n=data.get("slot",0)
+            if type(n)!=int or not 0<=n<=50:raise ValueError()
+            rid=data.get("request")
+            if not rid or rid not in self.requests:rid=None
+            self.backend.start("login",n,data.get("method"),rid)
+        elif path=="/answer":self.backend.reply(data)
+        elif m:
+            if m[1]=="logout" and data.get("confirm") is not True:raise Problem("Hãy xác nhận đăng xuất.")
+            self.backend.start(m[1],int(m[2]))
+        elif path in ("/link","/unlink","/share"):await self.monitor.edit(path[1:],data)
+        elif path=="/shutdown" and data.get("confirm") is True:
+            if self.backend.job or self.backend.tasks:raise Problem("Chờ thao tác hoàn tất hoặc hủy đăng nhập trước khi dừng.")
+            asyncio.get_running_loop().call_later(.2,self.exit.set)
+        else:return 404,{},""
+        return 202,{"ok":True},""
+
+    async def handle(self,reader,writer):
+        try:
+            raw=await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"),4)
+            lines=raw.decode("ascii").split("\r\n")
+            verb,path,_=lines[0].split()
+            headers={}
+            for line in lines[1:]:
+                if not line:continue
+                name,value=line.split(":",1)
+                name=name.lower()
+                if name in headers:raise ValueError()
+                headers[name]=value.strip()
+            length=int(headers.get("content-length","0"))
+            if "transfer-encoding" in headers or not 0<=length<=4096:raise ValueError()
+            body=await asyncio.wait_for(reader.readexactly(length),4)
+            code,payload,cors=await self.dispatch(verb,path,headers,body)
+        except Problem as e:code,payload,cors=409,{"error":str(e)},""
+        except (OSError,PermissionError):code,payload,cors=500,{"error":"Kiểm tra quyền ghi thư mục dữ liệu."},""
+        except Exception:code,payload,cors=400,{"error":"Yêu cầu không hợp lệ."},""
+        mime="text/html" if isinstance(payload,bytes) else "application/json"
+        data=payload if isinstance(payload,bytes) else (b"" if code==204 else json.dumps(payload).encode())
+        with suppress(OSError):
+            writer.write((f"HTTP/1.1 {code} Response\r\n{cors}Connection: close\r\nContent-Type: {mime}; charset=utf-8\r\n"
+                          f"Content-Length: {len(data)}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n"
+                          "X-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: same-origin\r\n"
+                          f"Content-Security-Policy: default-src 'none'; script-src 'nonce-{self.nonce}'; style-src 'nonce-{self.nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n\r\n").encode()+data)
+            await writer.drain()
+        writer.close()

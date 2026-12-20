@@ -1,11 +1,5 @@
 @echo off
 cd /d "%~dp0"
-if not exist "DEXTER.exe" node scripts\local-manager.mjs
-if errorlevel 1 goto fail
-if exist "DEXTER.exe" (
- start /wait "" "DEXTER.exe" --install
- exit /b
-)
 set "V=%LOCALAPPDATA%\DexterLogin\venv"
 where py >nul 2>nul
 if errorlevel 1 (
@@ -16,9 +10,8 @@ if errorlevel 1 (
 if errorlevel 1 goto fail
 "%V%\Scripts\python.exe" -m pip install -r login\requirements.txt
 if errorlevel 1 goto fail
-"%V%\Scripts\python.exe" -I login\launcher.py --install
-if not errorlevel 1 exit /b 0
+exit /b 0
 :fail
-echo Check Python 3.10+ with Tk and network.
+echo Check Python 3.10+ and network access.
 pause
 exit /b 1

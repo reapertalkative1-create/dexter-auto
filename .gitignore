@@ -14,3 +14,12 @@ secrets.json
 dist/
 build/
 *.spec
+
+# Settings and local control state
+app.cfg
+.app.cfg.*
+controller.key
+.controller.key.*
+web-link.bin
+.web-link.bin.*
+*.dpapi
