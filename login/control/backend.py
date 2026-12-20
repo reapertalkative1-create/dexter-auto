@@ -117,11 +117,6 @@ class Registry:
         with self.db:
             self.db.execute("UPDATE accounts SET state=? WHERE slot=?",(state,slot))
 
-    def remove(self, slot):
-        with self.db:
-            self.db.execute("DELETE FROM accounts WHERE slot=?", (slot,))
-
-
 import os
 import secrets
 from pathlib import Path
@@ -255,12 +250,10 @@ class Backend:
         op = data.get("op")
         if op == "label":
             return self.annotate(data)
-        if op not in ("check", "stop", "logout", "connect"):
+        if op not in ("check", "stop", "connect"):
             raise Problem("Thao tác hàng loạt không hợp lệ.")
         if self.bulk and self.bulk["running"]:
             raise Problem("Đang chạy thao tác hàng loạt. Vui lòng chờ.")
-        if op == "logout" and data.get("confirm") is not True:
-            raise Problem("Hãy xác nhận đăng xuất hàng loạt.")
         slots = data.get("slots")
         if slots is None:
             slots = self.registry.select(
@@ -359,7 +352,7 @@ class Backend:
                 if not n:raise Problem(f"Đã hết chỗ trong danh sách {MAX_SLOTS} phiên.")
             elif n not in known and n not in self.tasks:
                 raise Problem("Không tìm thấy tài khoản.")
-        elif op not in ("check","restore","stop","logout") or n not in known:
+        elif op not in ("check","restore","stop") or n not in known:
             raise Problem("Không tìm thấy thao tác hoặc tài khoản.")
         if n in self.tasks:raise Problem("Phiên đang xử lý, vui lòng chờ.")
         if op!="stop" and not self.credentials(n):
@@ -477,16 +470,6 @@ class Backend:
                                flood_sleep_threshold=0,raise_last_call_error=True,
                                device_model="DEXTER Backend")
             if not c.is_connected():await asyncio.wait_for(c.connect(),20)
-            if op=="logout":
-                if not await asyncio.wait_for(c.log_out(),20):
-                    raise Problem("Telegram chưa xác nhận đăng xuất. Đã giữ lại phiên.")
-                self.registry.remove(n)
-                self.pause(n,False)
-                self.private.pop(n,None)
-                self.private_path(n).unlink(missing_ok=True)
-                c=None
-                message="Đã đăng xuất và xóa phiên trên backend."
-                return
             if op=="login":
                 if not await asyncio.wait_for(c.is_user_authorized(),20):
                     try:

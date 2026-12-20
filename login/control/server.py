@@ -170,7 +170,7 @@ class Controller:
             return 403,{},""
         data=json.loads(body)
         if not isinstance(data,dict):raise ValueError()
-        m=re.fullmatch(r"/(check|stop|logout)/([1-9][0-9]{0,4})",path)
+        m=re.fullmatch(r"/(check|stop)/([1-9][0-9]{0,4})",path)
         if path=="/configure":self.backend.configure(data)
         elif path=="/login":
             n=data.get("slot",0)
@@ -180,7 +180,6 @@ class Controller:
         elif path=="/bulk":self.backend.bulk_start(data)
         elif path=="/label":self.backend.annotate(data)
         elif m:
-            if m[1]=="logout" and data.get("confirm") is not True:raise Problem("Hãy xác nhận đăng xuất.")
             self.backend.start(m[1],int(m[2]))
         elif path in ("/link","/unlink","/share"):await self.monitor.edit(path[1:],data)
         elif path=="/shutdown" and data.get("confirm") is True:

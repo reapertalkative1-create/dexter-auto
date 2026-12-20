@@ -119,8 +119,6 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(Fake.opened[-1].creds,(1234,"b"*32))
         await self.post("/answer",dict(id=second["id"],cancel=True))
         await self.finish()
-        await self.post("/logout/1",{"confirm":True})
-        await self.finish()
         self.assertTrue(self.b.snapshot()["configured"])
         self.assertEqual(read_config(path),(1234,"b"*32))
 
@@ -153,7 +151,7 @@ class Local(unittest.IsolatedAsyncioTestCase):
         await self.finish()
         self.assertNotEqual(before,self.ctrl.token)
         self.assertEqual(self.b.snapshot()["accounts"][0]["state"],"live")
-    async def test_pause_logout(self):
+    async def test_pause_resume(self):
         await self.qr()
         await self.post("/stop/1");await self.finish()
         await self.ctrl.close();await self.start()
@@ -161,9 +159,12 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.b.snapshot()["accounts"][0]["paused"])
         await self.post("/check/1");await self.finish()
         self.assertTrue(self.b.clients)
-        self.assertEqual((await self.request("/logout/1",{}))[0],409)
-        await self.post("/logout/1",{"confirm":True});await self.finish()
-        self.assertFalse(self.b.snapshot()["accounts"])
+    async def test_logout_removed(self):
+        await self.qr()
+        self.assertEqual((await self.request("/logout/1",{"confirm":True}))[0],404)
+        self.assertEqual((await self.request("/bulk",{"op":"logout","slots":[1],"confirm":True}))[0],409)
+        await self.finish()
+        self.assertEqual(len(self.b.snapshot()["accounts"]),1)
     async def test_phone_otp_2fa(self):
         await self.config()
         await self.post("/login",dict(method="phone"))
@@ -277,7 +278,7 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r["slot"] for r in result["accounts"]],[2])
         self.assertEqual((await self.request("/label",{"slots":[1],"label":"x"*25}))[0],409)
         self.assertEqual((await self.request("/label",{"slots":[],"label":"x"}))[0],409)
-        self.assertEqual((await self.request("/bulk",{"op":"logout","slots":[1]}))[0],409)
+        self.assertEqual((await self.request("/bulk",{"op":"logout","slots":[1],"confirm":True}))[0],409)
         self.assertEqual((await self.request("/bulk",{"op":"nope","slots":[1]}))[0],409)
         self.assertEqual((await self.request("/bulk",{"op":"check","slots":[]}))[0],409)
         await self.post("/bulk",{"op":"check","slots":[1,2,3]})
@@ -289,11 +290,7 @@ class Local(unittest.IsolatedAsyncioTestCase):
         await self.post("/bulk",{"op":"stop","slots":[1,2]})
         await self.finish()
         self.assertEqual(sorted(self.b.clients),[3])
-        await self.post("/bulk",{"op":"logout","slots":[3],"confirm":True})
-        await self.finish()
-        rows=self.b.snapshot()["accounts"]
-        self.assertEqual([r["slot"] for r in rows],[1,2])
-        self.assertTrue(all(r["paused"] for r in rows))
+        self.assertTrue(all(r["paused"] for r in self.b.snapshot()["accounts"][:2]))
 
     async def test_old_private_config(self):
         await self.ctrl.close()
