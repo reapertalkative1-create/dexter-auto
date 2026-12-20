@@ -11,7 +11,7 @@ function normalizeStatus(value) {
   if (!value || typeof value.online !== "boolean") throw new Error("Invalid health response");
   return {online:value.online, latency_ms:value.online && Number.isFinite(value.latency_ms) && value.latency_ms >= 0 && value.latency_ms <= 10000 ? Math.round(value.latency_ms) : null};
 }
-const SECURITY={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","X-Frame-Options":"DENY","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' http://127.0.0.1:18769/desktop/; frame-src http://127.0.0.1:18769/desktop/panel; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"};
+const SECURITY={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","X-Frame-Options":"DENY","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' http://127.0.0.1:18769/desktop/; frame-src http://127.0.0.1:18769/desktop/panel; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"};
 function reply(body,status,type,extra={}){
  return new Response(body,{status,headers:{...SECURITY,"Content-Type":type,...extra}});
 }

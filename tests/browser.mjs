@@ -10,9 +10,16 @@ try{
  const context=await browser.newContext();
  const page=await context.newPage();
  const session=await context.newCDPSession(page);
- for(const name of ["loopbackNetwork","localNetwork","localNetworkAccess"]){
-  try{await session.send("Browser.setPermission",{permission:{name},setting:"granted",origin})}catch{}
+ const {targetInfo:{browserContextId}}=await session.send("Target.getTargetInfo");
+ // Choose "Allow" for the loopback permission on this disposable test context only.
+ let granted=false;
+ for(const name of ["loopback-network","local-network-access","local-network"]){
+  try{
+   await session.send("Browser.setPermission",{permission:{name},setting:"granted",origin,browserContextId});
+   granted=true;console.log("Test context permission:",name);
+  }catch(e){console.log("Permission unavailable:",name,e.message)}
  }
+ if(!granted)throw Error("No loopback permission in this browser");
  const failures=[];
  page.on("pageerror",e=>failures.push(e.name));
  page.on("requestfailed",r=>console.log("Request failed",new URL(r.url()).pathname,r.failure().errorText));
