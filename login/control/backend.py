@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import binascii
+import hashlib
 import json
 import re
 import socket
@@ -65,7 +66,24 @@ class Registry:
             for extra in ("health_at", "health_until"):
                 if extra not in columns:
                     self.db.execute(f"ALTER TABLE accounts ADD COLUMN {extra} INTEGER NOT NULL DEFAULT 0")
+            if "key_id" not in columns:
+                self.db.execute("ALTER TABLE accounts ADD COLUMN key_id TEXT NOT NULL DEFAULT ''")
             self.db.execute("UPDATE accounts SET state='saved' WHERE state='live'")
+            # Rows written before key_id existed get their fingerprint now, so a
+            # re-imported file lands on the same row instead of a second account.
+            for row in self.db.execute("SELECT slot, key_id FROM accounts").fetchall():
+                if row[1]:
+                    continue
+                path = folder / f"slot-{row[0]}.session"
+                if not path.is_file() or not path.stat().st_size:
+                    continue
+                try:
+                    fingerprint = session_key_id(path.read_bytes())
+                except OSError:
+                    continue
+                if fingerprint:
+                    self.db.execute("UPDATE accounts SET key_id=? WHERE slot=? AND key_id=''",
+                                    (fingerprint, row[0]))
             for path in (folder.glob("slot-*.session") if migrate else []):
                 m = re.fullmatch(r"slot-([0-9]{1,5})\.session",path.name)
                 if m and 1 <= int(m[1]) <= MAX_SLOTS and path.is_file() and path.stat().st_size:
@@ -160,13 +178,20 @@ class Registry:
         return [row[0] for row in self.db.execute(
             "SELECT slot FROM accounts WHERE state IN ('saved','unknown') ORDER BY slot")]
 
-    def save(self, slot, user):
+    def keyed(self):
+        """Map a session-key fingerprint to the slot already holding it."""
+        return {row[1]: row[0] for row in self.db.execute(
+            "SELECT slot, key_id FROM accounts WHERE key_id != ''")}
+
+    def save(self, slot, user, key_id=None):
         name = " ".join(filter(None,[user.first_name,user.last_name])).strip()[:80]
         with self.db:
             self.db.execute("INSERT INTO accounts(slot,name,username,state,checked) VALUES(?,?,?,?,?)"
                             " ON CONFLICT(slot) DO UPDATE SET name=excluded.name,"
                             " username=excluded.username, state=excluded.state, checked=excluded.checked",
                 (slot,name,(user.username or "")[:32],"live",int(time.time())))
+            if key_id:
+                self.db.execute("UPDATE accounts SET key_id=? WHERE slot=?", (key_id, slot))
 
     def state(self, slot, state):
         with self.db:
@@ -356,6 +381,26 @@ def write_session(path, data):
         tmp.unlink(missing_ok=True)
     with suppress(OSError):
         path.chmod(0o600)
+
+
+def session_key_id(data):
+    """A stable fingerprint of the auth key inside a decoded session file.
+
+    It lets a re-imported file land on the account row that already holds that
+    exact key instead of creating a duplicate under a new slot.
+    """
+    try:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "key.session"
+            path.write_bytes(data)
+            db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            try:
+                row = db.execute("SELECT auth_key FROM sessions").fetchone()
+            finally:
+                db.close()
+        return hashlib.sha256(row[0]).hexdigest()[:32] if row and row[0] else ""
+    except Exception:
+        return ""
 
 
 def downgrade_session(path):
@@ -1319,6 +1364,17 @@ class Backend:
             return n
         return 0
 
+    def reuse(self, key_id):
+        """The row already holding this session key, so a re-import refreshes it.
+
+        Returns 0 when the key is new or its row is busy; the caller then takes
+        a fresh slot exactly as before.
+        """
+        if not key_id:
+            return 0
+        slot = self.registry.keyed().get(key_id, 0)
+        return slot if slot and slot not in self.tasks else 0
+
     def import_done(self):
         if self.imports and not self.imports["running"]:
             self.imports["items"]=self.imports["items"][:IMPORT_REPORT]
@@ -1414,9 +1470,13 @@ class Backend:
         raw,_=await asyncio.to_thread(unpack_session,data.get("name"),data.get("content"))
         if not await asyncio.to_thread(session_ok,raw):
             raise Problem("Tệp phiên không còn hiệu lực hoặc bị hỏng. Hãy nhập tệp .session khác.")
+        key_id=await asyncio.to_thread(session_key_id,raw)
         if self.job:
             raise Problem("Đã có một lượt đăng nhập. Hoàn tất hoặc hủy để tiếp tục.")
-        n=self.next_free()
+        # A re-imported account refreshes its own row instead of taking a new slot.
+        n=self.reuse(key_id)
+        if not n:
+            n=self.next_free()
         if not n:raise Problem(f"Đã hết chỗ trong danh sách {MAX_SLOTS} phiên.")
         if not self.credentials(n):
             raise Problem("Nhập API ID và API Hash trong Cài đặt → API Telegram.")
@@ -1426,6 +1486,11 @@ class Backend:
         except Problem:
             self._wipe(self.folder/f"slot-{n}.session")
             raise
+        # The row exists only after start(), so pin the fingerprint afterwards.
+        if key_id:
+            with suppress(Exception):
+                self.registry.db.execute("UPDATE accounts SET key_id=? WHERE slot=?", (key_id, n))
+                self.registry.db.commit()
         return n
 
     def start(self,op,n=0,method="qr"):

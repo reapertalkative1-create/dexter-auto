@@ -239,6 +239,34 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.b.clients),1)
         self.assertEqual(self.b.clients[1].path.name,"slot-1.session")
         self.assertNotIn("qrcode",str(view))
+    async def test_reimport_uses_the_same_row(self):
+        # A "reauth" account is re-imported with the same file. It must refresh
+        # its own row, not add a duplicate account under a new slot.
+        await self.config()
+        await self.post("/import",{"name":"accounts.session","content":session_b64(9)})
+        await self.finish()
+        await self.post("/stop/1",{})
+        with self.b.db:
+            self.b.db.execute("UPDATE accounts SET state='reauth' WHERE slot=1")
+        await self.post("/import",{"name":"accounts.session","content":session_b64(9)})
+        await self.finish()
+        view=self.b.snapshot()
+        self.assertEqual([r["slot"] for r in view["accounts"]],[1])
+        self.assertEqual(view["accounts"][0]["state"],"live")
+        self.assertEqual(view["total"],1)
+    async def test_reimport_backfills_missing_key_id(self):
+        # Rows written before key_id existed still match their file.
+        await self.config()
+        await self.post("/import",{"name":"accounts.session","content":session_b64(11)})
+        await self.finish()
+        with self.b.db:
+            self.b.db.execute("UPDATE accounts SET key_id='' WHERE slot=1")
+        self.b.registry.db.close()
+        self.b.registry=backend_module.Registry(self.b.folder)
+        self.b.db=self.b.registry.db
+        filled=self.b.registry.keyed()
+        self.assertEqual(len(filled),1)
+        self.assertEqual(list(filled.values())[0],1)
     async def test_import_many_reports_each_bad_file(self):
         await self.config()
         result=(await self.request("/import",{"files":[
