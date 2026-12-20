@@ -194,7 +194,9 @@ class Local(unittest.IsolatedAsyncioTestCase):
         await self.ctrl.close()
         await self.start()
         await self.finish()
-        self.assertNotEqual(before,self.ctrl.token)
+        # The panel token must survive a restart: a browser already holding it
+        # keeps working, so "Kết nối lại" is not stuck on 403 forever.
+        self.assertEqual(before,self.ctrl.token)
         self.assertEqual(self.b.snapshot()["accounts"][0]["state"],"live")
     async def test_pause_resume(self):
         await self.qr()
@@ -803,6 +805,32 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.request("/claim",{},h),(200,{"token":self.ctrl.token}))
         self.assertEqual((await self.request("/claim",{},h))[0],403)
         self.assertFalse(self.pages)
+
+    async def test_panel_can_recover_a_fresh_grant(self):
+        # The embedded panel asks for a grant after a restart, so the "Kết nối
+        # lại" button unlocks without a new tab from the desktop app.
+        panel={"origin":self.ctrl.origin,"host":self.ctrl.host,"sec-fetch-site":"same-origin"}
+        web={"origin":WEB_ORIGIN,"host":self.ctrl.host,"sec-fetch-site":"cross-site"}
+        self.assertEqual((await self.request("/desktop/ticket",headers=web))[0],403)
+        self.assertEqual((await self.request("/desktop/ticket",headers=dict(panel,origin=WEB_ORIGIN)))[0],403)
+        code,ticket=await self.request("/desktop/ticket",headers=panel)
+        self.assertEqual(code,200)
+        claim={"origin":self.ctrl.origin,"host":self.ctrl.host,"x-dexter-grant":ticket["grant"]}
+        self.assertEqual(await self.request("/claim",{},claim),(200,{"token":self.ctrl.token}))
+        self.assertEqual((await self.request("/claim",{},claim))[0],403)
+
+    async def test_panel_token_survives_restart(self):
+        # A browser keeps the token in localStorage. If a restart changed it the
+        # panel could only answer 403, and the "Kết nối lại" button never helped.
+        name=self.ctrl.token
+        self.assertRegex(name,"[a-f0-9]{64}")
+        await self.ctrl.close()
+        await self.start()
+        self.assertEqual(self.ctrl.token,name)
+        self.assertEqual((await self.request("/accounts",headers=dict(self.auth,**{"x-dexter":name})))[0],200)
+        # The stored token is protected on disk, never readable as plain text.
+        raw=(self.home/"control.token").read_bytes()
+        self.assertNotIn(name.encode(),raw)
 
     async def test_no_data_config(self):
         self.assertEqual((await self.request("/login",{"method":"phone"}))[0],409)

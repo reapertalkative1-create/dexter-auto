@@ -18,11 +18,14 @@ PORT=18769
 IMPORT_BODY = 16 * 1024 * 1024
 WEB_ORIGIN=DEFAULT_URL
 
+def control_proof(key):
+    """A single-use, two-minute grant proof signed with the controller key."""
+    grant = str(int(time.time())) + "." + secrets.token_hex(16)
+    return grant + "." + hmac.digest(key.encode(), grant.encode(), "sha256").hex()
+
 def dashboard_url(key):
     # The fragment never reaches the Worker. Redeem once, in the embedded view.
-    grant = str(int(time.time())) + "." + secrets.token_hex(16)
-    proof = hmac.digest(key.encode(), grant.encode(), "sha256").hex()
-    return WEB_ORIGIN+"/#attach/"+grant+"."+proof
+    return WEB_ORIGIN+"/#attach/"+control_proof(key)
 
 
 class Monitor:
@@ -96,11 +99,30 @@ class Controller:
         self.marker=self.home/"controller.key"
         self.port=port
         self.opener=opener
-        self.token=secrets.token_hex(32)
+        self.token=self.control_token()
         self.nonce=secrets.token_hex(16)
         self.exit=asyncio.Event()
         self.used_grants={}
         self.authority=secrets.token_hex(32)
+
+    def control_token(self):
+        """The panel token, kept across restarts so a browser stays unlocked.
+
+        A fresh random token on every launch left the open dashboard holding an
+        old token, so "Kết nối lại" could only ever answer 403 and the panel
+        stayed locked until a new tab was opened from the desktop app.
+        """
+        path=self.home/"control.token"
+        try:
+            value=protect(path.read_bytes(),False).decode("ascii").strip()
+            if re.fullmatch("[a-f0-9]{64}",value):
+                return value
+        except (OSError,ValueError):
+            pass
+        value=secrets.token_hex(32)
+        with suppress(OSError):
+            atomic(path,value.encode("ascii"))
+        return value
 
     async def open(self,background=False,factory=None):
         self.http=await asyncio.start_server(self.handle,"127.0.0.1",self.port,limit=16384,start_serving=False)
@@ -149,6 +171,11 @@ class Controller:
         if h.get("host")!=self.host:return 403,{},""
         if path=="/desktop/panel" and verb=="GET" and h.get("sec-fetch-dest")=="iframe":
             return 200,self.page,""
+        # The panel page may ask for a fresh single-use grant, so "Kết nối lại"
+        # recovers after a restart instead of staying locked forever. Only the
+        # embedded panel is allowed: browsers set sec-fetch-site themselves.
+        if path=="/desktop/ticket" and h.get("sec-fetch-site")=="same-origin" and h.get("origin") in (None,self.origin):
+            if verb=="GET":return 200,{"grant":control_proof(self.authority)},""
         if path=="/desktop/ready" and h.get("origin")==WEB_ORIGIN:
             cors=(f"Access-Control-Allow-Origin: {WEB_ORIGIN}\r\nVary: Origin\r\n"
                   "Access-Control-Allow-Methods: GET\r\nAccess-Control-Allow-Private-Network: true\r\n")

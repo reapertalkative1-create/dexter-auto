@@ -785,11 +785,31 @@ async function connect(){
   if(token)localStorage.setItem("dexter-control",token);
   else token=localStorage.getItem("dexter-control")||"";
  }catch{}
+ // A restart used to leave the browser holding an old token, so the panel could
+ // only answer 403 and "Kết nối lại" never recovered. Ask the local backend for
+ // a fresh single-use grant instead of depending on a new tab from the app.
+ if(!/^[a-f0-9]{64}$/.test(token)||!await reachable()){
+  try{
+   const t=await fetch("/desktop/ticket",{cache:"no-store",credentials:"omit",redirect:"error",signal:AbortSignal.timeout(8000)});
+   if(t.ok){
+    const fresh=(await t.json()).grant;
+    const c=await fetch("/claim",{method:"POST",headers:{"X-Dexter-Grant":fresh},cache:"no-store",credentials:"omit",redirect:"error",signal:AbortSignal.timeout(8000)});
+    if(c.ok)token=(await c.json()).token;
+   }
+  }catch{}
+  try{localStorage.setItem("dexter-control",token)}catch{}
+ }
  if(!/^[a-f0-9]{64}$/.test(token)){report("locked");return}
  await refresh();
  if(!data){report("locked");return}
  report("ready");
  setInterval(async()=>{timer();if(!busy&&!polling&&!stopped){polling=true;try{await refresh()}finally{polling=false}}},1500);
+}
+async function reachable(){
+ try{
+  const r=await fetch("/accounts?limit=1",{headers:{"X-Dexter":token},cache:"no-store",credentials:"omit",redirect:"error",signal:AbortSignal.timeout(6000)});
+  return r.ok;
+ }catch{return false}
 }
 connect();
 </script>
