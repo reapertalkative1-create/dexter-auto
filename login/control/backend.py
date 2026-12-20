@@ -4,6 +4,7 @@ import base64
 import binascii
 import re
 import sqlite3
+import tempfile
 import time
 from contextlib import suppress
 
@@ -21,6 +22,9 @@ SESSION_SCHEMA = 7
 HEALTH_DEAD = ("revoked", "banned", "deleted", "missing")
 HEALTH_SPAM = ("spam", "restricted", "limited")
 HEALTH_ALL = ("ok",) + HEALTH_DEAD + HEALTH_SPAM + ("unknown", "error")
+PROBE_TIMEOUT = 60
+PROBE_ATTEMPTS = 2
+HEALTH_WORKERS = 6
 SESSION_COLUMNS = ("dc_id","server_address","port","auth_key","takeout_id")
 
 class Registry:
@@ -453,6 +457,15 @@ class Backend:
         if not creds:
             self.registry.health(n, "unknown", "Cần cấu hình API ID/Hash.", 0)
             return "unknown"
+        verdict, note, until = await self._probe_once(n, path, creds, PROBE_ATTEMPTS)
+        if verdict in HEALTH_DEAD:
+            self.registry.state(n, "reauth")
+        self.registry.health(n, verdict, note, until)
+        return verdict
+
+    async def _probe_once(self, n, path, creds, attempts):
+        """One read-only probe. Timeouts and network errors are retried, because a
+        busy connection or a slow Telegram response says nothing about the account."""
         scratch = Path(tempfile.mkdtemp(prefix="dexter-probe-"))
         copy = scratch / "probe.session"
         c = None
@@ -460,18 +473,17 @@ class Backend:
         try:
             copy.write_bytes(path.read_bytes())
             await asyncio.to_thread(downgrade_session, copy)
-            options = dict(connection_retries=1, request_retries=0, flood_sleep_threshold=0,
+            options = dict(connection_retries=2, request_retries=1, flood_sleep_threshold=0,
                            raise_last_call_error=True, device_model="DEXTER Backend")
             try:
                 c = self.factory(str(copy), *creds, **options)
             except ValueError as exc:
-                verdict, note = "error", _probe_text(exc)
-                return verdict
-            await asyncio.wait_for(c.connect(), 25)
-            if not await asyncio.wait_for(c.is_user_authorized(), 25):
+                return "error", _probe_text(exc), 0
+            await asyncio.wait_for(c.connect(), PROBE_TIMEOUT)
+            if not await asyncio.wait_for(c.is_user_authorized(), PROBE_TIMEOUT):
                 verdict, note = "revoked", "Phiên đã bị thu hồi."
             else:
-                user = await asyncio.wait_for(c.get_me(), 25)
+                user = await asyncio.wait_for(c.get_me(), PROBE_TIMEOUT)
                 if not user or user.deleted:
                     verdict, note = "deleted", "Tài khoản đã bị xoá."
                 elif getattr(user, "scam", False):
@@ -515,10 +527,10 @@ class Backend:
             self._wipe(copy)
             with suppress(OSError):
                 scratch.rmdir()
-        if verdict in HEALTH_DEAD:
-            self.registry.state(n, "reauth")
-        self.registry.health(n, verdict, note, until)
-        return verdict
+        if verdict == "error" and attempts > 1:
+            await asyncio.sleep(3)
+            return await self._probe_once(n, path, creds, attempts - 1)
+        return verdict, note, until
 
     def targets(self, data, what="chạy"):
         slots = data.get("slots")
@@ -581,7 +593,7 @@ class Backend:
                     if self.bulk:
                         self.bulk["done"] += 1
         try:
-            await asyncio.gather(*(worker() for _ in range(BULK_WORKERS)))
+            await asyncio.gather(*(worker() for _ in range(HEALTH_WORKERS if op == "health" else BULK_WORKERS)))
         finally:
             self.bulk_task = None
             if self.bulk:
