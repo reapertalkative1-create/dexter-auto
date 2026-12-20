@@ -105,7 +105,7 @@ dialog{max-height:min(92dvh,660px)}
 <button id="bulkCheck" type="button">Kiểm tra</button>
 <button id="bulkConnect" type="button">Kết nối</button>
 <button id="bulkPause" type="button">Tạm dừng</button>
-<button id="bulkForget" type="button" class="danger">Xoá khỏi tool</button>
+<button id="bulkForget" type="button" class="danger">Xoá</button>
 </div>
 </div>
 </div>
@@ -314,7 +314,7 @@ function render(){
    if(r.state!=="reauth")action(r.state==="live"?"Kiểm tra":"Kết nối","check");
    if(r.state==="live")action("Tạm dừng","stop");
   }
-  action("Xoá khỏi tool","forget");
+  action("Xoá","forget");
   editName();
   row.append(pick,add("div",name[0].toUpperCase(),"avatar"),info,state,buttons);$("accounts").append(row);
  }
