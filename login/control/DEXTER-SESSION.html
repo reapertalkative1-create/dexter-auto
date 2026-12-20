@@ -430,15 +430,25 @@ $("selectAll").onchange=()=>{
  for(const r of page){if($("selectAll").checked)selection.add(r.slot);else selection.delete(r.slot)}
  render();
 };
-$("selectMatching").onclick=()=>{
- selection.clear();
- for(const r of data?.accounts||[])selection.add(r.slot);
- render();
+$("selectMatching").onclick=async()=>{
+ // Ask the backend for every matching slot: the page only holds one hundred rows,
+ // so ticking what is on screen would quietly shrink a filtered selection.
+ const q=$("accountSearch").value.trim();
+ const state=$("accountFilter").value,label=$("labelFilter").value;
+ try{
+  const r=await api("/select",{query:q,state,label});
+  const slots=r?.slots||[];
+  if(!slots.length){showError("Không có tài khoản nào khớp bộ lọc.");return}
+  selection.clear();
+  for(const n of slots)selection.add(n);
+  render();
+ }catch(e){showError(e.message)}
 };
 async function bulk(op,confirmText){
  if(!selection.size||busy)return;
  if(confirmText&&!await confirmAction(confirmText))return;
- const slots=[...selection].slice(0,data?.bulk_limit||200);
+ // Run every selected account in one turn; a selection is never trimmed here.
+ const slots=[...selection];
  await post("/bulk",op==="forget"?{op,slots,confirm:true}:{op,slots});
 }
 $("bulkCheck").onclick=()=>bulk("check");

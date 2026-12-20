@@ -10,7 +10,8 @@ from contextlib import suppress
 
 MAX_SLOTS = 50000
 PAGE_SIZE = 100
-BULK_LIMIT = 200
+# Every selected account runs in one turn; nothing is truncated at a fixed count.
+BULK_LIMIT = MAX_SLOTS
 BULK_WORKERS = 4
 MAX_LABEL = 24
 MAX_IMPORT = 1024 * 1024
@@ -448,7 +449,7 @@ class Backend:
     def annotate(self, data):
         slots = data.get("slots")
         if not isinstance(slots, list) or not slots or len(slots) > BULK_LIMIT:
-            raise Problem(f"Chọn tối đa {BULK_LIMIT} tài khoản mỗi lần.")
+            raise Problem("Danh sách tài khoản không hợp lệ.")
         if not all(isinstance(n, int) and 1 <= n <= MAX_SLOTS for n in slots):
             raise Problem("Danh sách tài khoản không hợp lệ.")
         alias, label = data.get("alias"), data.get("label")
@@ -597,6 +598,17 @@ class Backend:
                 await asyncio.sleep(SPAMBOT_PAUSE)
         return "error", "@SpamBot không trả lời.", 0
 
+    def select_slots(self, data):
+        """Every slot matching the current search and filter, across all pages.
+
+        "Chọn theo bộ lọc" used to tick only the hundred rows on screen, which made
+        a filter selection silently smaller than the list it described.
+        """
+        slots = self.registry.select(
+            str(data.get("query", ""))[:60], str(data.get("state", "")),
+            str(data.get("label", ""))[:MAX_LABEL])
+        return slots
+
     def targets(self, data, what="chạy"):
         slots = data.get("slots")
         if slots is None:
@@ -606,7 +618,7 @@ class Backend:
         if not isinstance(slots, list) or not slots:
             raise Problem("Chưa chọn tài khoản nào.")
         if len(slots) > BULK_LIMIT:
-            raise Problem(f"Chọn tối đa {BULK_LIMIT} tài khoản mỗi lần.")
+            raise Problem("Danh sách tài khoản không hợp lệ.")
         if not all(isinstance(n, int) and 1 <= n <= MAX_SLOTS for n in slots):
             raise Problem("Danh sách tài khoản không hợp lệ.")
         known = self.registry.slots()

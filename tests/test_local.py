@@ -448,6 +448,18 @@ class Local(unittest.IsolatedAsyncioTestCase):
         fresh=self.b.snapshot()
         self.assertEqual(fresh["max_slots"],50000)
         self.assertEqual(len(fresh["accounts"]),100)
+        # "Chọn theo bộ lọc" must cover every match, not just the hundred on screen.
+        n,chosen=await self.request("/select",{"query":"","state":"saved","label":""})
+        self.assertEqual(n,202)
+        self.assertEqual(len(chosen["slots"]),1200)
+        # A selection larger than the old 200 cap still runs as one turn.
+        self.assertGreaterEqual(fresh["bulk_limit"],1200)
+        n,accepted=await self.request("/bulk",{"op":"check","slots":chosen["slots"][:450]})
+        self.assertEqual(n,202,accepted)
+        self.assertEqual(self.b.bulk["op"],"check")
+        self.assertEqual(len(self.b.bulk["slots"]),450)
+        self.b.bulk["running"]=False
+        self.b.bulk_task.cancel()
 
     async def test_attention_filter_combines_states(self):
         db=self.b.db

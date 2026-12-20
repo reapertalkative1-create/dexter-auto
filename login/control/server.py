@@ -190,6 +190,7 @@ class Controller:
                 await self.backend.forget_many(data)
             else:self.backend.bulk_start(data)
         elif path=="/label":self.backend.annotate(data)
+        elif path=="/select":reply={"slots":self.backend.select_slots(data)}
         elif m:
             if m[1]=="forget":
                 if data.get("confirm") is not True:raise Problem("Hãy xác nhận xoá tài khoản.")
