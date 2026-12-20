@@ -1,0 +1,54 @@
+// Exercise the packaged Worker and HTTP server together. All Telegram responses are simulated.
+import {handle} from "../cloudflare/worker.mjs";
+import {createRequire} from "node:module";
+import {strict as assert} from "node:assert";
+import {join} from "node:path";
+const {chromium}=createRequire(import.meta.url)(join(process.env.PW_PATH,"node_modules","playwright-core"));
+const browser=await chromium.launch({channel:"chrome",headless:true});
+try{
+ const origin="https://dexter-auto.finnhr.workers.dev";
+ const context=await browser.newContext();
+ const page=await context.newPage();
+ const session=await context.newCDPSession(page);
+ for(const name of ["loopbackNetwork","localNetwork","localNetworkAccess"]){
+  try{await session.send("Browser.setPermission",{permission:{name},setting:"granted",origin})}catch{}
+ }
+ const failures=[];
+ page.on("pageerror",e=>failures.push(e.name));
+ page.on("requestfailed",r=>console.log("Request failed",new URL(r.url()).pathname,r.failure().errorText));
+ page.on("console",m=>{if(m.type()==="error")console.log("Renderer:",m.text().replace(/#.+/g,"").slice(0,230))});
+ // Intercept the production origin so tests run the checked-out Worker even before deployment.
+ await context.route(origin+"/**",async route=>{
+   const u=new URL(route.request().url());
+   assert.equal(route.request().method(),"GET");
+   const r=await handle(new Request(u),{});
+   await route.fulfill({status:r.status,headers:Object.fromEntries(r.headers),body:await r.text()});
+ });
+ await page.goto(origin+"/#attach/"+process.env.TEST_KEY);
+ const panel=page.frameLocator("#desktopFrame");
+ try{
+  await panel.getByText("Backend đang chạy").first().waitFor({timeout:15000});
+ }catch{
+  console.log("Controller:",await page.locator("#desktopNote").textContent(),page.frames().map(f=>f.url().split("#")[0]));
+  throw Error("Dashboard could not attach the control frame");
+ }
+ assert.equal(page.url(),origin+"/#manager");
+ await page.locator('nav a[href="#settings"]').click();
+ await panel.locator("#apiId").fill("1234");
+ await panel.locator("#apiHash").fill("b".repeat(32));
+ await panel.getByText("Đã lưu trên backend",{exact:true}).first().waitFor({timeout:7000});
+ await page.locator('nav a[href="#manager"]').click();
+ await panel.locator("#teleLogin").click();
+ await panel.locator("#tgQr").click();
+ await panel.locator("#qrImage").waitFor({state:"visible",timeout:8000});
+ await panel.locator("#cancel").click();
+ await panel.locator("#tgModal").waitFor({state:"hidden",timeout:6000});
+ await panel.locator("#teleLogin").click();
+ await panel.locator("#tgPhone").click();
+ await panel.locator('input[type="tel"]').waitFor({timeout:5000});
+ await panel.locator("#cancel").click();
+ assert.equal(page.url(),origin+"/#manager");
+ assert.equal(context.pages().length,1);
+ assert.deepEqual(failures,[]);
+ console.log("PASS Chrome: dashboard, settings, autosave, QR and phone in a single hosted tab.");
+}finally{await browser.close()}

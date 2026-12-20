@@ -47,7 +47,7 @@ test('dashboard uses original workspace navigation and theme initialization',asy
  assert.equal((await handle(req('/api/session'),{})).status,404);
 });
 
-test('dashboard limits desktop connections to the login bridge and never redirects to localhost',async()=>{
+test('dashboard permits the embedded control panel but never redirects to localhost',async()=>{
  const page=await handle(req('/'),{});
  const html=await page.text(),js=await(await handle(req('/app.js'),{})).text();
  assert.match(html,/id="pairForm"/);
@@ -107,9 +107,10 @@ test('navigation and overview link to exactly the supported workspace pages',asy
 
 test('account list replaces browser slots and device summary',async()=>{
  const page=await(await handle(req('/'),{})).text(),js=await(await handle(req('/app.js'),{})).text();
- for(const id of ['teleLogin','accounts','accountFilter','accountSearch'])assert.ok(page.includes('id="'+id+'"'));
+ for(const id of ['desktopPanel','desktopFrame','desktopRetry','remoteAccounts'])assert.ok(page.includes('id="'+id+'"'));
  assert.doesNotMatch(page,/adminTaskForm|adminProfileForm|webSessions|profileSummary|teleStats|Telegram Web/);
  assert.doesNotMatch(js,/dexter-login:\/\/open|dexter.local.manager/);
  assert.doesNotMatch(js,/dexter-login:/);
- assert.ok(js.includes('byId("tgLaunch").onclick=()=>chooseLogin(method)'));
+ assert.ok(js.includes('frame.src=desktopBase+"panel"'));
+ assert.doesNotMatch(js,/followDesktop|window.open\(|start\/qr|start\/phone/);
 });

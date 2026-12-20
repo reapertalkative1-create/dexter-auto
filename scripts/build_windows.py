@@ -13,6 +13,8 @@ def main():
     control = root / "login" / "control"
     subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v"], cwd=root, check=True)
     subprocess.run([sys.executable, "tests/check_web.py"], cwd=root, check=True)
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        subprocess.run([sys.executable, "tests/check_browser.py"], cwd=root, check=True)
     subprocess.run([sys.executable,"-m","PyInstaller","--noconfirm","--clean",
                     "--onefile","--windowed","--noupx","--name","DEXTER",
                     "--paths",str(control),"--paths",str(root/"monitor"),
