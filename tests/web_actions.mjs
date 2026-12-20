@@ -133,6 +133,17 @@ await until(()=>$("bulkProgress").textContent.includes("check")||$("bulkProgress
 await until(()=>$("bulkProgress").textContent.includes("xong"));
 $("nextPage").onclick();await delay(60);
 await until(()=>$("pageInfo").textContent==="1–1 / 1");
+const rowButtons=()=>$("accounts").children[0]?.children[4]?.children||[];
+assert.equal(rowButtons().filter(b=>b.textContent==="Xoá khỏi tool").length,1);
+const forget=rowButtons().find(b=>b.textContent==="Xoá khỏi tool");
+const confirming=(async()=>{for(let i=0;i<80&&!$("ask").open;i++)await delay(15);
+ assert($("question").textContent.includes("khỏi DEXTER"));assert($("question").textContent.includes("điện thoại"));$("yes").onclick()})();
+await forget.onclick();await confirming;
+await until(()=>$("pageInfo").textContent==="");
+assert.equal($("accounts").children[0].children[0].textContent,"Chưa có tài khoản");
+assert.equal($("count").textContent,"0 tài khoản đã lưu · 0 đang kết nối");
+assert($("bulkForget").disabled);
+assert.equal(writes,1);
 const fresh=Object.fromEntries(Object.keys(ids).map(id=>[id,new Element()]));
 const next={...ctx,location:{hash:"",pathname:"/desktop/panel"},document:{...ctx.document,getElementById:id=>fresh[id]},setInterval(){}};
 runInNewContext(source,next);

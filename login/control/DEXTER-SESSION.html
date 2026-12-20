@@ -105,6 +105,7 @@ dialog{max-height:min(92dvh,660px)}
 <button id="bulkCheck" type="button">Kiểm tra</button>
 <button id="bulkConnect" type="button">Kết nối</button>
 <button id="bulkPause" type="button">Tạm dừng</button>
+<button id="bulkForget" type="button" class="danger">Xoá khỏi tool</button>
 </div>
 </div>
 </div>
@@ -249,7 +250,7 @@ function updateSelectionUi(){
  const n=selection.size;
  $("selectCount").textContent=n+" đã chọn";
  $("bulkBar").hidden=!(data?.accounts?.length);
- for(const id of ["bulkCheck","bulkConnect","bulkPause"])$(id).disabled=!n||busy||!!data?.bulk?.running;
+ for(const id of ["bulkCheck","bulkConnect","bulkPause","bulkForget"])$(id).disabled=!n||busy||!!data?.bulk?.running;
  $("aliasForm").hidden=!(aliasOpen&&n);
  const first=selectedRows()[0];
  if(aliasOpen&&n===1){
@@ -296,10 +297,11 @@ function render(){
   state.append(add("span",r.pending?"Đang xử lý…":r.paused?"Đã tạm dừng":!r.configured?"Cần cấu hình API":states[r.state],"status "+r.state),
      add("small",r.checked?new Date(r.checked*1000).toLocaleString("vi-VN"):"Chưa kiểm tra"));
   function action(text,op){
-   const b=add("button",text);b.disabled=r.pending;
+   const forget=op==="forget",b=add("button",text,forget?"danger":"");b.disabled=r.pending;
    b.onclick=async()=>{
-    if(op==="login"||!r.configured){openLogin(r.slot);return}
-    await post("/"+op+"/"+r.slot,{});
+    if(!forget&&(op==="login"||!r.configured)){openLogin(r.slot);return}
+    if(forget&&!await confirmAction("Xoá "+name+" khỏi DEXTER? Tài khoản và tệp phiên trên máy sẽ bị xoá. Telegram trên điện thoại vẫn đăng nhập bình thường."))return;
+    await post("/"+op+"/"+r.slot,forget?{confirm:true}:{});
    };buttons.append(b)
   }
   function editName(){
@@ -312,6 +314,7 @@ function render(){
    if(r.state!=="reauth")action(r.state==="live"?"Kiểm tra":"Kết nối","check");
    if(r.state==="live")action("Tạm dừng","stop");
   }
+  action("Xoá khỏi tool","forget");
   editName();
   row.append(pick,add("div",name[0].toUpperCase(),"avatar"),info,state,buttons);$("accounts").append(row);
  }
@@ -400,11 +403,12 @@ async function bulk(op,confirmText){
  if(!selection.size||busy)return;
  if(confirmText&&!await confirmAction(confirmText))return;
  const slots=[...selection].slice(0,data?.bulk_limit||200);
- await post("/bulk",{op,slots});
+ await post("/bulk",op==="forget"?{op,slots,confirm:true}:{op,slots});
 }
 $("bulkCheck").onclick=()=>bulk("check");
 $("bulkConnect").onclick=()=>bulk("connect");
 $("bulkPause").onclick=()=>bulk("stop");
+$("bulkForget").onclick=()=>bulk("forget",`Xoá ${selection.size} tài khoản khỏi DEXTER? Tài khoản và tệp phiên trên máy sẽ bị xoá. Telegram trên điện thoại vẫn đăng nhập bình thường.`);
 $("aliasSave").onclick=async()=>{
  if(!selection.size||busy)return;
  const alias=$("aliasInput").value.trim(),label=$("labelInput").value.trim();

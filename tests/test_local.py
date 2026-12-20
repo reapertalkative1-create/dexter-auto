@@ -17,6 +17,7 @@ class Fake:
         self.creds=creds
         self.opts=opts
         self.connected=False
+        self.logged_out=False
         self.wait=asyncio.Event()
         self.opened.append(self)
     async def connect(self):self.connected=True
@@ -37,7 +38,7 @@ class Fake:
     async def get_me(self):
         if not await self.is_user_authorized():return None
         return SimpleNamespace(first_name="QA", last_name="Local",is_self=True,deleted=False,username="fake")
-    async def log_out(self):self.path.unlink();return True
+    async def log_out(self):self.logged_out=True;self.path.unlink();return True
 
 class Local(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -165,6 +166,34 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.request("/bulk",{"op":"logout","slots":[1],"confirm":True}))[0],409)
         await self.finish()
         self.assertEqual(len(self.b.snapshot()["accounts"]),1)
+    async def test_forget_removes_locally_only(self):
+        await self.qr()
+        path=self.b.folder/"slot-1.session"
+        self.assertTrue(path.is_file())
+        client=self.b.clients[1]
+        self.assertEqual((await self.request("/forget/1",{}))[0],409)
+        self.assertEqual(len(self.b.snapshot()["accounts"]),1)
+        await self.post("/forget/1",{"confirm":True})
+        self.assertFalse(path.exists())
+        self.assertFalse(self.b.clients)
+        self.assertFalse(client.logged_out,"Forget must never log out of Telegram")
+        self.assertEqual(self.b.snapshot()["accounts"],[])
+        self.assertEqual(self.b.snapshot()["total"],0)
+        self.assertEqual((await self.request("/forget/1",{"confirm":True}))[1],{"ok":True})
+        self.assertEqual(self.b.next_free(),1)
+    async def test_forget_bulk_and_running_guard(self):
+        await self.config()
+        with self.b.db:
+            for i in range(1,4):
+                self.b.db.execute("INSERT INTO accounts(slot,name,state) VALUES(?, '', 'saved')",(i,))
+                (self.home/f"telegram/slot-{i}.session").write_bytes(b"authorized")
+        self.assertEqual((await self.request("/bulk",{"op":"forget","slots":[1,2]}))[0],409)
+        await self.post("/bulk",{"op":"forget","slots":[1,2],"confirm":True})
+        self.assertEqual([r["slot"] for r in self.b.snapshot()["accounts"]],[3])
+        self.assertFalse((self.home/"telegram/slot-1.session").exists())
+        self.assertFalse((self.home/"telegram/slot-2.session").exists())
+        self.assertTrue((self.home/"telegram/slot-3.session").is_file())
+        self.assertIn("Đã xoá 2 tài khoản",self.b.snapshot()["note"])
     async def test_phone_otp_2fa(self):
         await self.config()
         await self.post("/login",dict(method="phone"))

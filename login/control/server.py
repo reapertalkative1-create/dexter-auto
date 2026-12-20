@@ -170,17 +170,24 @@ class Controller:
             return 403,{},""
         data=json.loads(body)
         if not isinstance(data,dict):raise ValueError()
-        m=re.fullmatch(r"/(check|stop)/([1-9][0-9]{0,4})",path)
+        m=re.fullmatch(r"/(check|stop|forget)/([1-9][0-9]{0,4})",path)
         if path=="/configure":self.backend.configure(data)
         elif path=="/login":
             n=data.get("slot",0)
             if type(n)!=int or not 0<=n<=MAX_SLOTS:raise ValueError()
             self.backend.start("login",n,data.get("method"))
         elif path=="/answer":self.backend.reply(data)
-        elif path=="/bulk":self.backend.bulk_start(data)
+        elif path=="/bulk":
+            if data.get("op")=="forget":
+                if data.get("confirm") is not True:raise Problem("Hãy xác nhận xoá tài khoản.")
+                await self.backend.forget_many(data)
+            else:self.backend.bulk_start(data)
         elif path=="/label":self.backend.annotate(data)
         elif m:
-            self.backend.start(m[1],int(m[2]))
+            if m[1]=="forget":
+                if data.get("confirm") is not True:raise Problem("Hãy xác nhận xoá tài khoản.")
+                await self.backend.forget(int(m[2]))
+            else:self.backend.start(m[1],int(m[2]))
         elif path in ("/link","/unlink","/share"):await self.monitor.edit(path[1:],data)
         elif path=="/shutdown" and data.get("confirm") is True:
             if self.backend.job or self.backend.tasks:raise Problem("Chờ thao tác hoàn tất hoặc hủy đăng nhập trước khi dừng.")

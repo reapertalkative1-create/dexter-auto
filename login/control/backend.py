@@ -117,6 +117,10 @@ class Registry:
         with self.db:
             self.db.execute("UPDATE accounts SET state=? WHERE slot=?",(state,slot))
 
+    def remove(self, slot):
+        with self.db:
+            self.db.execute("DELETE FROM accounts WHERE slot=?", (slot,))
+
 import os
 import secrets
 from pathlib import Path
@@ -246,14 +250,7 @@ class Backend:
         self.notice = f"Đã cập nhật {len(rows)} tài khoản."
         return len(rows)
 
-    def bulk_start(self, data):
-        op = data.get("op")
-        if op == "label":
-            return self.annotate(data)
-        if op not in ("check", "stop", "connect"):
-            raise Problem("Thao tác hàng loạt không hợp lệ.")
-        if self.bulk and self.bulk["running"]:
-            raise Problem("Đang chạy thao tác hàng loạt. Vui lòng chờ.")
+    def targets(self, data, what="chạy"):
         slots = data.get("slots")
         if slots is None:
             slots = self.registry.select(
@@ -268,7 +265,18 @@ class Backend:
         known = self.registry.slots()
         targets = sorted({n for n in slots if n in known})
         if not targets:
-            raise Problem("Không có tài khoản phù hợp để chạy.")
+            raise Problem(f"Không có tài khoản phù hợp để {what}.")
+        return targets
+
+    def bulk_start(self, data):
+        op = data.get("op")
+        if op == "label":
+            return self.annotate(data)
+        if op not in ("check", "stop", "connect"):
+            raise Problem("Thao tác hàng loạt không hợp lệ.")
+        if self.bulk and self.bulk["running"]:
+            raise Problem("Đang chạy thao tác hàng loạt. Vui lòng chờ.")
+        targets = self.targets(data)
         self.bulk = {"op": op, "slots": targets, "done": 0, "running": True}
         self.bulk_task = asyncio.create_task(self._bulk_run(op, targets))
         self.notice = f"Đang chạy hàng loạt cho {len(targets)} tài khoản."
@@ -306,6 +314,49 @@ class Backend:
                 self.bulk["running"] = False
                 self.bulk["done"] = len(self.bulk["slots"])
             self.notice = f"Đã hoàn tất thao tác hàng loạt cho {len(slots)} tài khoản."
+
+    @staticmethod
+    def _wipe(path):
+        for suffix in ("", "-journal", "-wal", "-shm"):
+            with suppress(OSError):
+                Path(str(path) + suffix).unlink(missing_ok=True)
+
+    async def forget(self, n):
+        """Remove an account from DEXTER only: drop the row, the local files and
+        the in-memory client. Telegram is never told, so the phone stays signed in."""
+        try:
+            c = self.clients.pop(n, None)
+            if c:
+                with suppress(Exception):
+                    await asyncio.wait_for(c.disconnect(), 8)
+            task = self.tasks.pop(n, None)
+            if task:
+                task.cancel()
+                with suppress(Exception, asyncio.CancelledError):
+                    await asyncio.wait_for(task, 8)
+            self.pause(n, False)
+            self.registry.remove(n)
+            self.private.pop(n, None)
+            self._wipe(self.folder / f"slot-{n}.session")
+            with suppress(OSError):
+                (self.folder / f"config-{n}").rmdir()
+            self.notice = f"Phiên {n:02d} · Đã xoá khỏi DEXTER. Telegram vẫn giữ đăng nhập trên điện thoại."
+            return True
+        except (sqlite3.Error, OSError):
+            raise Problem("Không xoá được tài khoản. Hãy đóng bản DEXTER cũ rồi thử lại.")
+
+    async def forget_many(self, data):
+        targets = self.targets(data, "xoá")
+        if self.job and self.job["slot"] in targets:
+            raise Problem("Tài khoản đang đăng nhập. Hãy hủy lượt đăng nhập trước khi xoá.")
+        done = 0
+        for n in targets:
+            with suppress(Problem):
+                done += bool(await self.forget(n))
+        if not done:
+            raise Problem("Không xoá được tài khoản nào. Hãy đóng bản DEXTER cũ rồi thử lại.")
+        self.notice = f"Đã xoá {done} tài khoản khỏi DEXTER. Telegram vẫn giữ đăng nhập trên điện thoại."
+        return done
 
     def configure(self,data):
         number, key = data.get("api_id"), data.get("api_hash")
