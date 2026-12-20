@@ -46,10 +46,14 @@ section.panel{container-type:inline-size}
 @media(max-width:650px){.tools select{flex:1 1 150px}.bulk .line{gap:6px}.bulk .check{flex:0 1 auto}.bulk button.ghost{flex:1 1 auto;text-align:left}.bulk-ops{grid-template-columns:repeat(2,minmax(0,1fr))}.bulk .progress{flex-basis:100%}.row{padding:12px 13px}.row .actions{gap:6px}.row .actions button{flex:1 1 40%}}
 @media(max-width:650px){.apiInputs{grid-template-columns:1fr}#apiForm input{font-size:16px}}
 .dash{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));padding:12px 14px;border-bottom:1px solid var(--line)}
-.dash .tile{display:grid;gap:1px;padding:9px 12px;border:1px solid var(--line);border-radius:9px;background:var(--card);font-size:12px;color:var(--sub)}
+.dash .tile{display:grid;gap:1px;padding:9px 12px;border:1px solid var(--line);border-radius:9px;background:var(--card);font-size:12px;color:var(--sub);text-align:left;font-family:inherit;cursor:pointer;transition:border-color .15s,background .15s,box-shadow .15s}
+.dash .tile:hover{border-color:var(--tone);background:var(--control)}
+.dash .tile:focus-visible{outline:2px solid var(--tone);outline-offset:2px}
+.dash .tile[aria-pressed=true]{border-color:var(--ok);box-shadow:inset 0 0 0 1px var(--ok);background:var(--tint)}
 .dash .tile b{font-size:19px;font-weight:620;color:var(--fg);font-variant-numeric:tabular-nums;line-height:1.25}
 .dash .tile.ok b{color:var(--ok)}.dash .tile.warn b{color:var(--warn)}
 .dash .tile small{font-size:11px;color:var(--sub)}
+.dash button.tile{appearance:none;border-style:solid;padding:9px 12px}
 body{background:transparent}main{padding:0 1px;max-width:none}.top{padding:0 3px;min-height:36px}
 header{background:transparent;border:0}.hero{margin:14px 0}.hero h1{font-size:21px;letter-spacing:0}
 #settings{margin-top:8px}.hero button{max-width:100%}
@@ -82,13 +86,13 @@ dialog{max-height:min(92dvh,660px)}
 </div></details>
 <section class="panel">
 <div class="dash" id="dash" aria-label="Tổng quan tài khoản">
-<div class="tile"><b id="dashTotal">0</b><span>Tài khoản</span><small id="dashPage">trang 1</small></div>
-<div class="tile ok"><b id="dashLive">0</b><span>Đang kết nối</span><small>sẵn sàng</small></div>
-<div class="tile"><b id="dashSaved">0</b><span>Đã lưu</span><small>chưa mở</small></div>
-<div class="tile warn"><b id="dashAttention">0</b><span>Cần chú ý</span><small id="dashAttentionNote">cần đăng nhập</small></div>
-<div class="tile"><b id="dashSelected">0</b><span>Đang chọn</span><small id="dashLabels">0 nhãn</small></div>
+<button type="button" class="tile" id="tileTotal" data-filter="" aria-pressed="false" title="Xem tất cả tài khoản"><b id="dashTotal">0</b><span>Tài khoản</span><small id="dashPage">trang 1</small></button>
+<button type="button" class="tile ok" id="tileLive" data-filter="live" aria-pressed="false" title="Chỉ xem tài khoản đang kết nối"><b id="dashLive">0</b><span>Đang kết nối</span><small>sẵn sàng</small></button>
+<button type="button" class="tile" id="tileSaved" data-filter="saved" aria-pressed="false" title="Chỉ xem tài khoản đã lưu"><b id="dashSaved">0</b><span>Đã lưu</span><small>chưa mở</small></button>
+<button type="button" class="tile warn" id="tileAttention" data-filter="attention" aria-pressed="false" title="Chỉ xem tài khoản cần đăng nhập lại"><b id="dashAttention">0</b><span>Cần chú ý</span><small id="dashAttentionNote">cần đăng nhập</small></button>
+<button type="button" class="tile" id="tileSelected" data-clear="1" aria-pressed="false" title="Bỏ chọn tất cả tài khoản đang chọn"><b id="dashSelected">0</b><span>Đang chọn</span><small id="dashLabels">0 nhãn</small></button>
 </div>
-<div class="tools"><input type="search" id="accountSearch" placeholder="Tìm tên, nhãn hoặc @username" aria-label="Tìm tài khoản"><select id="accountFilter" aria-label="Lọc trạng thái"><option value="">Tất cả trạng thái</option><option value="live">Đang kết nối</option><option value="saved">Đã lưu</option><option value="reauth">Cần đăng nhập</option><option value="unknown">Chưa xác định</option></select><select id="labelFilter" aria-label="Lọc theo nhãn"><option value="">Tất cả nhãn</option></select><button id="reload">Làm mới</button></div>
+<div class="tools"><input type="search" id="accountSearch" placeholder="Tìm tên, nhãn hoặc @username" aria-label="Tìm tài khoản"><select id="accountFilter" aria-label="Lọc trạng thái"><option value="">Tất cả trạng thái</option><option value="live">Đang kết nối</option><option value="saved">Đã lưu</option><option value="attention">Cần chú ý</option><option value="reauth">Cần đăng nhập</option><option value="unknown">Chưa xác định</option></select><select id="labelFilter" aria-label="Lọc theo nhãn"><option value="">Tất cả nhãn</option></select><button id="reload">Làm mới</button></div>
 <div id="bulkBar" class="tools bulk" hidden>
 <div class="line">
 <label class="check"><input type="checkbox" id="selectAll"> Chọn trang này</label>
@@ -276,6 +280,7 @@ function render(){
  $("dashSaved").textContent=data.counts?.saved||0;
  $("dashAttention").textContent=(data.counts?.reauth||0)+(data.counts?.unknown||0);
  $("dashPage").textContent=data.total?`trang ${Math.floor(data.offset/data.limit)+1}`:"trống";
+ syncTiles();
  const labels=data.labels||[],current=$("labelFilter").value;
  $("labelFilter").replaceChildren(add("option","",""));$("labelFilter").children[0].value="";$("labelFilter").children[0].textContent="Tất cả nhãn";
  for(const tag of labels){const o=add("option",tag);o.value=tag;$("labelFilter").append(o)}
@@ -364,8 +369,24 @@ async function post(path,body={},after=null){
 $("switchMode").onclick=()=>{const r=document.documentElement;r.dataset.theme=r.dataset.theme==="light"?"dark":"light"};
 let searchTimer;
 $("accountSearch").oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{offset=0;refresh()},250)};
-$("accountFilter").onchange=()=>{offset=0;refresh()};
+$("accountFilter").onchange=()=>{offset=0;syncTiles();refresh()};
 $("labelFilter").onchange=()=>{offset=0;refresh()};
+function syncTiles(){
+ const state=$("accountFilter").value;
+ for(const t of document.querySelectorAll(".dash .tile[data-filter]"))t.setAttribute("aria-pressed",String(t.dataset.filter===state));
+}
+for(const tile of document.querySelectorAll(".dash .tile")){
+ tile.onclick=()=>{
+  if(tile.dataset.clear){
+   if(!selection.size)return;
+   selection.clear();render();return;
+  }
+  const want=tile.dataset.filter||"";
+  const next=$("accountFilter").value===want?"":want;
+  $("accountFilter").value=next;
+  offset=0;syncTiles();refresh();
+ };
+}
 $("prevPage").onclick=()=>{offset=Math.max(0,offset-pageSize);refresh()};
 $("nextPage").onclick=()=>{offset+=pageSize;refresh()};
 $("selectAll").onchange=()=>{

@@ -13,7 +13,8 @@ class Element {
  constructor(){this.value="";this.dataset={};this.children=[];this.open=false;this.hidden=false;this.textContent=""}
  append(...nodes){this.children.push(...nodes)}
  replaceChildren(...nodes){this.children=nodes}
- setAttribute(){}
+ setAttribute(key,value){this[key]=String(value)}
+ getAttribute(key){return this[key]??null}
  focus(){}
  showModal(){this.open=true}
  close(result){this.returnValue=result;this.open=false;this.onclose?.()}
@@ -30,7 +31,9 @@ let tick=async()=>{},writes=0,listener;
 const events=[];
 const parent={postMessage(event,to){assert.equal(to,"https://dexter-auto.finnhr.workers.dev");events.push(event)}};
 const window={addEventListener(name,fn){if(name==="message")listener=fn}};
-const ctx={window,parent,setTimeout,clearTimeout,document:{getElementById:$,createElement:()=>new Element(),documentElement:new Element(),querySelectorAll:()=>[]},location:{hash:"#"+process.env.TEST_KEY,pathname:"/"},history:{replaceState(){}},localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},AbortSignal,setInterval(fn){tick=fn},fetch:(path,opts)=>{
+const tiles=["tileTotal","tileLive","tileSaved","tileAttention","tileSelected"];
+tiles.forEach(id=>$(id).dataset[id==="tileTotal"?"filter":id==="tileSelected"?"clear":"filter"]=id==="tileTotal"?"":id==="tileLive"?"live":id==="tileSaved"?"saved":id==="tileAttention"?"attention":"1");
+const ctx={window,parent,setTimeout,clearTimeout,document:{getElementById:$,createElement:()=>new Element(),documentElement:new Element(),querySelectorAll:(sel)=>sel.startsWith(".dash .tile")?tiles.map($).filter(el=>sel.includes("[data-filter]")?"filter" in el.dataset:true):[]},location:{hash:"#"+process.env.TEST_KEY,pathname:"/"},history:{replaceState(){}},localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},AbortSignal,setInterval(fn){tick=fn},fetch:(path,opts)=>{
  if(path==="/configure")writes++;
  return fetch(origin+path,{...opts,headers:{...opts.headers,Origin:origin}});
 }};
@@ -95,6 +98,20 @@ $("accountSearch").value="không có thật";$("accountSearch").oninput();
 await until(()=>$("pageInfo").textContent==="");
 assert.equal($("accounts").children[0].children[0].textContent,"Không tìm thấy tài khoản");
 $("accountSearch").value="";$("accountSearch").oninput();
+await until(()=>$("pageInfo").textContent==="1–1 / 1");
+$("tileLive").onclick();
+assert.equal($("accountFilter").value,"live");
+assert.equal($("tileLive").getAttribute("aria-pressed"),"true");
+await until(()=>$("pageInfo").textContent==="1–1 / 1");
+$("tileAttention").onclick();
+assert.equal($("accountFilter").value,"attention");
+await until(()=>$("pageInfo").textContent==="");
+$("tileAttention").onclick();
+assert.equal($("accountFilter").value,"");
+await until(()=>$("pageInfo").textContent==="1–1 / 1");
+$("tileSaved").onclick();
+await until(()=>$("pageInfo").textContent==="");
+$("tileTotal").onclick();
 await until(()=>$("pageInfo").textContent==="1–1 / 1");
 $("accountFilter").value="reauth";$("accountFilter").onchange();
 await until(()=>$("pageInfo").textContent==="");

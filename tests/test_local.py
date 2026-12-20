@@ -248,6 +248,17 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fresh["max_slots"],20000)
         self.assertEqual(len(fresh["accounts"]),100)
 
+    async def test_attention_filter_combines_states(self):
+        db=self.b.db
+        with db:
+            for slot,state in ((1,"live"),(2,"saved"),(3,"reauth"),(4,"unknown"),(5,"reauth")):
+                db.execute("INSERT INTO accounts VALUES(?,?,?,?,?, '', '')",(slot,f"Acc {slot}","",state,0))
+        self.assertEqual([r["slot"] for r in self.b.snapshot(state="attention")["accounts"]],[3,4,5])
+        self.assertEqual(self.b.snapshot(state="attention")["total"],3)
+        self.assertEqual([r["slot"] for r in self.b.snapshot(state="reauth")["accounts"]],[3,5])
+        self.assertEqual(self.b.snapshot(state="live")["total"],1)
+        self.assertEqual(self.b.snapshot(state="nonsense")["total"],5)
+        self.assertEqual(self.b.registry.select(state="attention"),[3,4,5])
     async def test_bulk_actions_and_labels(self):
         await self.config()
         db=self.b.db

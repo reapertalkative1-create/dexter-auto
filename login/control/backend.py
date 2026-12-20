@@ -43,7 +43,9 @@ class Registry:
             clauses.append(r"(name LIKE ? ESCAPE '\' OR alias LIKE ? ESCAPE '\' OR username LIKE ? ESCAPE '\'"
                            r" OR label LIKE ? ESCAPE '\' OR CAST(slot AS TEXT)=?)")
             args += [like, like, like, like, query.lstrip("@#")]
-        if state in ("live", "saved", "reauth", "unknown"):
+        if state == "attention":
+            clauses.append("state IN ('reauth','unknown')")
+        elif state in ("live", "saved", "reauth", "unknown"):
             clauses.append("state=?")
             args.append(state)
         if label:
@@ -62,7 +64,9 @@ class Registry:
             clauses.append(r"(name LIKE ? ESCAPE '\' OR alias LIKE ? ESCAPE '\' OR username LIKE ? ESCAPE '\'"
                            r" OR label LIKE ? ESCAPE '\' OR CAST(slot AS TEXT)=?)")
             args += [like, like, like, like, query.lstrip("@#")]
-        if state in ("live", "saved", "reauth", "unknown"):
+        if state == "attention":
+            clauses.append("state IN ('reauth','unknown')")
+        elif state in ("live", "saved", "reauth", "unknown"):
             clauses.append("state=?")
             args.append(state)
         if label:
