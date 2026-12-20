@@ -9,6 +9,7 @@ try{
  const origin="https://dexter-auto.finnhr.workers.dev";
  const context=await browser.newContext();
  const page=await context.newPage();
+ page.setDefaultTimeout(9500);
  const session=await context.newCDPSession(page);
  const {targetInfo:{browserContextId}}=await session.send("Target.getTargetInfo");
  // Choose "Allow" for the loopback permission on this disposable test context only.
@@ -21,7 +22,7 @@ try{
  }
  if(!granted)throw Error("No loopback permission in this browser");
  const failures=[];
- page.on("pageerror",e=>failures.push(e.name));
+ page.on("pageerror",e=>{failures.push(e.name);console.log("Page error:",e.message.slice(0,140))});
  page.on("requestfailed",r=>console.log("Request failed",new URL(r.url()).pathname,r.failure().errorText));
  page.on("console",m=>{if(m.type()==="error")console.log("Renderer:",m.text().replace(/#.+/g,"").slice(0,230))});
  // Intercept the production origin so tests run the checked-out Worker even before deployment.
@@ -45,12 +46,20 @@ try{
  await panel.locator("#apiHash").fill("b".repeat(32));
  await panel.getByText("Đã lưu trên backend",{exact:true}).first().waitFor({timeout:7000});
  await page.locator('nav a[href="#manager"]').click();
- await panel.locator("#teleLogin").click();
+ await panel.locator("#teleLogin").click({timeout:6000});
+ try{await panel.locator("#tgModal[open]").waitFor({timeout:3000})}catch{
+  console.log("Panel state:",await panel.locator("body").evaluate(el=>[el.innerText.slice(0,270),el.querySelector("#tgModal").open,el.querySelector("#methods").hidden]));
+  throw Error("Login dialog did not open");
+ }
  await panel.locator("#tgQr").click();
  await panel.locator("#qrImage").waitFor({state:"visible",timeout:8000});
  await panel.locator("#cancel").click();
  await panel.locator("#tgModal").waitFor({state:"hidden",timeout:6000});
- await panel.locator("#teleLogin").click();
+ await panel.locator("#teleLogin").click({timeout:6000});
+ try{await panel.locator("#tgModal[open]").waitFor({timeout:3000})}catch{
+  console.log("Panel state:",await panel.locator("body").evaluate(el=>[el.innerText.slice(0,270),el.querySelector("#tgModal").open,el.querySelector("#methods").hidden]));
+  throw Error("Login dialog did not open");
+ }
  await panel.locator("#tgPhone").click();
  await panel.locator('input[type="tel"]').waitFor({timeout:5000});
  await panel.locator("#cancel").click();

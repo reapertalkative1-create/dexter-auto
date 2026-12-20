@@ -132,7 +132,8 @@ function focusApi(){
  ($("apiId").value?$("apiHash"):$("apiId")).focus();
 }
 function openLogin(n=0){
- if(!data||saving)return;
+ if(!data)return;
+ if(saving){resumeLogin=true;slot=n;return}
  slot=n;screen="";
  if(data.login){displayLogin(data.login);return}
  if(!data.configured&&!data.accounts.find(r=>r.slot===n)?.configured){
@@ -213,7 +214,7 @@ async function refresh(){
   data=result;
   if($("health").className==="status reauth"){$("banner").hidden=true;$("error").textContent=""}
   $("health").textContent="Backend đang chạy";$("health").className="status live";
-  $("teleLogin").disabled=false;$("teleNote").textContent=data.note;
+  $("teleLogin").disabled=saving;$("teleNote").textContent=data.note;
   settingsView();
   const signature=JSON.stringify(data.accounts);
   if(signature!==previous){previous=signature;render()}
@@ -275,16 +276,16 @@ async function saveApi(){
  if(!payload){apiNote("API ID phải là số dương. API Hash cần đủ 32 ký tự từ 0–9 và a–f.",true);return}
  if(busy){saveTimer=setTimeout(saveApi,300);return}
  busy=saving=true;seq++;
- const controls=["apiId","apiHash","saveApi","cancelEdit"];
+ const controls=["apiId","apiHash","saveApi","cancelEdit","teleLogin"];
  controls.forEach(id=>$(id).disabled=true);
  apiNote("Đang lưu…");
  try{
   await api("/configure",payload);
   clearApi();
   data.configured=true;
-  settingsView();
   $("banner").hidden=true;
   await refresh();
+  settingsView();
  }catch(e){apiNote(e.message,true);return}
  finally{busy=saving=false;controls.forEach(id=>$(id).disabled=false)}
  if(resumeLogin&&!data.login)openLogin(slot);
