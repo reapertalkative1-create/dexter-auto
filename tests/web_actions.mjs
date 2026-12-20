@@ -10,7 +10,7 @@ const markup=await new Promise((resolve,reject)=>{
  }).on("error",reject);
 });
 class Element {
- constructor(){this.value="";this.dataset={};this.children=[];this.open=false;this.hidden=false;this.textContent=""}
+ constructor(){this.value="";this.dataset={};this.children=[];this.open=false;this.hidden=false;this.textContent="";this.style={}}
  append(...nodes){this.children.push(...nodes)}
  replaceChildren(...nodes){this.children=nodes}
  setAttribute(key,value){this[key]=String(value)}
@@ -66,6 +66,16 @@ assert(/id="importSession"[^>]*>Nhập tệp phiên</.test(markup));
 assert(/id="importFile"[^>]*multiple/.test(markup));
 for(const id of ["importResults","importSummary","importList"])assert(id in ids,id);
 assert(/id="importStop"/.test(markup)&&/tối đa 1000 tệp mỗi lượt/.test(markup),"import ceiling shown");
+assert(/id="proxyPool"[^>]*>Proxy</.test(markup),"proxy button");
+assert(/id="proxyFile"[^>]*type="file"/.test(markup),"proxy file picker");
+for(const id of ["proxyList","proxySummary","proxyCheck","proxyStop","proxyAssign","proxyClear"])assert(id in ids,id);
+assert(/socks5:\/\/user:pass@host:port/.test(markup),"proxy format hint");
+assert(!$("proxyModal").open);
+$("proxyPool").onclick();
+assert($("proxyModal").open);
+assert($("proxyCheck").disabled&&$("proxyAssign").disabled,"nothing to check before a file is picked");
+$("proxyClose").onclick();
+assert(!$("proxyModal").open);
 assert(!$("importModal").open);
 $("importSession").onclick();
 assert($("importModal").open&&!$("importForm").hidden);

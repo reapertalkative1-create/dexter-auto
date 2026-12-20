@@ -13,6 +13,19 @@ main,.top{max-width:1090px;margin:auto;padding:0 26px}header{background:var(--ba
 #importResults li{padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--base);font-size:13px;display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap}
 #importResults li b{overflow-wrap:anywhere}
 #importResults li.ok{color:var(--ok)}#importResults li.bad{color:var(--error)}
+.meter{height:7px;border-radius:999px;background:var(--tint);overflow:hidden}
+.meter span{display:block;height:100%;width:0;background:var(--tone);border-radius:999px;transition:width .2s}
+#proxyList{list-style:none;margin:0;padding:0;display:grid;gap:6px;max-height:320px;overflow:auto}
+#proxyList li{padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--base);font-size:12.5px;display:grid;gap:3px}
+#proxyList li b{overflow-wrap:anywhere;font-weight:600}
+#proxyList li small{color:var(--sub);font-size:11.5px;overflow-wrap:anywhere}
+#proxyList li.alive{border-left:3px solid var(--ok)}
+#proxyList li.slow{border-left:3px solid var(--warn)}
+#proxyList li.dead{border-left:3px solid var(--error);opacity:.72}
+#proxyList li.dead b{text-decoration:line-through}
+#proxyList li.unchecked{border-left:3px solid var(--line)}
+#proxyNote{font-size:13px;color:var(--tone);overflow-wrap:anywhere}
+#proxyNote:empty{display:none}
 #importResults li small{color:var(--sub);font-size:12px}#qrTime{margin-top:6px}#loginHelp{font-size:13px;color:var(--sub)}
 @media(max-width:650px){main,.top{padding-inline:14px}.brand{font-size:16px;gap:7px}.top{gap:6px}.status{font-size:12px}.top .actions{gap:4px}.mark{width:30px;height:30px;font-size:17px}.hero{margin:25px 0 18px}.hero button{width:100%}.tools,.row{padding:13px}.tools input{flex-basis:100%}.tools select{flex:1}.state{min-width:0}.row .actions{flex-basis:100%}.row .actions button{flex:auto}.info{flex-basis:90px}.row small{font-size:11px}dialog{padding:18px}.top button{padding:7px 9px}.row .state small{max-width:115px}summary span{display:block;margin-left:19px}footer button{padding-left:0}}
 #apiForm,#apiForm label{display:grid;gap:8px;min-width:0}
@@ -70,7 +83,7 @@ dialog{max-height:min(92dvh,660px)}
 <body>
 <header><div class="top"><span class="status" id="health">Đang kết nối</span><button id="switchMode" hidden>Sáng / tối</button></div></header>
 <main>
-<div class="bar hero"><div><h1>Tài khoản Telegram</h1><p class="sub" id="count">Đang tải danh sách…</p><p class="sub" id="healthLine"></p></div><span class="actions"><button class="primary" id="teleLogin" disabled>＋ Đăng nhập Telegram</button><button id="importSession" disabled>Nhập tệp phiên</button></span></div>
+<div class="bar hero"><div><h1>Tài khoản Telegram</h1><p class="sub" id="count">Đang tải danh sách…</p><p class="sub" id="healthLine"></p></div><span class="actions"><button class="primary" id="teleLogin" disabled>＋ Đăng nhập Telegram</button><button id="importSession" disabled>Nhập tệp phiên</button><button id="proxyPool" disabled>Proxy</button></span></div>
 <div id="banner" hidden role="alert"></div>
 <p id="teleNote" role="status"></p>
 <details id="settings">
@@ -135,6 +148,16 @@ dialog{max-height:min(92dvh,660px)}
 </form>
 <p id="importError" role="alert"></p>
 <div id="importResults" hidden><p class="sub" id="importSummary" role="status"></p><ul id="importList"></ul></div>
+</div></dialog>
+<dialog id="proxyModal" aria-labelledby="proxyTitle"><div class="bar"><h2 id="proxyTitle">Proxy</h2><button class="ghost" id="proxyClose" aria-label="Đóng">×</button></div>
+<div class="body">
+<label><span>Tệp proxy.txt</span><input id="proxyFile" type="file" accept=".txt,text/plain"></label>
+<p class="sub">Mỗi dòng một proxy: <b>socks5://user:pass@host:port</b>, <b>socks5://host:port</b> hoặc <b>host:port:user:pass</b>. Mật khẩu được mã hoá trên máy này và không hiện lại trên màn hình.</p>
+<div class="bar"><button class="primary" id="proxyImport" type="button" disabled>Nhập proxy</button><button id="proxyCheck" type="button" disabled>Kiểm tra proxy</button><button id="proxyStop" type="button" hidden>Dừng kiểm tra</button><button id="proxyAssign" type="button" disabled>Gán cho tài khoản đang chọn</button><button id="proxyClear" type="button" class="danger">Xoá tất cả proxy</button></div>
+<p id="proxyNote" role="status"></p>
+<div class="meter" id="proxyProgress" hidden><span id="proxyBar"></span></div>
+<p class="sub" id="proxySummary" role="status"></p>
+<ul id="proxyList" class="list"></ul>
 </div></dialog>
 <dialog id="tgModal" aria-labelledby="title"><div class="bar"><h2 id="title">Đăng nhập Telegram</h2><button class="ghost" id="tgClose" aria-label="Đóng">×</button></div>
 <div class="body">
@@ -375,10 +398,11 @@ async function refresh(){
   if(result.total&&result.offset>=result.total&&result.offset>0){offset=Math.max(0,result.offset-result.limit);return refresh()}
   if($("health").className==="status reauth"){$("banner").hidden=true;$("error").textContent=""}
   $("health").textContent="Backend đang chạy";$("health").className="status live";
-  $("teleLogin").disabled=saving;$("importSession").disabled=saving||!!data.login;$("teleNote").textContent=data.note;
+  $("teleLogin").disabled=saving;$("importSession").disabled=saving||!!data.login;$("proxyPool").disabled=false;$("teleNote").textContent=data.note;
   if(data.login&&data.login.method!=="import"&&$("importModal").open)$("importModal").close();
   settingsView();
   if($("importModal").open)drawImportResults();
+  if($("proxyModal").open)drawProxy();
   const signature=JSON.stringify([data.accounts,data.total,data.offset,data.counts,data.bulk,data.labels]);
   if(signature!==previous){previous=signature;render()}
   if(data.login&&data.login.method!=="import")displayLogin(data.login);
@@ -491,6 +515,102 @@ function drawImportResults(){
   list.append(row("Còn "+String(state.items.length-shown.length)+" tệp nữa","","Chỉ hiện "+importShow+" tệp đầu tiên để trang không bị nặng."));
 }
 $("importSession").onclick=openImport;
+// --- proxy pool -------------------------------------------------------
+const proxyStates={alive:["Sống","alive"],slow:["Sống · chậm","slow"],dead:["Chết","dead"],unchecked:["Chưa kiểm tra","unchecked"]};
+let proxyTimer=null;
+let proxyCache={items:[],running:false};
+function proxyOpen(){
+ $("proxyFile").value="";$("proxyNote").textContent="";
+ if(!$("proxyModal").open)$("proxyModal").showModal();
+ drawProxy();
+ proxyRefresh().then(()=>{if(runningTick())proxyTick()});
+}
+function drawProxy(){
+ const pool=data?.proxy||{};
+ const job=pool.job||null,running=!!(job&&job.running);
+ $("proxyCheck").disabled=!pool.total||running||busy;
+ $("proxyImport").disabled=busy;
+ $("proxyStop").hidden=!running;
+ $("proxyAssign").disabled=!selection.size||!(pool.alive||0)||busy;
+ $("proxyClear").disabled=busy||!pool.total;
+ $("proxyProgress").hidden=!job;
+ $("proxyBar").style.width=job&&job.total?Math.round(100*job.done/job.total)+"%":"0";
+ $("proxySummary").textContent=job?(running?("Đang kiểm tra "+job.done+" / "+job.total+" proxy…"):("Đã kiểm tra "+job.total+" proxy"))
+  :(pool.total?("Đang có "+pool.total+" proxy · "+(pool.alive||0)+" sống · "+(pool.dead||0)+" chết"):"Chưa nhập proxy nào.");
+ const list=$("proxyList");
+ while(list.firstChild)list.removeChild(list.firstChild);
+ if(!pool.total)return;
+ const items=pool.items||proxyCache.items||[];
+ // The 1.5 s account refresh carries the pool counts but not the detail rows,
+ // so a finished check asks for the detail list exactly once.
+ const jobRunning=!!(job&&job.running);
+ if(proxyCache.running&&!jobRunning){proxyCache.running=false;proxyRefresh()}
+ if(jobRunning)proxyCache.running=true;
+ for(const it of items.slice(0,300)){
+  const info=proxyStates[it.state]||proxyStates.unchecked;
+  const li=document.createElement("li");li.className=it.state||"unchecked";
+  const bits=[];
+  if(it.user)bits.push("user "+it.user);
+  if(it.ms)bits.push(it.ms+" ms");
+  if(it.exit_ip)bits.push("IP thoát "+it.exit_ip);
+  if(it.used)bits.push(it.used+" tài khoản");
+  if(it.note)bits.push(it.note);
+  li.append(add("b",it.label),add("small",info[0]+(bits.length?" · "+bits.join(" · "):"")));
+  list.append(li);
+ }
+ if(items.length>300)list.append(row("Còn "+(items.length-300)+" proxy nữa","","Chỉ hiện 300 proxy đầu tiên để trang không bị nặng."));
+}
+async function proxyRefresh(){
+ try{const res=await api("/proxy",{do:"list"});proxyCache.items=res.items||[];const pool=data?.proxy||{};data={...(data||{}),proxy:{...pool,items:proxyCache.items}};drawProxy()}catch{}
+}
+$("proxyPool").onclick=proxyOpen;
+$("proxyClose").onclick=()=>$("proxyModal").close();
+$("proxyFile").onchange=()=>{$("proxyImport").disabled=!($("proxyFile").files||[]).length;};
+$("proxyImport").onclick=async()=>{
+ const file=($("proxyFile").files||[])[0];
+ if(!file)return;
+ $("proxyNote").textContent="Đang đọc tệp…";$("proxyImport").disabled=true;
+ try{
+  if(file.size>1024*1024)throw Error("Tệp proxy lớn hơn 1 MB.");
+  const text=await file.text();
+  const res=await api("/proxy",{do:"import",text},60000);
+  $("proxyNote").textContent="Đã thêm "+res.added+" proxy"+(res.duplicate?" · bỏ qua "+res.duplicate+" proxy trùng":"")
+   +(res.error_count?" · "+res.error_count+" dòng lỗi":"" )+".";
+  $("proxyFile").value="";
+  await proxyRefresh();
+  // A picked file is checked at once so a working proxy is ready before login.
+  if(res.added>0)await api("/proxy",{do:"check"},30000);
+  await proxyRefresh();
+  if(runningTick())proxyTick();
+ }catch(err){$("proxyNote").textContent=err.message}
+ finally{$("proxyImport").disabled=!($("proxyFile").files||[]).length;drawProxy()}
+};
+$("proxyCheck").onclick=async()=>{
+ try{await api("/proxy",{do:"check"},30000);$("proxyNote").textContent="Đang kiểm tra proxy…";proxyTick()}catch(err){$("proxyNote").textContent=err.message}
+};
+$("proxyStop").onclick=async()=>{
+ try{await api("/proxy",{do:"stop"});$("proxyNote").textContent="Đã dừng kiểm tra.";await proxyRefresh()}catch(err){$("proxyNote").textContent=err.message}
+};
+$("proxyAssign").onclick=async()=>{
+ if(!selection.size)return;
+ try{
+  const res=await api("/proxy",{do:"assign",slots:[...selection]});
+  $("proxyNote").textContent="Đã gán proxy cho "+res.assigned+" tài khoản.";
+  await proxyRefresh();
+ }catch(err){$("proxyNote").textContent=err.message}
+};
+$("proxyClear").onclick=async()=>{
+ if(!confirm("Xoá toàn bộ proxy đã nhập và bỏ gán cho mọi tài khoản?"))return;
+ try{await api("/proxy",{do:"clear"});proxyCache={items:[],running:false};data={...(data||{}),proxy:null};$("proxyNote").textContent="Đã xoá proxy.";drawProxy()}catch(err){$("proxyNote").textContent=err.message}
+};
+function runningTick(){return !!(data?.proxy?.job&&data.proxy.job.running)}
+function proxyTick(){
+ clearInterval(proxyTimer);
+ proxyTimer=setInterval(async()=>{
+  if(!$("proxyModal").open||!runningTick()){clearInterval(proxyTimer);return}
+  await proxyRefresh();
+ },1500);
+}
 $("importClose").onclick=()=>$("importModal").close();
 $("importFile").onchange=()=>{
  const n=($("importFile").files||[]).length;

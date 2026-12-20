@@ -16,6 +16,10 @@ Danh sách hỗ trợ tới 50000 tài khoản, tải theo trang 100 tài khoả
 
 API và phiên Telegram ở thư mục %LOCALAPPDATA%\DexterLogin\telegram. Windows bảo vệ cấu hình bằng DPAPI. Tệp phiên Telethon vẫn cần giữ bí mật. Trên Ubuntu, cấu hình lưu trong ~/.local/share/DexterLogin/telegram/app.cfg với quyền 0600, không mã hóa. OTP và mật khẩu hai bước chỉ dùng để xác minh. DEXTER không gửi các giá trị này lên Worker. Tùy chọn đồng bộ tên và trạng thái ở phần giám sát hoạt động riêng.
 
+## Proxy
+
+Nút **Proxy** cạnh nút nhập tệp phiên mở bảng proxy. Chọn tệp `proxy.txt` (tối đa 1 MB, 20000 dòng) rồi **Nhập proxy**: mỗi dòng một proxy, nhận cả `socks5://user:pass@host:port`, `socks5://host:port`, `host:port:user:pass`, `host:port`, `socks4://` và `http://`; dòng trùng bị bỏ qua và dòng sai hiện kèm số dòng. Mật khẩu được mã hoá bằng DPAPI trong `accounts.sqlite` và không bao giờ gửi lại ra màn hình. Sau khi nhập, DEXTER tự kiểm tra từng proxy (8 luồng): mở một kết nối TCP qua proxy tới máy chủ web công khai để lấy **IP thoát** và **độ trễ**, proxy chậm hơn 2,5 giây bị đánh dấu *Sống · chậm*, proxy lỗi bị gạch tên và ghi lý do. Thanh tiến trình chạy trong lúc kiểm tra và nút **Dừng kiểm tra** dừng giữa chừng. Trước mỗi lượt đăng nhập, nhập tệp, kết nối hoặc check @SpamBot, DEXTER tự chọn một proxy **sống** chưa dùng cho tài khoản khác, mở thử tới Telegram rồi mới để phiên đăng nhập; proxy hỏng bị đánh dấu chết và thử proxy kế tiếp. Nút **Gán cho tài khoản đang chọn** chia đều các proxy sống cho nhóm tài khoản đã chọn và giữ nguyên cách gán cho các lần sau; **Xoá tất cả proxy** gỡ cả pool lẫn cách gán. Nếu cả pool đều chết, DEXTER báo rõ trên trang và vẫn cho đăng nhập bằng mạng trực tiếp thay vì khoá tài khoản.
+
 Nếu khởi động thất bại, xem %LOCALAPPDATA%\DexterLogin\khoi-dong.txt. Bản Windows chưa ký số. Tham số --background chỉ khởi động nền. Mở DEXTER.exe bình thường để cấp quyền cho một tab web. DEXTER không tự khởi động cùng hệ điều hành.
 
 ## Xây dựng và kiểm thử

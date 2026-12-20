@@ -74,6 +74,17 @@ try{
  assert.equal(await panel.locator("#bulkForget.danger").count(),1);
  assert.equal(await panel.locator("#bulkForget").isDisabled(),true);
  assert.equal(await panel.locator("#teleLogin, #importSession").count(),2);
+ await panel.locator("#proxyPool").click();
+ await panel.locator("#proxyModal[open]").waitFor({timeout:4000});
+ assert.equal(await panel.locator("#proxyFile").count(),1);
+ assert.equal(await panel.locator("#proxyCheck").isDisabled(),true);
+ await panel.locator("#proxyFile").setInputFiles({name:"proxy.txt",mimeType:"text/plain",buffer:Buffer.from("socks5://127.0.0.1:9\nnot a proxy\n")});
+ await panel.locator("#proxyImport").click();
+ await panel.locator("#proxyList li").first().waitFor({timeout:20000});
+ assert.match(await panel.locator("#proxyNote").innerText(),/Đã thêm 1 proxy/);
+ assert.equal(await panel.locator("#proxyList li").count(),1);
+ await panel.locator("#proxyClose").click();
+ await panel.locator("#proxyModal").waitFor({state:"hidden",timeout:4000});
  await panel.locator("#importSession").click();
  await panel.locator("#importModal[open]").waitFor({timeout:4000});
  assert.equal(await panel.locator("#importFile").count(),1);

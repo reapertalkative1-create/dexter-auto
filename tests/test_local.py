@@ -506,6 +506,136 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sorted(self.b.clients),[3])
         self.assertTrue(all(r["paused"] for r in self.b.snapshot()["accounts"][:2]))
 
+    async def test_proxy_parse_and_pool(self):
+        from backend import parse_proxy, parse_proxies
+        rows,errors=parse_proxies("socks5://bob:pw@1.2.3.4:1080\n"
+                                  "5.6.7.8:8080\n"
+                                  "9.9.9.9:3128:ann:secret\n"
+                                  "http://10.0.0.1:80\n"
+                                  "socks5://bob:pw@1.2.3.4:1080\n"
+                                  "not a proxy\n"
+                                  "ftp://11.0.0.1:21\n")
+        self.assertEqual([r[:3] for r in rows],[("socks5","1.2.3.4",1080),("socks5","5.6.7.8",8080),
+                                                ("socks5","9.9.9.9",3128),("http","10.0.0.1",80)])
+        self.assertEqual(rows[0][3:],("bob","pw"))
+        self.assertEqual(rows[2][3:],("ann","secret"))
+        self.assertEqual(rows[1][3:],("",""))
+        self.assertEqual(len(errors),2)
+        self.assertIsNone(parse_proxy(""))
+        self.assertIsNone(parse_proxy("1.2.3.4:70000"))
+        # IPv6 sits in brackets so the port stays unambiguous.
+        self.assertEqual(parse_proxy("[2001:db8::1]:1080")[:3],("socks5","2001:db8::1",1080))
+
+    async def test_proxy_import_check_and_current_selection(self):
+        import backend as mod
+        seen=[]
+        async def fake_live(row,password,timeout=mod.PROXY_TIMEOUT):
+            seen.append(row["host"])
+            if row["host"]=="5.6.7.8":
+                raise ValueError("Proxy từ chối kết nối.")
+            return (300 if password else 4000), "203.0.113.9"
+        original=mod._proxy_live
+        mod._proxy_live=fake_live
+        try:
+            code,res=await self.request("/proxy",{"do":"import",
+                "text":"socks5://u:s3cretpw@1.2.3.4:1080\n5.6.7.8:8080\n1.2.3.4:1080\nbogus\n"})
+            self.assertEqual(code,202,res)
+            self.assertEqual(res["added"],3)
+            self.assertEqual(res["duplicate"],0)
+            self.assertEqual(res["error_count"],1)
+            await self.post("/proxy",{"do":"check"})
+            for _ in range(200):
+                job=self.b.snapshot()["proxy"]["job"]
+                if job and not job["running"]:
+                    break
+                await asyncio.sleep(.01)
+            else:
+                self.fail(self.b.snapshot()["proxy"])
+        finally:
+            mod._proxy_live=original
+        self.assertEqual(sorted(seen),["1.2.3.4","1.2.3.4","5.6.7.8"])
+        pool=self.b.snapshot()["proxy"]
+        self.assertEqual(pool["alive"],2)
+        self.assertEqual(pool["dead"],1)
+        listed=(await self.request("/proxy",{"do":"list"}))[1]["items"]
+        self.assertEqual([it["state"] for it in listed],["alive","dead","slow"])
+        self.assertTrue(all(it["label"].startswith(("socks5://","http://")) for it in listed))
+        # The password is never sent to the screen, in clear or as a cipher.
+        self.assertNotIn("s3cretpw",json.dumps(listed))
+        self.assertNotIn("secret",json.dumps(listed).lower())
+        # Stored with DPAPI and decrypted back into the Telethon dict.
+        from backend import proxy_tuple
+        first=[r for r in self.b.registry.proxy_rows() if r["host"]=="1.2.3.4"][0]
+        self.assertNotEqual(first["secret"],"s3cretpw")
+        self.assertEqual(proxy_tuple(first),
+                         {"proxy_type":"socks5","addr":"1.2.3.4","port":1080,
+                          "username":"u","password":"s3cretpw","rdns":True})
+        # An assigned proxy is picked first and excludes proxies already bound.
+        with self.b.db:
+            self.b.db.execute("INSERT INTO accounts(slot,name,username,state,checked) VALUES(1,'A','a','saved',0)")
+        self.assertGreater(self.b.proxy_assign({"slots":[1]}),0)
+        bound=self.b.registry.proxy_for(1)
+        self.assertTrue(bound)
+        self.assertEqual(self.b.proxy_pick(1)["id"],bound)
+        second=self.b.proxy_pick(2)
+        self.assertNotEqual(second["id"],bound)
+        self.assertEqual(self.b.registry.proxy_for(2),second["id"])
+
+    async def test_pool_gives_each_account_its_own_proxy(self):
+        # Unchecked proxies still rotate: two accounts never share one while a
+        # spare exists, so a batch login does not funnel everything through one IP.
+        await self.request("/proxy",{"do":"import",
+                                     "text":"socks5://1.1.1.1:1080\nsocks5://2.2.2.2:1080\nsocks5://3.3.3.3:1080\n"})
+        with self.b.db:
+            for i in (1,2,3):
+                self.b.db.execute("INSERT INTO accounts(slot,name,username,state,checked) VALUES(?,?,'','saved',0)",
+                                  (i,f"Acc {i}"))
+        picked=[self.b.proxy_pick(i) for i in (1,2,3)]
+        self.assertEqual(len({row["id"] for row in picked}),3)
+        self.assertEqual({row["host"] for row in picked},{"1.1.1.1","2.2.2.2","3.3.3.3"})
+        # Asking again for the same account returns the same proxy, not a new one.
+        self.assertEqual(self.b.proxy_pick(2)["id"],picked[1]["id"])
+        # Once every proxy is taken, a fourth account shares instead of failing.
+        self.assertIsNotNone(self.b.proxy_pick(4))
+
+    async def test_dead_proxy_falls_back_to_direct(self):
+        async def no_proxy(row):
+            raise OSError("connection refused")
+        original=self.b.proxy_connect
+        self.b.proxy_connect=no_proxy
+        try:
+            await self.request("/proxy",{"do":"import","text":"socks5://1.2.3.4:1080\n5.6.7.8:8080\n"})
+            await self.request("/proxy",{"do":"list"})
+            self.assertEqual(self.b.registry.proxy_count(),{"":2})
+            self.assertIsNone(await self.b.proxy_for_run(1))
+            self.assertEqual(self.b.registry.proxy_count(),{"dead":2})
+            # A direct login still works: the account is not locked out.
+            await self.config()
+            await self.post("/login",{"method":"qr"})
+            job=await self.phase("qr")
+            self.assertGreater(len(job["prompt"]["matrix"]),25)
+            self.assertNotIn("proxy",Fake.opened[-1].opts)
+            self.assertIn("không kết nối được",self.b.snapshot()["note"])
+            Fake.opened[-1].wait.set()
+            await self.finish()
+        finally:
+            self.b.proxy_connect=original
+
+    async def test_proxy_is_used_before_login(self):
+        proxy={"proxy_type":"socks5","addr":"1.2.3.4","port":1080,
+               "username":"u","password":"p","rdns":True}
+        async def fake_connect(row):
+            return proxy
+        self.b.proxy_for_run=fake_connect
+        await self.config()
+        await self.post("/login",{"method":"qr"})
+        job=await self.phase("qr")
+        self.assertGreater(len(job["prompt"]["matrix"]),25)
+        self.assertEqual(Fake.opened[-1].opts.get("proxy"),proxy)
+        Fake.opened[-1].wait.set()
+        await self.finish()
+        self.assertIn(1,self.b.clients)
+
     async def test_health_check_marks_spam_and_failures(self):
         await self.config()
         # Each slot gets a distinct auth key so the probe's private copy can be

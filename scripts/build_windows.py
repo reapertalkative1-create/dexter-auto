@@ -19,7 +19,7 @@ def main():
                     "--onefile","--windowed","--noupx","--name","DEXTER",
                     "--paths",str(control),"--paths",str(root/"monitor"),
                     "--add-data",str(control/"DEXTER-SESSION.html")+":.",
-                    "--collect-all","telethon","--collect-all","qrcode",
+                    "--collect-all","telethon","--collect-all","qrcode","--collect-all","python_socks",
                     "--distpath",str(root/"dist"),"--workpath",str(root/"build"/"DEXTER"),
                     "--specpath",str(root/"build"),str(control/"launcher.py")],
                    cwd=root,check=True)

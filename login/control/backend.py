@@ -2,8 +2,11 @@
 import asyncio
 import base64
 import binascii
+import json
 import re
+import socket
 import sqlite3
+import ssl
 import tempfile
 import time
 from contextlib import suppress
@@ -31,6 +34,18 @@ SPAMBOT_WAIT = 25
 SPAMBOT_CLEAN = ("good news", "no limits", "free as a bird", "no restrictions")
 SPAMBOT_PAUSE = 8  # seconds between two @SpamBot asks; tests lower it
 SESSION_COLUMNS = ("dc_id","server_address","port","auth_key","takeout_id")
+PROXY_LIMIT = 20000      # lines accepted from one proxy.txt
+PROXY_WORKERS = 8        # parallel liveness checks
+PROXY_TIMEOUT = 8        # seconds to open the proxy socket
+PROXY_ATTEMPTS = 3       # proxies tried for one login/import/connect
+PROXY_SLOW = 2500        # milliseconds above which a working proxy is called slow
+PROXY_TYPES = {"socks5": "socks5", "socks4": "socks4", "http": "http",
+               "https": "http", "socks": "socks5", "socks5h": "socks5",
+               "socks4a": "socks4"}
+# Probe endpoint: Cloudflare's trace returns the exit IP in a plain-text body.
+# The last element says whether the connection must be wrapped in TLS.
+PROXY_ECHO = (("1.1.1.1", 443, "cloudflare.com", "/cdn-cgi/trace", True),
+              ("93.184.216.34", 80, "example.com", "/", False))
 
 class Registry:
     def __init__(self, folder):
@@ -56,6 +71,10 @@ class Registry:
                 if m and 1 <= int(m[1]) <= MAX_SLOTS and path.is_file() and path.stat().st_size:
                     self.db.execute("INSERT OR IGNORE INTO accounts(slot,name,username,state,checked)"
                                     " VALUES(?, '', '', 'saved', 0)",(int(m[1]),))
+        self.proxy_table()
+        self.db.execute("CREATE TABLE IF NOT EXISTS bindings(slot INTEGER PRIMARY KEY,"
+                        " proxy INTEGER NOT NULL, since INTEGER NOT NULL DEFAULT 0)")
+        self.db.commit()
 
     def rows(self):
         return [dict(row) for row in self.db.execute("SELECT * FROM accounts ORDER BY slot")]
@@ -173,6 +192,86 @@ class Registry:
     def remove(self, slot):
         with self.db:
             self.db.execute("DELETE FROM accounts WHERE slot=?", (slot,))
+
+    # --- proxy pool -------------------------------------------------------
+    # The pool lives in the same database so one file copy (or a wipe) keeps
+    # everything consistent. A password is stored with DPAPI, like app.cfg.
+
+    def proxy_table(self):
+        self.db.execute("""CREATE TABLE IF NOT EXISTS proxies(
+            id INTEGER PRIMARY KEY, kind TEXT NOT NULL, host TEXT NOT NULL,
+            port INTEGER NOT NULL, user TEXT NOT NULL DEFAULT '',
+            secret TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT '',
+            note TEXT NOT NULL DEFAULT '', ms INTEGER NOT NULL DEFAULT 0,
+            exit_ip TEXT NOT NULL DEFAULT '', checked INTEGER NOT NULL DEFAULT 0,
+            UNIQUE(kind, host, port, user, secret))""")
+        columns = {row[1] for row in self.db.execute("PRAGMA table_info(proxies)")}
+        for extra in ("state", "note", "exit_ip"):
+            if extra not in columns:
+                self.db.execute(f"ALTER TABLE proxies ADD COLUMN {extra} TEXT NOT NULL DEFAULT ''")
+        for extra in ("ms", "checked"):
+            if extra not in columns:
+                self.db.execute(f"ALTER TABLE proxies ADD COLUMN {extra} INTEGER NOT NULL DEFAULT 0")
+
+    def proxy_add(self, rows):
+        """Insert parsed proxies, skipping exact duplicates. Returns new rows count."""
+        added = 0
+        with self.db:
+            for kind, host, port, user, secret in rows:
+                cur = self.db.execute(
+                    "INSERT OR IGNORE INTO proxies(kind,host,port,user,secret) VALUES(?,?,?,?,?)",
+                    (kind, host, port, user, secret))
+                added += cur.rowcount if cur.rowcount > 0 else 0
+        return added
+
+    def proxy_rows(self):
+        return [dict(row) for row in self.db.execute("SELECT * FROM proxies ORDER BY id")]
+
+    def proxy_count(self):
+        return {state: n for state, n in self.db.execute(
+            "SELECT state, COUNT(*) FROM proxies GROUP BY state")}
+
+    def proxy_clear(self):
+        with self.db:
+            self.db.execute("DELETE FROM proxies")
+            self.db.execute("DELETE FROM bindings")
+
+    def proxy_state(self, pid, state, note="", ms=0, exit_ip=""):
+        with self.db:
+            self.db.execute("UPDATE proxies SET state=?, note=?, ms=?, exit_ip=?, checked=?"
+                            " WHERE id=?", (state, note[:120], int(ms or 0), exit_ip[:64],
+                                            int(time.time()), pid))
+
+    def proxy_for(self, slot):
+        """The proxy bound to one account, or None."""
+        with self.db:
+            self.db.execute("CREATE TABLE IF NOT EXISTS bindings(slot INTEGER PRIMARY KEY,"
+                            " proxy INTEGER NOT NULL, since INTEGER NOT NULL DEFAULT 0)")
+        row = self.db.execute("SELECT proxy FROM bindings WHERE slot=?", (slot,)).fetchone()
+        return row[0] if row else None
+
+    def proxy_bind(self, slot, proxy):
+        with self.db:
+            self.db.execute("CREATE TABLE IF NOT EXISTS bindings(slot INTEGER PRIMARY KEY,"
+                            " proxy INTEGER NOT NULL, since INTEGER NOT NULL DEFAULT 0)")
+            if proxy:
+                self.db.execute("INSERT INTO bindings(slot,proxy,since) VALUES(?,?,?)"
+                                " ON CONFLICT(slot) DO UPDATE SET proxy=excluded.proxy,"
+                                " since=excluded.since", (slot, proxy, int(time.time())))
+            else:
+                self.db.execute("DELETE FROM bindings WHERE slot=?", (slot,))
+
+    def proxy_in_use(self):
+        return {row[0] for row in self.db.execute("SELECT proxy FROM bindings")}
+
+    def proxy_bindings(self):
+        return {row[0]: row[1] for row in self.db.execute("SELECT slot, proxy FROM bindings")}
+
+    def proxy_release_all(self):
+        with self.db:
+            self.db.execute("CREATE TABLE IF NOT EXISTS bindings(slot INTEGER PRIMARY KEY,"
+                            " proxy INTEGER NOT NULL, since INTEGER NOT NULL DEFAULT 0)")
+            self.db.execute("DELETE FROM bindings")
 
 import os
 import secrets
@@ -318,6 +417,220 @@ def read_config(path):
         return None
 
 
+def parse_proxy(line):
+    """Read one proxy.txt line and return (kind, host, port, user, password).
+
+    Every shape a seller ships is accepted: full URLs with or without a scheme
+    (`socks5://user:pass@host:port`), the bare `host:port:user:pass` form, and
+    IPv6 hosts in brackets. The password is returned separately so the caller
+    can encrypt it.
+    """
+    text = (line or "").strip()
+    if not text or text.startswith("#"):
+        return None
+    kind = "socks5"
+    m = re.match(r"^([A-Za-z][A-Za-z0-9+.-]*)://", text)
+    if m:
+        scheme = m[1].lower()
+        if scheme not in PROXY_TYPES:
+            return None
+        kind = PROXY_TYPES[scheme]
+        text = text[m.end():]
+    elif re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", text) and not text.startswith("["):
+        return None
+    user = password = ""
+    if "@" in text:
+        userinfo, text = text.rsplit("@", 1)
+        user, _, password = userinfo.partition(":")
+    # Split the host from the port from the right so IPv6 colons survive.
+    if text.startswith("["):
+        end = text.find("]")
+        if end < 0:
+            return None
+        host, rest = text[1:end], text[end + 1:]
+        if not rest.startswith(":"):
+            return None
+        tail = [rest[1:]]
+    else:
+        parts = text.split(":")
+        if len(parts) < 2:
+            return None
+        host, tail = parts[0], parts[1:]
+    if not tail or not tail[0].isdigit():
+        return None
+    port = int(tail[0])
+    rest = tail[1:]
+    if rest:
+        if user:
+            return None
+        # host:port:user:pass, where the password itself may hold a colon.
+        if len(rest) < 2:
+            return None
+        user, password = rest[0], ":".join(rest[1:])
+    host = host.strip().strip("[]")
+    if not host or len(host) > 253:
+        return None
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", host) and not re.fullmatch(r"[0-9A-Fa-f:.]+", host):
+        return None
+    if not 0 < port < 65536:
+        return None
+    if len(user) > 200 or len(password) > 200 or any(c.isspace() for c in user + password):
+        return None
+    return kind, host.lower(), port, user, password
+
+
+def parse_proxies(text):
+    """Parse a whole proxy.txt. Returns (rows, errors) where errors are (line, reason)."""
+    if not isinstance(text, str):
+        return [], []
+    rows, errors, seen = [], [], set()
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")[:PROXY_LIMIT]
+    for number, line in enumerate(lines, 1):
+        if not line.strip() or line.strip().startswith("#"):
+            continue
+        row = parse_proxy(line)
+        if not row:
+            errors.append((number, "Không đọc được địa chỉ proxy."))
+            continue
+        if row in seen:
+            continue
+        seen.add(row)
+        rows.append(row)
+    if len(errors) > 200:
+        errors = errors[:200]
+    return rows, errors
+
+
+def proxy_tuple(row):
+    """A Telethon proxy dict for one stored proxy row."""
+    return {"proxy_type": row["kind"], "addr": row["host"], "port": int(row["port"]),
+            "username": row["user"] or None, "password": _proxy_secret(row) or None,
+            "rdns": True}
+
+
+def _proxy_secret(row):
+    """The stored password, encrypted with DPAPI on Windows like app.cfg."""
+    secret = row.get("secret") or ""
+    if not secret:
+        return ""
+    if os.name == "nt":
+        try:
+            from vault import crypt
+            return crypt(base64.b64decode(secret), False).decode("utf-8", "replace")
+        except Exception:
+            return ""
+    return secret
+
+
+def _proxy_hide(secret):
+    if not secret:
+        return ""
+    if os.name == "nt":
+        try:
+            from vault import crypt
+            return base64.b64encode(crypt(secret.encode("utf-8"), True)).decode("ascii")
+        except Exception:
+            return ""
+    return secret
+
+
+def proxy_label(row):
+    """A password-free name for the screen: socks5://host:port."""
+    return f'{row["kind"]}://{row["host"]}:{row["port"]}'
+
+
+def _read_http(sock):
+    head = b""
+    while b"\r\n\r\n" not in head and len(head) < 8192:
+        chunk = sock.recv(4096)
+        if not chunk:
+            break
+        head += chunk
+    return head
+
+
+def _proxy_https(sock, name, path, timeout):
+    """Speak TLS+HTTP over an already-connected proxy socket (blocking call).
+
+    python-socks hands back a non-blocking socket tied to the event loop, so it
+    is switched to blocking-with-timeout before the TLS handshake runs in a
+    worker thread.
+    """
+    sock.settimeout(timeout)
+    context = ssl.create_default_context()
+    tls = context.wrap_socket(sock, server_hostname=name)
+    try:
+        tls.settimeout(timeout)
+        tls.sendall(f"GET {path} HTTP/1.1\r\nHost: {name}\r\n"
+                    "User-Agent: DEXTER-proxy-check\r\nConnection: close\r\n\r\n"
+                    .encode("ascii"))
+        return _read_http(tls)
+    finally:
+        with suppress(Exception):
+            tls.close()
+
+
+def _proxy_plain(sock, name, path, timeout):
+    sock.settimeout(timeout)
+    sock.sendall(f"GET {path} HTTP/1.1\r\nHost: {name}\r\n"
+                 "User-Agent: DEXTER-proxy-check\r\nConnection: close\r\n\r\n"
+                 .encode("ascii"))
+    return _read_http(sock)
+
+
+async def _proxy_live(row, password, timeout=PROXY_TIMEOUT):
+    """Open one connection through a proxy without touching Telegram.
+
+    Returns (milliseconds, exit_ip). Raises ValueError with a short reason when
+    the proxy refuses, so the caller can mark it dead. The first echo endpoint
+    is TLS, which proves the proxy carries a real HTTPS session, not just a TCP
+    handshake; the plain HTTP endpoint is the fallback.
+    """
+    from python_socks import ProxyError, ProxyConnectionError, ProxyTimeoutError
+    from python_socks.async_.asyncio import Proxy
+    from python_socks import ProxyType
+    proto = {"socks5": ProxyType.SOCKS5, "socks4": ProxyType.SOCKS4,
+             "http": ProxyType.HTTP}[row["kind"]]
+    started = time.monotonic()
+    for host, port, name, path, tls in PROXY_ECHO:
+        proxy = Proxy.create(proxy_type=proto, host=str(row["host"]), port=int(row["port"]),
+                             username=str(row["user"] or "") or None,
+                             password=password or None)
+        sock = None
+        try:
+            sock = await proxy.connect(dest_host=host, dest_port=port, timeout=timeout)
+            talk = _proxy_https if tls else _proxy_plain
+            head = await asyncio.wait_for(asyncio.to_thread(talk, sock, name, path, timeout),
+                                          timeout + 2)
+            elapsed = int((time.monotonic() - started) * 1000)
+            if head.startswith(b"HTTP/") and b" 200" in head.split(b"\r\n", 1)[0]:
+                body = head.split(b"\r\n\r\n", 1)[1].decode("ascii", "ignore")
+                found = re.search(r"ip=([0-9a-fA-F:.]+)", body)
+                return elapsed, (found[1] if found else "")
+            raise ValueError("Proxy trả lời lỗi từ web.")
+        except (ProxyError, ProxyConnectionError, ProxyTimeoutError, OSError,
+                ssl.SSLError, asyncio.TimeoutError) as exc:
+            if (host, port) == PROXY_ECHO[-1]:
+                raise ValueError(_proxy_reason(exc))
+        finally:
+            if sock is not None:
+                with suppress(Exception):
+                    sock.close()
+    raise ValueError("Không kết nối được.")
+
+
+def _proxy_reason(exc):
+    text = str(exc).strip().lower()
+    if "auth" in text or "credentials" in text or "407" in text or "401" in text:
+        return "Sai tài khoản hoặc mật khẩu."
+    if "refused" in text or "unreachable" in text or "reset" in text:
+        return "Proxy từ chối kết nối."
+    if "timeout" in text or isinstance(exc, asyncio.TimeoutError):
+        return "Quá thời gian phản hồi."
+    return (str(exc).strip() or type(exc).__name__)[:120]
+
+
+
 def _probe_text(exc):
     """Short, stable English text saved beside a health verdict."""
     return (str(exc).strip() or type(exc).__name__)[:150]
@@ -383,6 +696,8 @@ class Backend:
         self.imports=None
         self.bulk_task=None
         self.spambot_lock=asyncio.Lock()
+        self.proxy_task=None
+        self.proxy_job=None
         self.config=read_config(folder/"app.cfg")
         self.private={}
         self.db=self.registry.db
@@ -438,7 +753,15 @@ class Backend:
                 "labels": self.registry.labels(),
                 "imports": self.imports,
                 "bulk": self.bulk_status(),
+                "proxy": self.proxy_snapshot(),
                 "login": self.job and {**self.job, "prompt": self.prompt}}
+
+    def proxy_snapshot(self):
+        counts = self.registry.proxy_count()
+        alive = counts.get("alive", 0) + counts.get("slow", 0)
+        return {"counts": counts, "total": sum(counts.values()),
+                "alive": alive, "dead": counts.get("dead", 0),
+                "job": self.proxy_job and {**self.proxy_job}, "bound": len(self.registry.proxy_bindings())}
 
     def bulk_status(self):
         if not self.bulk:
@@ -465,6 +788,233 @@ class Backend:
                 old_label if label is None else label.strip())
         self.notice = f"Đã cập nhật {len(rows)} tài khoản."
         return len(rows)
+
+    # --- proxy pool -------------------------------------------------------
+
+    def proxy_import(self, data):
+        """Read the proxies from a picked proxy.txt and store them for checking."""
+        text = data.get("text")
+        if not isinstance(text, str):
+            raise Problem("Hãy chọn tệp proxy.txt.")
+        if len(text) > MAX_IMPORT:
+            raise Problem("Tệp proxy lớn hơn 1 MB.")
+        rows, errors = parse_proxies(text)
+        if not rows and not errors:
+            raise Problem("Tệp proxy không có dòng nào đọc được.")
+        if data.get("replace") is True:
+            self.registry.proxy_clear()
+        added = self.registry.proxy_add([(kind, host, port, user, _proxy_hide(pw))
+                                        for kind, host, port, user, pw in rows])
+        self.notice = (f"Đã thêm {added} proxy mới, bỏ qua {len(rows) - added} proxy trùng."
+                       if added else "Không có proxy mới.")
+        return {"added": added, "read": len(rows), "duplicate": len(rows) - added,
+                "errors": [{"line": n, "reason": why} for n, why in errors[:100]],
+                "error_count": len(errors)}
+
+    def proxy_list(self):
+        rows = self.registry.proxy_rows()
+        bindings = self.registry.proxy_bindings()
+        by_proxy = {}
+        for slot, pid in bindings.items():
+            by_proxy.setdefault(pid, []).append(slot)
+        items = []
+        for row in rows:
+            items.append({"id": row["id"], "label": proxy_label(row),
+                          "user": row["user"], "state": row["state"] or "unchecked",
+                          "note": row["note"], "ms": row["ms"],
+                          "exit_ip": row["exit_ip"], "checked": row["checked"],
+                          "slots": sorted(by_proxy.get(row["id"], []))[:20],
+                          "used": len(by_proxy.get(row["id"], []))})
+        return {"items": items}
+
+    async def _proxy_check(self, pid, row):
+        if self.proxy_job is None:
+            return None
+        password = _proxy_secret(row)
+        try:
+            ms, exit_ip = await _proxy_live(row, password)
+        except ValueError as exc:
+            if self.proxy_job is not None:
+                self.registry.proxy_state(pid, "dead", str(exc)[:120])
+            return "dead"
+        except Exception as exc:
+            if self.proxy_job is not None:
+                self.registry.proxy_state(pid, "dead", _proxy_reason(exc))
+            return "dead"
+        finally:
+            password = None
+        if self.proxy_job is not None:
+            self.registry.proxy_state(pid, "slow" if ms > PROXY_SLOW else "alive", "", ms, exit_ip)
+        return "slow" if ms > PROXY_SLOW else "alive"
+
+    def proxy_check_start(self):
+        if self.proxy_job and self.proxy_job["running"]:
+            raise Problem("Đang kiểm tra proxy. Vui lòng chờ.")
+        rows = self.registry.proxy_rows()
+        if not rows:
+            raise Problem("Chưa có proxy nào. Chọn tệp proxy.txt trước.")
+        self.proxy_job = {"total": len(rows), "done": 0, "alive": 0, "dead": 0, "running": True}
+        self.proxy_task = asyncio.create_task(self._proxy_run(rows))
+        self.notice = f"Đang kiểm tra {len(rows)} proxy."
+        return len(rows)
+
+    def proxy_stop(self):
+        if self.proxy_task:
+            self.proxy_task.cancel()
+        if self.proxy_job:
+            self.proxy_job["running"] = False
+        self.notice = "Đã dừng kiểm tra proxy."
+
+    async def _proxy_run(self, rows):
+        queue = list(rows)
+        def head():
+            return queue.pop(0) if queue else None
+        async def worker():
+            while True:
+                row = head()
+                if row is None or not self.proxy_job or not self.proxy_job["running"]:
+                    return
+                verdict = await self._proxy_check(row["id"], row)
+                if self.proxy_job is None:
+                    return
+                self.proxy_job["done"] += 1
+                if verdict in ("alive", "slow"):
+                    self.proxy_job["alive"] += 1
+                elif verdict == "dead":
+                    self.proxy_job["dead"] += 1
+        try:
+            await asyncio.gather(*(worker() for _ in range(PROXY_WORKERS)))
+        finally:
+            self.proxy_task = None
+            if self.proxy_job:
+                self.proxy_job["running"] = False
+                self.proxy_job["done"] = self.proxy_job["total"]
+                self.notice = (f"Đã kiểm tra {len(rows)} proxy: {self.proxy_job['alive']} sống, "
+                               f"{self.proxy_job['dead']} chết.")
+
+    def proxy_pool(self):
+        """Unbound proxies first, then working over unchecked, then any spare."""
+        used = self.registry.proxy_in_use()
+        rows = self.registry.proxy_rows()
+        live = [row for row in rows if row["state"] in ("alive", "slow")]
+        unchecked = [row for row in rows if row["state"] == ""]
+        # Each account gets its own proxy while spares exist; a shared proxy is
+        # only used once every other candidate is already bound.
+        for group in (live or unchecked, live, unchecked, rows):
+            fresh = [row for row in group if row["id"] not in used]
+            if fresh:
+                return fresh
+        return [row for row in (live or unchecked or rows)]
+
+    def proxy_pick(self, slot):
+        """The proxy an account should use, binding the first free working one."""
+        bound = self.registry.proxy_for(slot)
+        if bound:
+            for row in self.registry.proxy_rows():
+                if row["id"] == bound and row["state"] != "dead":
+                    return row
+            self.registry.proxy_bind(slot, 0)
+        pool = self.proxy_pool()
+        if not pool:
+            return None
+        row = pool[0]
+        self.registry.proxy_bind(slot, row["id"])
+        return row
+
+    async def proxy_connect(self, row):
+        """Reach Telegram through one proxy before the session is allowed in.
+
+        Telethon would retry a dead proxy silently; this opens the socket first
+        so a broken proxy fails at once with the proxy name in the message.
+        """
+        proxy = proxy_tuple(row)
+        import python_socks  # noqa: F401 - a clear error when the build lacks it
+        from python_socks.async_.asyncio import Proxy
+        from python_socks import ProxyType
+        proto = {"socks5": ProxyType.SOCKS5, "socks4": ProxyType.SOCKS4,
+                 "http": ProxyType.HTTP}[proxy["proxy_type"]]
+        direct = Proxy.create(proxy_type=proto, host=proxy["addr"], port=proxy["port"],
+                              username=proxy["username"], password=proxy["password"])
+        sock = await asyncio.wait_for(
+            direct.connect(dest_host="149.154.167.51", dest_port=443, timeout=PROXY_TIMEOUT),
+            PROXY_TIMEOUT + 2)
+        with suppress(Exception):
+            sock.close()
+        return proxy
+
+    async def proxy_for_run(self, n):
+        """Try the bound proxy, then the next ones, and return a Telethon proxy.
+
+        Returns None when the pool exists but nothing in it works, so the login
+        still goes ahead over a direct connection and the screen can warn.
+        """
+        if not self.registry.proxy_count():
+            return None
+        tried = set()
+        dead = 0
+        last = None
+        for _ in range(PROXY_ATTEMPTS):
+            row = self.proxy_pick(n)
+            if row is None:
+                break
+            if row["id"] in tried:
+                break
+            tried.add(row["id"])
+            try:
+                return await self.proxy_connect(row)
+            except Exception as exc:
+                last = (row, exc)
+                dead += 1
+                self.registry.proxy_state(row["id"], "dead", _proxy_reason(exc))
+                self.registry.proxy_bind(n, 0)
+        label = proxy_label(last[0]) if last else "proxy"
+        self.registry.health(n, "error", f"Proxy {label} không kết nối được.")
+        self.notice = (f"{dead} proxy không kết nối được. Tài khoản dùng mạng trực tiếp; "
+                       "hãy nhập và kiểm tra proxy.txt khác.")
+        return None
+
+    def proxy_assign(self, data):
+        """Bind proxies to accounts: explicit slot|proxy list or auto round-robin."""
+        if data.get("clear") is True:
+            self.registry.proxy_release_all()
+            self.notice = "Đã bỏ gán proxy cho tất cả tài khoản."
+            return 0
+        known = self.registry.slots()
+        rows = {row["id"]: row for row in self.registry.proxy_rows()}
+        pairs = data.get("pairs")
+        if isinstance(pairs, list) and pairs:
+            done = 0
+            for pair in pairs[:PROXY_LIMIT]:
+                if not isinstance(pair, str) or "|" not in pair:
+                    continue
+                left, right = pair.split("|", 1)
+                if not re.fullmatch(r"[0-9]{1,5}", left.strip()):
+                    continue
+                slot, pid = int(left), 0
+                found = parse_proxy(right)
+                if found:
+                    for row in rows.values():
+                        if (row["kind"], row["host"], int(row["port"]), row["user"]) == found[:4]:
+                            pid = row["id"]
+                            break
+                elif right.strip().isdigit():
+                    pid = int(right.strip())
+                if slot in known and pid in rows:
+                    self.registry.proxy_bind(slot, pid)
+                    done += 1
+            self.notice = f"Đã gán proxy cho {done} tài khoản."
+            return done
+        slots = data.get("slots")
+        if not isinstance(slots, list) or not slots:
+            raise Problem("Chưa chọn tài khoản nào.")
+        pool = [row for row in rows.values() if row["state"] in ("alive", "slow")]
+        if not pool:
+            raise Problem("Chưa có proxy sống. Hãy kiểm tra proxy trước.")
+        slots = sorted({n for n in slots if n in known})
+        for index, n in enumerate(slots):
+            self.registry.proxy_bind(n, pool[index % len(pool)]["id"])
+        self.notice = f"Đã gán {len(slots)} tài khoản vào {len(pool)} proxy sống."
+        return len(slots)
 
     async def probe(self, n):
         """Health check for one account, including its spam status.
@@ -516,6 +1066,9 @@ class Backend:
             options = dict(connection_retries=2, request_retries=1, flood_sleep_threshold=0,
                            raise_last_call_error=True, device_model="DEXTER Backend")
             try:
+                proxy = await self.proxy_for_run(n)
+                if proxy:
+                    options["proxy"] = proxy
                 c = self.factory(str(copy), *creds, **options)
             except ValueError as exc:
                 return "error", _probe_text(exc), 0
@@ -1010,6 +1563,11 @@ class Backend:
                 options=dict(connection_retries=2,request_retries=1,
                              flood_sleep_threshold=0,raise_last_call_error=True,
                              device_model="DEXTER Backend")
+                # A working proxy is chosen and opened before Telegram is touched,
+                # so a dead proxy is reported by name instead of a silent timeout.
+                proxy=await self.proxy_for_run(n)
+                if proxy:
+                    options["proxy"]=proxy
                 try:
                     c=self.factory(*args,**options)
                 except ValueError:
@@ -1113,6 +1671,9 @@ class Backend:
             self.tasks.pop(n,None)
 
     async def close(self):
+        if self.proxy_task:
+            self.proxy_task.cancel()
+            await asyncio.gather(self.proxy_task, return_exceptions=True)
         if self.bulk_task:
             self.bulk_task.cancel()
             await asyncio.gather(self.bulk_task, return_exceptions=True)
