@@ -11,6 +11,7 @@ from telethon import TelegramClient
 
 class Fake:
     opened=[]
+    error=None
     def __init__(self,path,*creds,**opts):
         self.path=Path(path)
         if self.path.is_file() and self.path.read_bytes().startswith(b"SQLite format 3"):
@@ -46,8 +47,10 @@ class Fake:
         if kw.get("password")!="secret-test":raise AssertionError()
         self.path.write_bytes(b"authorized")
     async def get_me(self):
+        if Fake.error is not None:raise Fake.error
         if not await self.is_user_authorized():return None
-        return SimpleNamespace(first_name="QA", last_name="Local",is_self=True,deleted=False,username="fake")
+        return SimpleNamespace(first_name="QA", last_name="Local",is_self=True,deleted=False,username="fake",
+                               scam=False,restricted=False,restriction_reason=None)
     async def log_out(self):self.logged_out=True;self.path.unlink();return True
 
 def session_b64(key=1):
@@ -428,7 +431,8 @@ class Local(unittest.IsolatedAsyncioTestCase):
         db=self.b.db
         with db:
             for slot,state in ((1,"live"),(2,"saved"),(3,"reauth"),(4,"unknown"),(5,"reauth")):
-                db.execute("INSERT INTO accounts VALUES(?,?,?,?,?, '', '')",(slot,f"Acc {slot}","",state,0))
+                db.execute("INSERT INTO accounts(slot,name,username,state,checked) VALUES(?,?,?,?,?)",
+                           (slot,f"Acc {slot}","",state,0))
         self.assertEqual([r["slot"] for r in self.b.snapshot(state="attention")["accounts"]],[3,4,5])
         self.assertEqual(self.b.snapshot(state="attention")["total"],3)
         self.assertEqual([r["slot"] for r in self.b.snapshot(state="reauth")["accounts"]],[3,5])
@@ -440,7 +444,8 @@ class Local(unittest.IsolatedAsyncioTestCase):
         db=self.b.db
         with db:
             for i in range(1,4):
-                db.execute("INSERT INTO accounts VALUES(?,?,?,?,?, '', '')",(i,f"Acc {i}",f"user{i}","saved",0))
+                db.execute("INSERT INTO accounts(slot,name,username,state,checked) VALUES(?,?,?,?,?)",
+                           (i,f"Acc {i}",f"user{i}","saved",0))
             for i in range(1,4):
                 (self.home/f"telegram/slot-{i}.session").write_bytes(b"authorized")
         await self.post("/label",{"slots":[1,2],"alias":"Nick bán hàng","label":"team-A"})
@@ -467,6 +472,49 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sorted(self.b.clients),[3])
         self.assertTrue(all(r["paused"] for r in self.b.snapshot()["accounts"][:2]))
 
+    async def test_health_check_marks_spam_and_failures(self):
+        await self.config()
+        # Each slot gets a distinct auth key so the probe's private copy can be
+        # identified even though it lives in a temporary folder.
+        import base64, sqlite3
+        for i in range(1,5):
+            (self.home/f"telegram/slot-{i}.session").write_bytes(base64.b64decode(session_b64(i)))
+        with self.b.db:
+            for i in range(1,5):
+                self.b.db.execute("INSERT INTO accounts(slot,name,username,state,checked) VALUES(?,?,?,?,?)",
+                                  (i,f"Acc {i}",f"user{i}","saved",0))
+        def slot_of(client):
+            db=sqlite3.connect(str(client.path))
+            try: data=db.execute("SELECT auth_key FROM sessions").fetchone()[0]
+            finally: db.close()
+            return data[0]
+        original=Fake.get_me
+        async def routed(client):
+            n=slot_of(client)
+            if n==2:raise errors.FloodWaitError(None,600)
+            if n==3:raise errors.PeerFloodError(None)
+            if n==4:raise errors.AuthKeyUnregisteredError(None)
+            return await original(client)
+        Fake.get_me=routed
+        try:
+            await self.post("/bulk",{"op":"health","slots":[1,2,3,4]})
+            await self.finish()
+        finally:
+            Fake.get_me=original
+        rows={r["slot"]:r for r in self.b.snapshot(limit=10)["accounts"]}
+        self.assertEqual(rows[1]["health"],"ok")
+        self.assertEqual(rows[2]["health"],"limited")
+        self.assertGreater(rows[2]["health_until"],0)
+        self.assertEqual(rows[3]["health"],"spam")
+        self.assertEqual(rows[4]["health"],"revoked")
+        self.assertEqual(rows[4]["state"],"reauth")
+        # Probing is read-only: no account is left connected.
+        self.assertEqual(self.b.clients,{})
+        self.assertEqual(self.b.snapshot()["health_counts"]["spam"],1)
+        dead=self.b.snapshot(state="dead")["accounts"]
+        self.assertEqual(sorted(r["slot"] for r in dead),[4])
+        # The spam filter also surfaces flood-waited accounts, since both are limits.
+        self.assertEqual(sorted(r["slot"] for r in self.b.snapshot(state="spam")["accounts"]),[2,3])
     async def test_old_private_config(self):
         await self.ctrl.close()
         folder=self.home/"telegram"

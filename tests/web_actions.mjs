@@ -139,7 +139,12 @@ $("labelFilter").value="";$("labelFilter").onchange();
 await until(()=>$("pageInfo").textContent==="1–1 / 1");
 $("selectAll").checked=true;$("selectAll").onchange();
 await $("bulkCheck").onclick();
-await until(()=>$("bulkProgress").textContent.includes("check")||$("bulkProgress").textContent.includes("xong"));
+await until(()=>$("bulkProgress").textContent.includes("xong"));
+// The dedicated health check is a separate, read-only action.
+await until(()=>!$("bulkHealth").disabled);
+await $("bulkHealth").onclick();
+await until(()=>$("bulkProgress").textContent.startsWith("health"));
+assert($("teleNote").textContent.includes("kiểm tra sức khoẻ"));
 await until(()=>$("bulkProgress").textContent.includes("xong"));
 $("nextPage").onclick();await delay(60);
 await until(()=>$("pageInfo").textContent==="1–1 / 1");

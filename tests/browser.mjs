@@ -63,7 +63,7 @@ try{
  assert.equal(await panel.locator("#nextPage").isDisabled(),true);
  assert.equal(await panel.locator("#selectAll").count(),1);
  assert.equal(await panel.locator("#labelFilter").count(),1);
- assert.equal(await panel.locator("#bulkCheck, #bulkConnect, #bulkPause, #bulkForget").count(),4);
+ assert.equal(await panel.locator("#bulkCheck, #bulkHealth, #bulkConnect, #bulkPause, #bulkForget").count(),5);
  assert.equal(await panel.locator("#bulkLogout").count(),0);
  assert.equal(await panel.locator("#bulkForget.danger").count(),1);
  assert.equal(await panel.locator("#bulkForget").isDisabled(),true);

@@ -18,6 +18,9 @@ IMPORT_BATCH = 200
 IMPORT_REPORT = 500
 SESSION_MAGIC = b"SQLite format 3\x00"
 SESSION_SCHEMA = 7
+HEALTH_DEAD = ("revoked", "banned", "deleted", "missing")
+HEALTH_SPAM = ("spam", "restricted", "limited")
+HEALTH_ALL = ("ok",) + HEALTH_DEAD + HEALTH_SPAM + ("unknown", "error")
 SESSION_COLUMNS = ("dc_id","server_address","port","auth_key","takeout_id")
 
 class Registry:
@@ -32,9 +35,12 @@ class Registry:
             alias TEXT NOT NULL DEFAULT '', label TEXT NOT NULL DEFAULT '')""")
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(accounts)")}
         with self.db:
-            for extra in ("alias", "label"):
+            for extra in ("alias", "label", "health", "health_note"):
                 if extra not in columns:
                     self.db.execute(f"ALTER TABLE accounts ADD COLUMN {extra} TEXT NOT NULL DEFAULT ''")
+            for extra in ("health_at", "health_until"):
+                if extra not in columns:
+                    self.db.execute(f"ALTER TABLE accounts ADD COLUMN {extra} INTEGER NOT NULL DEFAULT 0")
             self.db.execute("UPDATE accounts SET state='saved' WHERE state='live'")
             for path in (folder.glob("slot-*.session") if migrate else []):
                 m = re.fullmatch(r"slot-([0-9]{1,5})\.session",path.name)
@@ -53,7 +59,13 @@ class Registry:
                            r" OR label LIKE ? ESCAPE '\' OR CAST(slot AS TEXT)=?)")
             args += [like, like, like, like, query.lstrip("@#")]
         if state == "attention":
-            clauses.append("state IN ('reauth','unknown')")
+            clauses.append("(state IN ('reauth','unknown') OR health IN ('revoked','banned','deleted','missing'))")
+        elif state == "spam":
+            clauses.append("health IN ('spam','restricted','limited')")
+        elif state == "dead":
+            clauses.append("health IN ('revoked','banned','deleted','missing')")
+        elif state == "ok":
+            clauses.append("health='ok'")
         elif state in ("live", "saved", "reauth", "unknown"):
             clauses.append("state=?")
             args.append(state)
@@ -74,7 +86,13 @@ class Registry:
                            r" OR label LIKE ? ESCAPE '\' OR CAST(slot AS TEXT)=?)")
             args += [like, like, like, like, query.lstrip("@#")]
         if state == "attention":
-            clauses.append("state IN ('reauth','unknown')")
+            clauses.append("(state IN ('reauth','unknown') OR health IN ('revoked','banned','deleted','missing'))")
+        elif state == "spam":
+            clauses.append("health IN ('spam','restricted','limited')")
+        elif state == "dead":
+            clauses.append("health IN ('revoked','banned','deleted','missing')")
+        elif state == "ok":
+            clauses.append("health='ok'")
         elif state in ("live", "saved", "reauth", "unknown"):
             clauses.append("state=?")
             args.append(state)
@@ -125,6 +143,23 @@ class Registry:
     def state(self, slot, state):
         with self.db:
             self.db.execute("UPDATE accounts SET state=? WHERE slot=?",(state,slot))
+
+    def health(self, slot, health, note="", until=0):
+        with self.db:
+            self.db.execute("UPDATE accounts SET health=?, health_note=?, health_at=?, health_until=?"
+                            " WHERE slot=?",(health,note[:160],int(time.time()),
+                                             int(time.time())+int(until or 0) if until else 0,slot))
+
+    def health_clear(self, slot):
+        with self.db:
+            self.db.execute("UPDATE accounts SET health='', health_note='', health_at=0, health_until=0"
+                            " WHERE slot=?",(slot,))
+
+    def health_summary(self):
+        counts = {name: 0 for name in HEALTH_ALL}
+        for health, number in self.db.execute("SELECT health, COUNT(*) FROM accounts GROUP BY health"):
+            counts[health if health in counts else "unknown"] += number
+        return counts
 
     def remove(self, slot):
         with self.db:
@@ -274,6 +309,37 @@ def read_config(path):
         return None
 
 
+def _probe_text(exc):
+    """Short, stable English text saved beside a health verdict."""
+    return (str(exc).strip() or type(exc).__name__)[:150]
+
+
+def judge_probe(error=None, wait=None, restricted=None, unregistered=None, banned=None):
+    """Turn what Telegram answered into one health verdict.
+
+    healthy:  get_me returned the account and nothing complained.
+    limited:  FloodWait on this particular account: it must wait N seconds.
+    spam:     Telegram says this account cannot write (PeerFlood / TooManyRequests
+              / ChatWriteForbidden / ChatForbidden / UserBannedInChannel).
+    restricted: Telegram says the account itself is limited (e.g. TakeoutRequired
+              or a per-account write ban). Distinct from a dead account.
+    banned:   the account was blocked by Telegram.
+    deleted:  the account was deleted.
+    revoked:  the session key no longer exists, sign in again.
+    """
+    if unregistered:
+        return "revoked", _probe_text(unregistered), 0
+    if banned:
+        return "banned", _probe_text(banned), 0
+    if restricted:
+        return "restricted", _probe_text(restricted), 0
+    if error:
+        return "error", _probe_text(error), 0
+    if wait:
+        return "limited", f"FloodWait {int(wait)}s", int(wait)
+    return "ok", "", 0
+
+
 class Backend:
     def __init__(self, folder, factory=TelegramClient):
         self.registry=Registry(folder)
@@ -322,6 +388,7 @@ class Backend:
         limit = max(1, min(int(limit), 500))
         total, rows = self.registry.page(query.strip()[:60], state, label.strip()[:MAX_LABEL], offset, limit)
         paused = self.paused()
+        now = int(time.time())
         for row in rows:
             n = row["slot"]
             row["paused"] = n in paused
@@ -329,10 +396,16 @@ class Backend:
             row["configured"] = bool(self.credentials(n))
             if row["state"] == "live" and (n not in self.clients or not self.clients[n].is_connected()):
                 row["state"] = "unknown"
+            # A FloodWait verdict expires on its own once the wait is over.
+            if row.get("health") == "limited" and row.get("health_until", 0) <= now:
+                row["health"] = "unknown"
+                row["health_note"] = ""
+                row["health_until"] = 0
         counts = self.registry.counts()
         return {"accounts": rows, "note": self.notice, "configured": bool(self.config),
                 "total": total, "stored": sum(counts.values()), "offset": offset, "limit": limit,
-                "counts": counts, "max_slots": MAX_SLOTS, "bulk_limit": BULK_LIMIT,
+                "counts": counts, "health_counts": self.registry.health_summary(),
+                "max_slots": MAX_SLOTS, "bulk_limit": BULK_LIMIT,
                 "labels": self.registry.labels(),
                 "imports": self.imports,
                 "bulk": self.bulk_status(),
@@ -364,6 +437,89 @@ class Backend:
         self.notice = f"Đã cập nhật {len(rows)} tài khoản."
         return len(rows)
 
+    async def probe(self, n):
+        """Read-only health check for one account.
+
+        Connects with a private copy of the session file (so a running account is
+        never disturbed or locked), reads get_me and the account flags, and writes
+        a verdict. Nothing is ever sent to Telegram, so probing cannot itself
+        trigger a spam restriction.
+        """
+        path = self.folder / f"slot-{n}.session"
+        if not path.is_file() or not path.stat().st_size:
+            self.registry.health(n, "missing", "Thiếu tệp phiên.", 0)
+            return "missing"
+        creds = self.credentials(n)
+        if not creds:
+            self.registry.health(n, "unknown", "Cần cấu hình API ID/Hash.", 0)
+            return "unknown"
+        scratch = Path(tempfile.mkdtemp(prefix="dexter-probe-"))
+        copy = scratch / "probe.session"
+        c = None
+        verdict, note, until = "error", "", 0
+        try:
+            copy.write_bytes(path.read_bytes())
+            await asyncio.to_thread(downgrade_session, copy)
+            options = dict(connection_retries=1, request_retries=0, flood_sleep_threshold=0,
+                           raise_last_call_error=True, device_model="DEXTER Backend")
+            try:
+                c = self.factory(str(copy), *creds, **options)
+            except ValueError as exc:
+                verdict, note = "error", _probe_text(exc)
+                return verdict
+            await asyncio.wait_for(c.connect(), 25)
+            if not await asyncio.wait_for(c.is_user_authorized(), 25):
+                verdict, note = "revoked", "Phiên đã bị thu hồi."
+            else:
+                user = await asyncio.wait_for(c.get_me(), 25)
+                if not user or user.deleted:
+                    verdict, note = "deleted", "Tài khoản đã bị xoá."
+                elif getattr(user, "scam", False):
+                    verdict, note = "spam", "Telegram gắn cờ spam cho tài khoản."
+                elif getattr(user, "restricted", False):
+                    reasons = " ".join(map(str, getattr(user, "restriction_reason", None) or []))
+                    if any(word in reasons.lower() for word in ("spam", "flood", "limit", "abuse")):
+                        verdict, note = "spam", reasons[:150] or "Telegram giới hạn tài khoản."
+                    else:
+                        verdict, note = "restricted", reasons[:150] or "Telegram giới hạn tài khoản."
+                else:
+                    verdict, note = "ok", ""
+        except errors.FloodWaitError as exc:
+            verdict, note, until = "limited", f"FloodWait {int(exc.seconds)}s", exc.seconds
+        except errors.PeerFloodError as exc:
+            verdict, note = "spam", _probe_text(exc) or "Bị chặn gửi tin (PeerFlood)."
+        except (errors.ChatWriteForbiddenError, errors.ChatForbiddenError,
+                errors.UserBannedInChannelError) as exc:
+            verdict, note = "spam", _probe_text(exc)
+        except errors.TakeoutRequiredError as exc:
+            verdict, note = "restricted", _probe_text(exc)
+        except errors.UserDeactivatedBanError as exc:
+            verdict, note = "banned", _probe_text(exc) or "Telegram đã khoá tài khoản."
+        except errors.PhoneNumberBannedError as exc:
+            verdict, note = "banned", _probe_text(exc)
+        except errors.UserDeactivatedError as exc:
+            verdict, note = "deleted", _probe_text(exc) or "Tài khoản đã bị xoá."
+        except (errors.AuthKeyUnregisteredError, errors.SessionRevokedError,
+                errors.SessionExpiredError, errors.UnauthorizedError) as exc:
+            verdict, note = "revoked", _probe_text(exc) or "Phiên đã bị thu hồi."
+        except errors.RPCError as exc:
+            verdict, note = "error", f"{type(exc).__name__}: {_probe_text(exc)}"
+        except asyncio.TimeoutError:
+            verdict, note = "error", "Hết thời gian chờ Telegram."
+        except OSError as exc:
+            verdict, note = "error", f"Mạng: {_probe_text(exc)}"
+        finally:
+            if c is not None:
+                with suppress(Exception):
+                    await asyncio.wait_for(c.disconnect(), 8)
+            self._wipe(copy)
+            with suppress(OSError):
+                scratch.rmdir()
+        if verdict in HEALTH_DEAD:
+            self.registry.state(n, "reauth")
+        self.registry.health(n, verdict, note, until)
+        return verdict
+
     def targets(self, data, what="chạy"):
         slots = data.get("slots")
         if slots is None:
@@ -386,14 +542,15 @@ class Backend:
         op = data.get("op")
         if op == "label":
             return self.annotate(data)
-        if op not in ("check", "stop", "connect"):
+        if op not in ("check", "stop", "connect", "health"):
             raise Problem("Thao tác hàng loạt không hợp lệ.")
         if self.bulk and self.bulk["running"]:
             raise Problem("Đang chạy thao tác hàng loạt. Vui lòng chờ.")
         targets = self.targets(data)
         self.bulk = {"op": op, "slots": targets, "done": 0, "running": True}
         self.bulk_task = asyncio.create_task(self._bulk_run(op, targets))
-        self.notice = f"Đang chạy hàng loạt cho {len(targets)} tài khoản."
+        self.notice = (f"Đang kiểm tra sức khoẻ {len(targets)} tài khoản." if op == "health"
+                       else f"Đang chạy hàng loạt cho {len(targets)} tài khoản.")
         return len(targets)
 
     async def _bulk_run(self, op, slots):
@@ -401,7 +558,7 @@ class Backend:
         def next_slot():
             while queue:
                 n = queue.pop(0)
-                if n not in self.tasks and (op == "stop" or self.credentials(n)):
+                if n not in self.tasks and (op in ("stop", "health") or self.credentials(n)):
                     return n
             return None
         async def worker():
@@ -410,6 +567,9 @@ class Backend:
                 if n is None:
                     return
                 try:
+                    if op == "health":
+                        await self.probe(n)
+                        continue
                     self.start("check" if op == "connect" else op, n)
                     task = self.tasks.get(n)
                     if task:
@@ -427,7 +587,8 @@ class Backend:
             if self.bulk:
                 self.bulk["running"] = False
                 self.bulk["done"] = len(self.bulk["slots"])
-            self.notice = f"Đã hoàn tất thao tác hàng loạt cho {len(slots)} tài khoản."
+            self.notice = (f"Đã kiểm tra sức khoẻ {len(slots)} tài khoản." if op == "health"
+                           else f"Đã hoàn tất thao tác hàng loạt cho {len(slots)} tài khoản.")
 
     @staticmethod
     def _wipe(path):
@@ -785,8 +946,11 @@ class Backend:
             user=await asyncio.wait_for(c.get_me(),20)
             if not user or not user.is_self or user.deleted:
                 self.registry.state(n,"reauth")
+                self.registry.health(n,"deleted" if user and user.deleted else "revoked",
+                                     "Tài khoản đã bị xoá." if user and user.deleted else "Phiên đã bị thu hồi.")
                 raise Problem("Phiên không còn hiệu lực. Hãy đăng nhập lại.")
             self.registry.save(n,user)
+            self.registry.health_clear(n)
             self.pause(n,False)
             self.clients[n]=c
             success=True
@@ -818,8 +982,9 @@ class Backend:
         except errors.RPCError as exc:
             name=type(exc).__name__
             message=(f"Telegram từ chối: {name}. Hãy thử lại sau ít phút.")
-        except (errors.UnauthorizedError,errors.SessionRevokedError,errors.SessionExpiredError,errors.AuthKeyUnregisteredError):
+        except (errors.UnauthorizedError,errors.SessionRevokedError,errors.SessionExpiredError,errors.AuthKeyUnregisteredError) as exc:
             self.registry.state(n,"reauth")
+            self.registry.health(n,"revoked",type(exc).__name__)
             message="Phiên đã hết hiệu lực. Hãy đăng nhập lại."
         except asyncio.TimeoutError:message="Hết thời gian chờ. Vui lòng thử lại."
         except sqlite3.Error:message="Không truy cập được tệp phiên. Hãy đóng bản DEXTER cũ."

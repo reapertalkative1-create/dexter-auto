@@ -7,7 +7,7 @@
 :root{color-scheme:dark;--bg:#181816;--card:#22221f;--base:#1d1d1a;--fg:#f4f0e9;--sub:#b1aca2;--line:#3b3a35;--tone:#eea27c;--ink:#28170f;--ok:#a3d7ab;--warn:#f3b26f;--error:#fc9a93;--tint:#382b24;--control:#2b2b27;font:15px/1.55 "Segoe UI",system-ui,sans-serif}
 :root[data-theme=light]{color-scheme:light;--bg:#f6f3ed;--card:#fffefa;--base:#f8f6f2;--fg:#282621;--sub:#676157;--line:#dfd9ce;--tone:#a54823;--ink:white;--ok:#267446;--warn:#8e5513;--error:#af3d35;--tint:#f8e5d9;--control:#f2eee7}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg)}[hidden]{display:none!important}button,input,select{font:inherit;color:inherit;min-width:0;max-width:100%;border-radius:8px;background:var(--base);border:1px solid var(--line);padding:10px 13px}button,select{cursor:pointer}button{font-size:14px;font-weight:550;line-height:1.4;background:var(--control)}button:hover:not(:disabled),summary:hover{border-color:var(--tone);color:var(--tone)}button:disabled{opacity:.46;cursor:default}button:focus-visible,input:focus,select:focus,summary:focus-visible,a:focus{outline:2px solid var(--tone);outline-offset:3px}a{color:var(--tone)}button.primary{background:var(--tone);color:var(--ink);border-color:transparent}button.primary:hover:not(:disabled){color:var(--ink);filter:brightness(1.09)}.danger{color:var(--error)}.ghost{background:none;border-color:transparent}
-main,.top{max-width:1090px;margin:auto;padding:0 26px}header{background:var(--base);border-bottom:1px solid var(--line)}.top,.bar,.tools,.actions,.row,.brand{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.top,.bar{justify-content:space-between}.top{min-height:72px;padding-block:12px}.brand{font:bold 19px Consolas,monospace;letter-spacing:2px}.mark,.avatar{display:grid;place-items:center;background:var(--tint);color:var(--tone);border-radius:10px;width:38px;height:38px;flex:none}.mark{font:bold 21px Consolas,monospace;letter-spacing:-1px}.status{font-size:13px;color:var(--sub)}.status:before{content:"";display:inline-block;width:8px;height:8px;margin-right:8px;background:currentColor;border-radius:100%}.live{color:var(--ok)}.reauth,.unknown{color:var(--warn)}
+main,.top{max-width:1090px;margin:auto;padding:0 26px}header{background:var(--base);border-bottom:1px solid var(--line)}.top,.bar,.tools,.actions,.row,.brand{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.top,.bar{justify-content:space-between}.top{min-height:72px;padding-block:12px}.brand{font:bold 19px Consolas,monospace;letter-spacing:2px}.mark,.avatar{display:grid;place-items:center;background:var(--tint);color:var(--tone);border-radius:10px;width:38px;height:38px;flex:none}.mark{font:bold 21px Consolas,monospace;letter-spacing:-1px}.status{font-size:13px;color:var(--sub)}.status:before{content:"";display:inline-block;width:8px;height:8px;margin-right:8px;background:currentColor;border-radius:100%}.live{color:var(--ok)}.reauth,.unknown{color:var(--warn)}.health{display:inline-block;margin-left:7px;padding:1px 8px;border-radius:999px;background:var(--tint);font-weight:600;font-size:11.5px;white-space:nowrap}.health.ok{background:none;color:var(--ok)}.health.warn{color:var(--warn)}.health.bad{color:var(--error)}
 .hero{margin:34px 0 22px}h1,h2,p{margin:0}h1{font-size:clamp(26px,4vw,34px);font-weight:630;line-height:1.25;letter-spacing:-1px}h2{font-size:18px;font-weight:600}.sub,small{color:var(--sub);font-size:13px}.hero p{margin-top:6px}.panel,details{background:var(--card);border:1px solid var(--line);border-radius:13px;margin:15px 0}.tools{padding:18px}.tools input{flex:1 1 180px}.tools select,.tools input{font-size:14px;min-height:42px}.actions{gap:7px}.actions button{font-size:13px}.row{padding:16px 18px;border-top:1px solid var(--line);gap:13px}.avatar{font-size:18px;font-weight:600}.info{flex:1 1 145px;overflow-wrap:anywhere}.row small{display:block;font-size:12px;margin-top:3px}.state{min-width:150px;font-size:13px}.quiet{padding:42px 18px;text-align:center;color:var(--sub);border-top:1px solid var(--line)}.quiet strong{display:block;color:var(--fg);font-size:17px;margin-bottom:5px}#teleNote,#message{overflow-wrap:anywhere;font-size:14px;color:var(--tone);margin:10px 0}#teleNote:empty,#message:empty{display:none}#banner{padding:16px 18px;background:var(--tint);border:1px solid var(--line);border-radius:10px;margin:18px 0}summary{font-size:14px;font-weight:600;padding:16px 18px;cursor:pointer}summary span{margin-left:8px;font-weight:400}.body{padding:0 18px 18px;display:grid;gap:12px}.body input:not([type=checkbox]){width:100%}.body label{font-size:13px}.body label input[type=checkbox]{accent-color:var(--tone)}footer{color:var(--sub);font-size:13px;padding:7px 0 35px}dialog{margin:auto;width:min(448px,calc(100vw - 24px));max-height:95dvh;color:var(--fg);background:var(--card);padding:22px;border:1px solid var(--line);border-radius:15px;box-shadow:0 20px 70px #0004}dialog::backdrop{background:#100f0dc7}dialog .body{padding:15px 0 0}dialog form,dialog label{display:grid;gap:9px}dialog input{font-size:16px}dialog button{min-height:42px}#tgClose{font-size:22px;line-height:1;padding:4px 9px;min-height:34px}.method{text-align:left;display:grid;gap:4px;padding:15px;background:var(--base)}.method small{font-weight:400}.method b{font-size:16px}.method b:after{content:"›";float:right;color:var(--tone)}canvas{display:block;max-width:100%;width:min(265px,100%);height:auto;margin:auto;border-radius:9px;image-rendering:pixelated}#qrBox{text-align:center}#ask .actions{justify-content:flex-end;margin-top:18px}#question{overflow-wrap:anywhere;margin-top:10px}#error,#importError{color:var(--error);font-size:14px}#importError:empty{display:none}
 #importResults ul{list-style:none;margin:0;padding:0;display:grid;gap:6px;max-height:240px;overflow:auto}
 #importResults li{padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--base);font-size:13px;display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap}
@@ -70,7 +70,7 @@ dialog{max-height:min(92dvh,660px)}
 <body>
 <header><div class="top"><span class="status" id="health">Đang kết nối</span><button id="switchMode" hidden>Sáng / tối</button></div></header>
 <main>
-<div class="bar hero"><div><h1>Tài khoản Telegram</h1><p class="sub" id="count">Đang tải danh sách…</p></div><span class="actions"><button class="primary" id="teleLogin" disabled>＋ Đăng nhập Telegram</button><button id="importSession" disabled>Nhập tệp phiên</button></span></div>
+<div class="bar hero"><div><h1>Tài khoản Telegram</h1><p class="sub" id="count">Đang tải danh sách…</p><p class="sub" id="healthLine"></p></div><span class="actions"><button class="primary" id="teleLogin" disabled>＋ Đăng nhập Telegram</button><button id="importSession" disabled>Nhập tệp phiên</button></span></div>
 <div id="banner" hidden role="alert"></div>
 <p id="teleNote" role="status"></p>
 <details id="settings">
@@ -97,7 +97,7 @@ dialog{max-height:min(92dvh,660px)}
 <button type="button" class="tile warn" id="tileAttention" data-filter="attention" aria-pressed="false" title="Chỉ xem tài khoản cần đăng nhập lại"><b id="dashAttention">0</b><span>Cần chú ý</span><small id="dashAttentionNote">cần đăng nhập</small></button>
 <button type="button" class="tile" id="tileSelected" data-clear="1" aria-pressed="false" title="Bỏ chọn tất cả tài khoản đang chọn"><b id="dashSelected">0</b><span>Đang chọn</span><small id="dashLabels">0 nhãn</small></button>
 </div>
-<div class="tools"><input type="search" id="accountSearch" placeholder="Tìm tên, nhãn hoặc @username" aria-label="Tìm tài khoản"><select id="accountFilter" aria-label="Lọc trạng thái"><option value="">Tất cả trạng thái</option><option value="live">Đang kết nối</option><option value="saved">Đã lưu</option><option value="attention">Cần chú ý</option><option value="reauth">Cần đăng nhập</option><option value="unknown">Chưa xác định</option></select><select id="labelFilter" aria-label="Lọc theo nhãn"><option value="">Tất cả nhãn</option></select><button id="reload">Làm mới</button></div>
+<div class="tools"><input type="search" id="accountSearch" placeholder="Tìm tên, nhãn hoặc @username" aria-label="Tìm tài khoản"><select id="accountFilter" aria-label="Lọc trạng thái"><option value="">Tất cả trạng thái</option><option value="live">Đang kết nối</option><option value="saved">Đã lưu</option><option value="attention">Cần chú ý</option><option value="reauth">Cần đăng nhập</option><option value="unknown">Chưa xác định</option><option value="ok">Sống (kiểm tra OK)</option><option value="spam">Spam / bị hạn chế</option><option value="dead">Die · thu hồi · khoá</option></select><select id="labelFilter" aria-label="Lọc theo nhãn"><option value="">Tất cả nhãn</option></select><button id="reload">Làm mới</button></div>
 <div id="bulkBar" class="tools bulk" hidden>
 <div class="line">
 <label class="check"><input type="checkbox" id="selectAll"> Chọn trang này</label>
@@ -108,6 +108,7 @@ dialog{max-height:min(92dvh,660px)}
 <div class="line ops">
 <div class="bulk-ops">
 <button id="bulkCheck" type="button">Kiểm tra</button>
+<button id="bulkHealth" type="button">Kiểm tra sức khoẻ</button>
 <button id="bulkConnect" type="button">Kết nối</button>
 <button id="bulkPause" type="button">Tạm dừng</button>
 <button id="bulkForget" type="button" class="danger">Xoá</button>
@@ -171,6 +172,17 @@ window.addEventListener("message",e=>{
 let data=null,slot=0,screen="",busy=false,polling=false,previous="",activeId="",stopped=false,qrEnd=0,seq=0,offset=0;
 const pageSize=100;
 const states={live:"Đang kết nối",saved:"Đã lưu",reauth:"Cần đăng nhập",unknown:"Chưa xác định"};
+const healths={ok:["Sống","ok"],limited:["Chờ giới hạn","warn"],spam:["Spam","bad"],restricted:["Bị hạn chế","warn"],banned:["Bị khoá","bad"],deleted:["Đã xoá","bad"],revoked:["Thu hồi","bad"],missing:["Thiếu tệp","bad"],error:["Lỗi kiểm tra","warn"]};
+function healthLine(r,now){
+ const info=healths[r.health];
+ if(!info)return null;
+ let text=info[0];
+ if(r.health==="limited"&&r.health_until>now)text+=" · "+Math.ceil((r.health_until-now)/60)+" phút";
+ const el=add("span",text,"health "+info[1]);
+ const detail=r.health_note?r.health_note+"":"";
+ if(detail)el.title=detail;
+ return el;
+}
 const modal=$("tgModal");
 function add(tag,text,cls){const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e}
 function showError(msg){if(modal.open)$("error").textContent=msg;else{$("banner").hidden=false;$("banner").textContent=msg}}
@@ -265,7 +277,7 @@ function updateSelectionUi(){
  const n=selection.size;
  $("selectCount").textContent=n+" đã chọn";
  $("bulkBar").hidden=!(data?.accounts?.length);
- for(const id of ["bulkCheck","bulkConnect","bulkPause","bulkForget"])$(id).disabled=!n||busy||!!data?.bulk?.running;
+ for(const id of ["bulkCheck","bulkHealth","bulkConnect","bulkPause","bulkForget"])$(id).disabled=!n||busy||!!data?.bulk?.running;
  $("aliasForm").hidden=!(aliasOpen&&n);
  const first=selectedRows()[0];
  if(aliasOpen&&n===1){
@@ -281,6 +293,7 @@ function updateSelectionUi(){
  $("dashLabels").textContent=(data?.labels||[]).length+" nhãn";
 }
 function pruneSelection(){
+ if(!(data?.stored??data?.total)){selection.clear();return}
  const slots=new Set((data?.accounts||[]).map(r=>r.slot));
  if(!slots.size)return;
  for(const n of [...selection])if(!slots.has(n))selection.delete(n);
@@ -290,6 +303,8 @@ function render(){
  pruneSelection();
  const live=data.counts?.live||0,stored=data.stored??data.total??0;
  $("count").textContent=stored+" tài khoản đã lưu · "+live+" đang kết nối";
+ const hc=data.health_counts||{};
+ $("healthLine").textContent=stored?[["ok","sống "+(hc.ok||0)],["spam","spam "+(hc.spam||0)],["limited","chờ giới hạn "+(hc.limited||0)],["bad","die "+(hc.dead??((hc.revoked||0)+(hc.banned||0)+(hc.deleted||0)+(hc.missing||0)))]].map(([k,t])=>t).join(" · "):"";
  $("dashTotal").textContent=stored;
  $("dashLive").textContent=live;
  $("dashSaved").textContent=data.counts?.saved||0;
@@ -311,6 +326,9 @@ function render(){
   if(r.label){const tag=add("span",r.label,"tag");tag.title="Nhãn "+r.label;info.append(tag)}
   state.append(add("span",r.pending?"Đang xử lý…":r.paused?"Đã tạm dừng":!r.configured?"Cần cấu hình API":states[r.state],"status "+r.state),
      add("small",r.checked?new Date(r.checked*1000).toLocaleString("vi-VN"):"Chưa kiểm tra"));
+  const badge=healthLine(r,Math.floor(Date.now()/1000));
+  if(badge)state.append(badge);
+  if(r.health_note&&r.health&&r.health!=="ok")state.append(add("small",r.health_note));
   function action(text,op){
    const forget=op==="forget",b=add("button",text,forget?"danger":"");b.disabled=r.pending;
    b.onclick=async()=>{
@@ -381,7 +399,7 @@ async function post(path,body={},after=null){
  if(busy||stopped)return;busy=true;seq++;
  $("banner").hidden=true;$("error").textContent="";
  try{await api(path,body);await refresh();if(after&&data)after()}
- catch(e){showError(e.message)}finally{busy=false}
+ catch(e){showError(e.message)}finally{busy=false;if(data)updateSelectionUi()}
 }
 $("switchMode").onclick=()=>{const r=document.documentElement;r.dataset.theme=r.dataset.theme==="light"?"dark":"light"};
 let searchTimer;
@@ -423,6 +441,7 @@ async function bulk(op,confirmText){
  await post("/bulk",op==="forget"?{op,slots,confirm:true}:{op,slots});
 }
 $("bulkCheck").onclick=()=>bulk("check");
+$("bulkHealth").onclick=()=>bulk("health");
 $("bulkConnect").onclick=()=>bulk("connect");
 $("bulkPause").onclick=()=>bulk("stop");
 $("bulkForget").onclick=()=>bulk("forget",`Xoá ${selection.size} tài khoản khỏi DEXTER? Tài khoản và tệp phiên trên máy sẽ bị xoá. Telegram trên điện thoại vẫn đăng nhập bình thường.`);
