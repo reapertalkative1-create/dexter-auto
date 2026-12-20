@@ -13,7 +13,9 @@ BULK_LIMIT = 200
 BULK_WORKERS = 4
 MAX_LABEL = 24
 MAX_IMPORT = 1024 * 1024
-IMPORT_LIMIT = 100
+IMPORT_LIMIT = 50000
+IMPORT_BATCH = 200
+IMPORT_REPORT = 500
 SESSION_MAGIC = b"SQLite format 3\x00"
 
 class Registry:
@@ -180,18 +182,21 @@ def unpack_session(name, content):
 
 
 def session_ok(data):
-    """Check that the decoded file is a Telethon session with an auth key."""
+    """Check that the decoded file is a Telethon session holding an auth key.
+
+    Reads the SQLite file directly: importing a batch of thousands of files must
+    not pay for a temporary folder and a Telethon client each time.
+    """
     try:
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "probe.session"
             path.write_bytes(data)
-            from telethon.sessions import SQLiteSession
-            session = SQLiteSession(str(path))
+            db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
             try:
-                key = session.auth_key
-                return bool(key and len(key.key) >= 16 and session.dc_id)
+                rows = db.execute("SELECT dc_id, auth_key FROM sessions").fetchall()
             finally:
-                session.close()
+                db.close()
+        return bool(rows) and all(dc and len(key or b"") >= 16 for dc, key in rows)
     except Exception:
         return False
 
@@ -456,21 +461,47 @@ class Backend:
             return n
         return 0
 
-    async def import_many(self,data):
-        """Import several session files one by one. A bad file is reported and skipped,
-        so the rest still land in the list."""
-        files=data.get("files")
-        if not isinstance(files,list) or not files:
-            raise Problem("Hãy chọn ít nhất một tệp phiên.")
-        if len(files)>IMPORT_LIMIT:
-            raise Problem(f"Mỗi lượt nhập tối đa {IMPORT_LIMIT} tệp.")
+    def import_done(self):
+        if self.imports and not self.imports["running"]:
+            self.imports["items"]=self.imports["items"][:IMPORT_REPORT]
+            self.imports["hidden"]=max(0,self.imports["done"]-len(self.imports["items"]))
+        return self.imports
+
+    def _import_record(self,item):
+        if len(self.imports["items"])<IMPORT_REPORT:
+            self.imports["items"].append(item)
+        return item
+
+    def import_abort(self):
         if self.imports and self.imports["running"]:
-            raise Problem("Đang nhập phiên khác. Vui lòng chờ.")
-        if self.job:
-            raise Problem("Đã có một lượt đăng nhập. Hoàn tất hoặc hủy để tiếp tục.")
-        if not self.credentials(0):
-            raise Problem("Nhập API ID và API Hash trong Cài đặt → API Telegram.")
-        self.imports={"running":True,"total":len(files),"done":0,"ok":0,"failed":0,"items":[]}
+            self.imports["running"]=False
+            self.imports["failed"]+=self.imports["total"]-self.imports["done"]
+            self.imports["done"]=self.imports["total"]
+            self._import_record({"name":"","error":"Lượt nhập đã dừng giữa chừng."})
+        return self.imports
+
+    async def import_many(self,data):
+        """Import one chunk of session files. The panel sends a large selection in
+        chunks of IMPORT_BATCH, and each chunk returns its own per-file result."""
+        batch=data.get("files")
+        if not isinstance(batch,list) or not batch:
+            raise Problem("Hãy chọn ít nhất một tệp phiên.")
+        if len(batch)>IMPORT_BATCH:
+            raise Problem(f"Mỗi lần gửi tối đa {IMPORT_BATCH} tệp.")
+        first=data.get("first") is True or not self.imports
+        if first:
+            if self.imports and self.imports["running"]:
+                raise Problem("Đang nhập phiên khác. Vui lòng chờ.")
+            if self.job:
+                raise Problem("Đã có một lượt đăng nhập. Hoàn tất hoặc hủy để tiếp tục.")
+            if not self.credentials(0):
+                raise Problem("Nhập API ID và API Hash trong Cài đặt → API Telegram.")
+            total=data.get("total")
+            total=total if type(total)==int and 0<total<=IMPORT_LIMIT else len(batch)
+            self.imports={"running":True,"total":total,"done":0,"ok":0,"failed":0,"items":[]}
+        elif not self.imports or not self.imports["running"]:
+            raise Problem("Lượt nhập đã kết thúc. Chọn tệp lại để nhập tiếp.")
+        files=batch
         results=[]
         for item in files:
             name=str((item or {}).get("name",""))[:120]
@@ -481,13 +512,13 @@ class Backend:
             except Problem as exc:
                 self.imports["done"]+=1
                 self.imports["failed"]+=1
-                self.imports["items"].append({"name":name,"error":str(exc)})
+                self._import_record({"name":name,"error":str(exc)})
                 results.append({"name":name,"error":str(exc)})
                 continue
             except Exception:
                 self.imports["done"]+=1
                 self.imports["failed"]+=1
-                self.imports["items"].append({"name":name,"error":"Không đọc được tệp phiên này."})
+                self._import_record({"name":name,"error":"Không đọc được tệp phiên này."})
                 results.append({"name":name,"error":"Không đọc được tệp phiên này."})
                 continue
             with suppress(Exception):
@@ -497,20 +528,25 @@ class Backend:
             self.imports["done"]+=1
             if n in self.clients:
                 self.imports["ok"]+=1
-                self.imports["items"].append({"name":name,"slot":n})
+                self._import_record({"name":name,"slot":n})
                 results.append({"name":name,"slot":n})
             else:
                 reason=self.notice.split(" · ",1)[-1] or "Không đăng nhập được bằng tệp này."
                 self.imports["failed"]+=1
-                self.imports["items"].append({"name":name,"error":reason})
+                self._import_record({"name":name,"error":reason})
                 results.append({"name":name,"error":reason})
-        self.imports["running"]=False
-        good=sum(1 for r in results if "slot" in r)
-        bad=len(results)-good
+        if not data.get("more"):
+            self.imports["running"]=False
+            self.import_done()
+        good=self.imports["ok"]
+        bad=self.imports["failed"]
         self.notice=(f"Đã nhập {good} tệp phiên." if not bad else
                      f"Đã nhập {good} tệp phiên, {bad} tệp lỗi.")
-        # Always return every file, failed ones included, so the panel can list them.
-        return results
+        self.notice+=f" Còn {self.imports['total']-self.imports['done']} tệp đang chờ." if self.imports["running"] else ""
+        # Always return every file in this chunk, failed ones included, so the panel lists them.
+        return {"items":results,"running":self.imports["running"],
+                "done":self.imports["done"],"total":self.imports["total"],
+                "ok":good,"failed":bad}
 
     async def import_session(self,data):
         # SQLite lives on the event loop thread, so only the file work moves to a worker.

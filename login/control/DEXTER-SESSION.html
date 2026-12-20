@@ -129,8 +129,8 @@ dialog{max-height:min(92dvh,660px)}
 <div class="body">
 <form id="importForm">
 <label><span>Tệp phiên (chọn được nhiều tệp)</span><input id="importFile" type="file" accept=".session,.txt" multiple required></label>
-<p class="sub">Chọn một hoặc nhiều tệp <b>.session</b> của DEXTER hoặc Telethon. Tệp nào lỗi vẫn hiện trong danh sách kèm lý do; các tệp còn lại vẫn được nhập. Tài khoản vẫn đăng nhập bình thường trên điện thoại.</p>
-<button class="primary" id="importGo">Nhập và đăng nhập</button>
+<p class="sub">Chọn một hoặc nhiều tệp <b>.session</b> của DEXTER hoặc Telethon, tối đa 50000 tệp mỗi lượt. Tệp nào lỗi vẫn hiện trong danh sách kèm lý do; các tệp còn lại vẫn được nhập. Tài khoản vẫn đăng nhập bình thường trên điện thoại.</p>
+<div class="bar"><button class="primary" id="importGo">Nhập và đăng nhập</button><button id="importStop" type="button" hidden>Dừng nhập</button></div>
 </form>
 <p id="importError" role="alert"></p>
 <div id="importResults" hidden><p class="sub" id="importSummary" role="status"></p><ul id="importList"></ul></div>
@@ -174,8 +174,8 @@ const states={live:"Đang kết nối",saved:"Đã lưu",reauth:"Cần đăng nh
 const modal=$("tgModal");
 function add(tag,text,cls){const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e}
 function showError(msg){if(modal.open)$("error").textContent=msg;else{$("banner").hidden=false;$("banner").textContent=msg}}
-async function api(path,body){
- const opts={headers:{"X-Dexter":token},cache:"no-store",credentials:"omit",redirect:"error",signal:AbortSignal.timeout(18000)};
+async function api(path,body,wait=18000){
+ const opts={headers:{"X-Dexter":token},cache:"no-store",credentials:"omit",redirect:"error",signal:AbortSignal.timeout(wait)};
  if(body){opts.method="POST";opts.headers["Content-Type"]="application/json";opts.body=JSON.stringify(body)}
  const r=await fetch(path,opts);
  if(r.status===403)throw Error("Mở lại DEXTER.exe trên máy này để vào trang điều khiển mới.");
@@ -446,51 +446,89 @@ const row=(name,cls,note)=>{
  return li;
 };
 let localImport=null;
+const importChunk=200,importShow=500;
 function drawImportResults(){
- const box=$("importResults"),list=$("importList"),state=data?.imports||localImport;
+ const box=$("importResults"),list=$("importList"),state=localImport||data?.imports;
  while(list.firstChild)list.removeChild(list.firstChild);
  if(!state||!state.items.length){box.hidden=true;return}
  box.hidden=false;
  $("importSummary").textContent=state.running?("Đang nhập "+state.done+" / "+state.total+" tệp…"):
   (state.ok+" tệp thành công · "+state.failed+" tệp lỗi");
- for(const it of state.items)
+ const shown=state.items.slice(0,importShow);
+ for(const it of shown)
   list.append(it.error?row(it.name,"bad",it.error):row(it.name,"ok","Đã nhập vào phiên "+String(it.slot).padStart(2,"0")));
+ if(state.items.length>shown.length)
+  list.append(row("Còn "+String(state.items.length-shown.length)+" tệp nữa","","Chỉ hiện "+importShow+" tệp đầu tiên để trang không bị nặng."));
 }
 $("importSession").onclick=openImport;
 $("importClose").onclick=()=>$("importModal").close();
 $("importFile").onchange=()=>{$("importError").textContent=""};
+let importRun=null;
+function importBusy(on){$("importStop").hidden=!on;$("importGo").disabled=on;$("importClose").disabled=on}
+function importText(bytes){
+ let text="";
+ for(let i=0;i<bytes.length;i+=8192)text+=String.fromCharCode.apply(null,bytes.subarray(i,i+8192));
+ return btoa(text);
+}
+$("importStop").onclick=()=>{
+ if(!importRun)return;
+ importRun.stopped=true;
+ $("importStop").disabled=true;
+ $("importStop").textContent="Đang dừng…";
+};
 $("importForm").onsubmit=async e=>{
  e.preventDefault();
+ if(importRun)return;
  const picked=[...($("importFile").files||[])];
  if(!picked.length)return;
  const files=[],rejected=[];
  for(const file of picked){
   if(!/\.session$|\.txt$/i.test(file.name)){rejected.push({name:file.name,error:"Không phải tệp .session."});continue}
   if(file.size>1024*1024){rejected.push({name:file.name,error:"Tệp lớn hơn 1 MB."});continue}
-  const bytes=new Uint8Array(await file.arrayBuffer());
-  let text="";
-  for(let i=0;i<bytes.length;i+=8192)text+=String.fromCharCode.apply(null,bytes.subarray(i,i+8192));
-  files.push({name:file.name,content:btoa(text)});
+  files.push(file);
  }
  if(!files.length&&!rejected.length)return;
- $("importGo").disabled=true;$("importError").textContent="";
- const local=[...rejected];
+ const run=importRun={files,rejected,stopped:false,items:[...rejected],total:files.length+rejected.length};
+ localImport={running:true,total:run.total,done:rejected.length,ok:0,failed:rejected.length,items:run.items};
+ drawImportResults();
+ $("importError").textContent="";
+ $("importStop").disabled=false;$("importStop").textContent="Dừng";
+ importBusy(true);
+ let failed=false,done=0;
  try{
-  if(files.length){
-   const result=await api("/import",{files:files});
-   for(const it of result.items||[])local.push(it);
+  for(let i=0;i<run.files.length&&!run.stopped;i+=importChunk){
+   const part=[];
+   // Encode one chunk at a time: a 50000-file selection never sits in memory as base64.
+   for(const file of run.files.slice(i,i+importChunk))
+    part.push({name:file.name,content:importText(new Uint8Array(await file.arrayBuffer()))});
+   const more=i+part.length<run.files.length;
+   const res=await api("/import",{files:part,first:i===0,total:run.files.length,more},600000);
+   for(const it of res.items||[])run.items.push(it);
+   done=res.done;
+   localImport={running:res.running,total:res.total+rejected.length,done:res.done+rejected.length,
+    ok:res.ok,failed:res.failed+rejected.length,items:run.items};
+   drawImportResults();
   }
  }catch(err){
-  for(const f of files)local.push({name:f.name,error:err.message});
+  failed=true;
+  for(let i=done;i<run.files.length;i++)run.items.push({name:run.files[i].name,error:err.message});
   $("importError").textContent=err.message;
+  try{await api("/import",{cancel:true})}catch{}
  }
- const ok=local.filter(r=>r.slot).length,bad=local.length-ok;
- localImport={running:false,total:local.length,ok,failed:bad,items:local};
+ if(!failed&&(run.stopped||localImport.running)){
+  for(let i=done;i<run.files.length;i++)run.items.push({name:run.files[i].name,error:"Đã dừng theo yêu cầu."});
+  try{await api("/import",{cancel:true})}catch{}
+  $("importError").textContent="Đã dừng nhập tệp. Các tệp đã nhập vẫn được giữ.";
+ }
+ importRun=null;
+ localImport={running:false,total:run.total,done:run.total,ok:localImport.ok,
+  failed:run.total-localImport.ok,items:run.items};
+ const ok=localImport.ok,bad=localImport.failed;
  if(!bad)localImport=null;
  drawImportResults();
- if(bad&&!ok)$("importError").textContent=$("importError").textContent||"Không nhập được tệp nào.";
+ if(bad&&!ok&&!failed&&!run.stopped)$("importError").textContent="Không nhập được tệp nào.";
  try{await refresh()}catch{}
- $("importGo").disabled=false;
+ importBusy(false);
 };
 $("editApi").onclick=()=>{clearApi();editing=true;settingsView();focusApi()};
 $("cancelEdit").onclick=()=>{clearApi();settingsView()};

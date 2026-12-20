@@ -235,6 +235,38 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(view["total"],0)
         self.assertEqual(view["imports"]["failed"],1)
         self.assertEqual(view["imports"]["items"][0]["name"],"a.session")
+    async def test_import_chunks_accumulate_and_keep_running(self):
+        await self.config()
+        first=(await self.request("/import",{"files":[{"name":"a.session","content":session_b64(4)}],
+                                            "first":True,"total":2,"more":True}))[1]
+        self.assertTrue(first["running"])
+        self.assertEqual((first["done"],first["total"]),(1,2))
+        self.assertTrue(self.b.snapshot()["imports"]["running"])
+        # A chunk that does not claim the start must join the run already open.
+        second=(await self.request("/import",{"files":[{"name":"b.session","content":"bm90"}],
+                                             "more":False}))[1]
+        await self.finish()
+        self.assertFalse(second["running"])
+        self.assertEqual((second["ok"],second["failed"],second["done"],second["total"]),(1,1,2,2))
+        self.assertFalse(self.b.snapshot()["imports"]["running"])
+    async def test_import_batch_is_capped_at_200(self):
+        await self.config()
+        body={"files":[{"name":"x.session","content":"bm90"} for _ in range(201)],"first":True,"total":201}
+        code,view=await self.request("/import",body)
+        self.assertEqual(code,409)
+        self.assertIn("200",view["error"])
+    async def test_import_cancel_stops_and_reports(self):
+        await self.config()
+        await self.post("/import",{"files":[{"name":"a.session","content":session_b64(4)}],
+                                   "first":True,"total":9,"more":True})
+        self.assertTrue(self.b.snapshot()["imports"]["running"])
+        await self.post("/import",{"cancel":True})
+        view=self.b.snapshot()["imports"]
+        self.assertFalse(view["running"])
+        self.assertEqual((view["done"],view["total"]),(9,9))
+        self.assertEqual(view["failed"],8)
+        self.assertEqual(view["items"][-1]["error"],"Lượt nhập đã dừng giữa chừng.")
+        self.assertEqual(self.b.snapshot()["total"],1)
     async def test_import_requires_api_and_never_clobbers(self):
         await self.qr()
         first=self.b.clients[1]
