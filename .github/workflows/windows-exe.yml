@@ -3,11 +3,13 @@ on:
   push:
     branches: [main]
     paths:
+      - 'cloudflare/**'
       - 'monitor/**'
       - 'login/**'
-      - 'scripts/local-manager.mjs'
+      - 'tests/**'
       - 'scripts/build_windows.py'
       - 'requirements-build.txt'
+      - 'README.md'
       - '.github/workflows/windows-exe.yml'
   workflow_dispatch:
 permissions:
@@ -45,7 +47,7 @@ jobs:
       - name: Package full DEXTER desktop distribution
         shell: pwsh
         run: |
-          Copy-Item docs/WINDOWS-EXE.md dist/HUONG-DAN.md
+          Copy-Item README.md dist/HUONG-DAN.md
           Get-ChildItem dist/*.exe | Get-FileHash -Algorithm SHA256 | ForEach-Object {
             "{0}  {1}" -f $_.Hash.ToLowerInvariant(), (Split-Path $_.Path -Leaf)
           } | Set-Content -Encoding ascii dist/SHA256.txt

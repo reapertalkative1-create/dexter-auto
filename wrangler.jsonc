@@ -6,10 +6,6 @@
   "durable_objects": {
     "bindings": [
       {
-        "name": "PAIR_DEVICES",
-        "class_name": "PairDevice"
-      },
-      {
         "name": "INVITE_DEVICES",
         "class_name": "InviteDevice"
       }
@@ -26,6 +22,12 @@
       "tag": "v2-invites",
       "new_sqlite_classes": [
         "InviteDevice"
+      ]
+    },
+    {
+      "tag": "v3-remove-pair",
+      "deleted_classes": [
+        "PairDevice"
       ]
     }
   ]

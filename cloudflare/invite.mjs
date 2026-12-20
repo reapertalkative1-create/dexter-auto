@@ -1,7 +1,11 @@
 // Isolated, read-only monitoring invites. No backend RPC.
-import {cleanMetrics} from "./pairing.mjs";
 import {emptyWorkspace,changeWorkspace} from "./workspace.mjs";
 export const IDLE_LEASE_MS=30*24*60*60*1000;
+const validNumber=(v,max)=>typeof v==="number"&&Number.isFinite(v)&&v>=0&&v<=max?Math.round(v*10)/10:null;
+function cleanMetrics(v){
+ if(!v||typeof v.online!=="boolean")return null;
+ return {online:v.online,latency_ms:v.online?validNumber(v.latency_ms,10000):null,cpu_percent:validNumber(v.cpu_percent,100),ram_percent:validNumber(v.ram_percent,100)};
+}
 const RENEW_THRESHOLD_MS=7*24*60*60*1000;
 const HEX=/^[a-f0-9]{64}$/, CODE=/^[a-f0-9]{32}$/;
 const random=n=>Array.from(crypto.getRandomValues(new Uint8Array(n)),x=>x.toString(16).padStart(2,"0")).join("");

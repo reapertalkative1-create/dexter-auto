@@ -68,6 +68,18 @@ test('only authorized opted-in profile counts are exposed, never account secrets
 
 test('device-scoped administrative workspace supports CRUD backup and revision conflicts',async()=>{const {call}=setup();const c=await(await call('create',{mode:'windows'})).json();const d=await(await call('create',{mode:'vps'})).json();const agent=await(await call('claim',{mode:'windows',code:c.code})).json();await call('claim',{mode:'vps',code:d.code});const read=()=>call(c.id+'/workspace',undefined,c.browser_token);const write=(b,token=c.browser_token,origin='https://example.test')=>call(c.id+'/workspace',b,token,'test',origin);assert.equal((await write({op:'add'},agent.agent_token)).status,401);assert.equal((await write({op:'add'},d.browser_token)).status,401);assert.equal((await write({op:'add'},c.browser_token,'https://evil.test')).status,403);const start=await(await write({op:'add',type:'profile',revision:0,value:{label:'Personal',state:'active',secret:'discard'}})).json();assert.equal(start.profiles.length,1);assert.equal(start.profiles[0].secret,undefined);assert.deepEqual(await(await read()).json(),start);assert.equal((await call(c.id+'/workspace',undefined,agent.agent_token)).status,401);assert.equal((await call(c.id+'/workspace',undefined,d.browser_token)).status,401);assert.equal((await write({op:'add',type:'task',revision:0,value:{label:'Check',state:'pending'}})).status,409);const next=await(await write({op:'add',type:'task',revision:1,value:{label:'Check',state:'pending'}})).json();assert.equal(next.tasks.length,1);const edited=await(await write({op:'edit',type:'task',id:next.tasks[0].id,revision:2,value:{label:'Check',state:'done'}})).json();assert.equal(edited.tasks[0].state,'done');const restored=await(await write({op:'restore',revision:3,data:{profiles:[],tasks:edited.tasks}})).json();assert.equal(restored.profiles.length,0);const removed=await(await write({op:'remove',type:'task',id:edited.tasks[0].id,revision:4})).json();assert.equal(removed.tasks.length,0);assert.equal((await call(c.id+'/disconnect',{},c.browser_token)).status,200);assert.equal((await write({op:'add'})).status,404);});
 
+test('telemetry schema filters unknown data and invalid metrics',async()=>{
+ const {call}=setup();
+ const c=await(await call('create',{mode:'windows'})).json();
+ const a=await(await call('claim',{mode:'windows',code:c.code})).json();
+ const post=payload=>call(c.id+'/heartbeat',payload,a.agent_token);
+ const read=async()=>(await call(c.id+'/status',undefined,c.browser_token)).json();
+ assert.equal((await post({online:true,latency_ms:1.23,cpu_percent:200,ram_percent:30,session:'secret'})).status,200);
+ let status=await read();
+ assert.equal(status.latency_ms,1.2);assert.equal(status.cpu_percent,null);assert.equal(status.ram_percent,30);assert.equal(status.session,undefined);
+ assert.equal((await post({online:'yes'})).status,400);
+});
+
 test('paired account list only returns display fields and clears on opt-out',async()=>{
  const {call}=setup();
  const c=await(await call('create',{mode:'windows'})).json();

@@ -93,7 +93,6 @@ class Backend:
         self.answer=None
         self.config=read_config(folder/"app.cfg")
         self.private={}
-        self.remote_status={}
         self.db=self.registry.db
         with self.db:
             self.db.execute("CREATE TABLE IF NOT EXISTS paused(slot INTEGER PRIMARY KEY)")
@@ -155,7 +154,7 @@ class Backend:
             if r["configured"] and not r["paused"] and r["state"] in ("saved","unknown") and not r["pending"]:
                 self.start("restore",r["slot"])
 
-    def start(self,op,n=0,method="qr",request_id=None):
+    def start(self,op,n=0,method="qr"):
         known={r["slot"]:r for r in self.registry.rows()}
         if op=="login":
             if self.job:raise Problem("Đã có một lượt đăng nhập. Hoàn tất hoặc hủy để tiếp tục.")
@@ -173,7 +172,6 @@ class Backend:
             raise Problem("Nhập API ID và API Hash trong Cài đặt → API Telegram.")
         if op=="login":
             self.job={"id":secrets.token_hex(16),"slot":n,"method":method,"phase":"connecting"}
-            self.request_id=request_id
             self.notice="Đang kết nối Telegram…"
         self.tasks[n]=asyncio.create_task(self.run(op,n,method,n not in known))
         def release(task):
@@ -341,7 +339,6 @@ class Backend:
                             with suppress(OSError):Path(str(path)+suffix).unlink(missing_ok=True)
                 with self.db:self.db.execute("UPDATE accounts SET state='unknown' WHERE slot=? AND state='live'",(n,))
             if op=="login":
-                if self.request_id:self.remote_status[self.request_id]="success" if success else "stopped"
                 self.job=self.prompt=self.answer=None
             if message:self.notice=f"Phiên {n:02d} · {message}"
             self.tasks.pop(n,None)

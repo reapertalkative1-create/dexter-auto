@@ -1,40 +1,23 @@
 import vm from "node:vm";
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {handle,normalizeStatus,targetFor} from './worker.mjs';
-const env={WINDOWS_HEALTH_URL:'https://monitor.example.org/health',WINDOWS_HEALTH_TOKEN:'B'.repeat(40),WINDOWS_ACCESS_ID:'fake-id',WINDOWS_ACCESS_SECRET:'fake-secret'};
+import {handle} from './worker.mjs';
+const env={};
 const req=(path,method='GET')=>new Request('https://dashboard.example.org'+path,{method});
 test('public dashboard works without secrets or login',async()=>{
- for(const path of ['/','/style.css','/app.js','/theme-init.js']){
+ for(const path of ['/','/style.css','/app.js','/theme-init.js','/favicon.svg']){
   const response=await handle(req(path),{});
   assert.equal(response.status,200);
   assert.equal(response.headers.get('WWW-Authenticate'),null);
  }
- assert.equal((await handle(req('/api/status/windows'),{})).status,503);
 });
-test('fixed read-only routes',async()=>{
+test('fixed read-only routes and removed legacy APIs',async()=>{
  assert.equal((await handle(req('/api/state'),env)).status,404);
- assert.equal((await handle(req('/api/status/windows','POST'),env)).status,405);
- assert.equal((await handle(req('/api/status/vps'),env)).status,503);
- assert.equal(targetFor('/api/state'),null);
-});
-test('authenticated fixed origin and strict response',async()=>{
- let called=0;
- const res=await handle(req('/api/status/windows'),env,async(url,options)=>{
-  called++;
-  assert.equal(url,env.WINDOWS_HEALTH_URL);
-  assert.equal(options.redirect,'error');
-  assert.equal(options.headers.Authorization,'Bearer '+env.WINDOWS_HEALTH_TOKEN);
-  return Response.json({online:true,latency_ms:12,secret:'never forward'});
- });
- assert.equal(called,1);
- assert.deepEqual(await res.json(),{online:true,latency_ms:12});
- assert.throws(()=>normalizeStatus({online:'yes'}));
-});
-test('reject unsafe origin and malformed response',async()=>{
- const noFetch=async()=>{throw Error('unexpected fetch');};
- assert.equal((await handle(req('/api/status/windows'),{...env,WINDOWS_HEALTH_URL:'http://example.org/health'},noFetch)).status,502);
- assert.equal((await handle(req('/api/status/windows'),env,async()=>Response.json({online:'yes'}))).status,502);
+ assert.equal((await handle(req('/api/pair/windows/status'),env)).status,404);
+ assert.equal((await handle(req('/api/status/windows'),env)).status,404);
+ assert.equal((await handle(req('/style.css','POST'),env)).status,405);
+ assert.equal((await handle(req('/api/invite/unknown'),env)).status,404);
+ assert.equal((await handle(req('/api/invite/create','POST'),env)).status,503);
 });
 
 test('dashboard uses original workspace navigation and theme initialization',async()=>{
@@ -56,7 +39,7 @@ test('dashboard permits the embedded control panel but never redirects to localh
  assert.ok(page.headers.get('Content-Security-Policy').includes("connect-src 'self' "+endpoint+";"));
  assert.equal(js.split(endpoint).length,2);
  assert.doesNotMatch(js,/location(?:.href)?\s*=\s*desktopBase/);
- assert.equal((await handle(req('/api/pair/windows/status'),{})).status,503);
+ assert.equal((await handle(req('/api/pair/windows/status'),{})).status,404);
 });
 
 test('both desktop entry points download the same DEXTER application',async()=>{
