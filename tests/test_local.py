@@ -23,7 +23,10 @@ class Fake:
     async def connect(self):self.connected=True
     async def disconnect(self): self.connected=False
     def is_connected(self):return self.connected
-    async def is_user_authorized(self):return self.path.read_bytes()==b"authorized"
+    async def is_user_authorized(self):
+        # A real .session file is already signed in; the fake marks it with b"authorized".
+        data=self.path.read_bytes()
+        return data==b"authorized" or data.startswith(b"SQLite format 3")
     async def qr_login(self):
         async def scan():
             await self.wait.wait()
@@ -39,6 +42,15 @@ class Fake:
         if not await self.is_user_authorized():return None
         return SimpleNamespace(first_name="QA", last_name="Local",is_self=True,deleted=False,username="fake")
     async def log_out(self):self.logged_out=True;self.path.unlink();return True
+
+def session_b64(key=1):
+    import base64
+    from telethon.crypto import AuthKey
+    from telethon.sessions import SQLiteSession
+    with tempfile.TemporaryDirectory() as temp:
+        path=Path(temp)/"in.session"
+        s=SQLiteSession(str(path)); s.set_dc(2,"149.154.167.51",443); s.auth_key=AuthKey(bytes([key])*256); s.save(); s.close()
+        return base64.b64encode(path.read_bytes()).decode()
 
 class Local(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -181,6 +193,36 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.b.snapshot()["total"],0)
         self.assertEqual((await self.request("/forget/1",{"confirm":True}))[1],{"ok":True})
         self.assertEqual(self.b.next_free(),1)
+    async def test_import_session_file(self):
+        await self.config()
+        self.assertEqual((await self.request("/import",{"name":"bad.session","content":"bm90IGEgc2Vzc2lvbg=="}))[0],409)
+        self.assertEqual(self.b.snapshot()["total"],0)
+        await self.post("/import",{"name":"accounts.session","content":session_b64(7)})
+        await self.finish()
+        view=self.b.snapshot()
+        self.assertEqual(len(view["accounts"]),1)
+        self.assertEqual(view["accounts"][0]["state"],"live")
+        self.assertEqual(view["accounts"][0]["name"],"QA Local")
+        self.assertTrue((self.b.folder/"slot-1.session").is_file())
+        self.assertEqual(len(self.b.clients),1)
+        self.assertEqual(self.b.clients[1].path.name,"slot-1.session")
+        self.assertNotIn("qrcode",str(view))
+    async def test_import_requires_api_and_never_clobbers(self):
+        await self.qr()
+        first=self.b.clients[1]
+        self.assertEqual((await self.request("/import",{"name":"x.session","content":session_b64(5)}))[0],202)
+        await self.finish()
+        self.assertTrue(first.connected)
+        self.assertEqual(len(self.b.clients),2)
+        self.assertEqual(sorted(r["slot"] for r in self.b.snapshot()["accounts"]),[1,2])
+    async def test_import_cancel_leaves_nothing(self):
+        await self.config()
+        await self.post("/import",{"name":"x.session","content":session_b64(3)})
+        await self.finish()
+        self.assertEqual(len(self.b.snapshot()["accounts"]),1)
+        await self.post("/forget/1",{"confirm":True})
+        self.assertEqual(self.b.snapshot()["total"],0)
+        self.assertFalse(self.b.folder.joinpath("slot-1.session").exists())
     async def test_forget_bulk_and_running_guard(self):
         await self.config()
         with self.b.db:

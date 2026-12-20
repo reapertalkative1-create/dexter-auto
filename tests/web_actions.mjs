@@ -62,6 +62,12 @@ await delay(780);assert.equal(writes,1);
 $("cancelEdit").onclick();assert.equal($("apiHash").value,"");
 $("teleLogin").onclick();
 assert($("tgModal").open&&!$("methods").hidden);
+assert(/id="importSession"[^>]*>Nhập tệp phiên</.test(markup));
+assert(!$("importModal").open);
+$("importSession").onclick();
+assert($("importModal").open&&!$("importForm").hidden);
+$("importClose").onclick();
+assert(!$("importModal").open);
 await $("tgPhone").onclick();
 await until(()=>$("value").type==="tel");
 $("value").value="12025550199";$("value").oninput();
@@ -151,4 +157,4 @@ listener({source:parent,origin:"https://dexter-auto.finnhr.workers.dev",data:{ki
 await until(()=>fresh.configured.textContent.includes("Đã lưu"));
 assert(events.some(e=>e.state==="ready"));assert(fresh.settings.open&&fresh.apiForm.hidden&&!fresh.tgModal.open);
 assert.equal(writes,1);
-console.log("PASS: embedded web actions, one-time API autosave, edit cancellation, reuse, phone, OTP, 2FA, QR canvas, cancel, pause, resume. Simulated DOM + Telegram, real HTTP backend.");
+console.log("PASS: embedded web actions, session import dialog, one-time API autosave, edit cancellation, reuse, phone, OTP, 2FA, QR canvas, cancel, pause, resume. Simulated DOM + Telegram, real HTTP backend.");

@@ -67,6 +67,12 @@ try{
  assert.equal(await panel.locator("#bulkLogout").count(),0);
  assert.equal(await panel.locator("#bulkForget.danger").count(),1);
  assert.equal(await panel.locator("#bulkForget").isDisabled(),true);
+ assert.equal(await panel.locator("#teleLogin, #importSession").count(),2);
+ await panel.locator("#importSession").click();
+ await panel.locator("#importModal[open]").waitFor({timeout:4000});
+ assert.equal(await panel.locator("#importFile").count(),1);
+ await panel.locator("#importClose").click();
+ await panel.locator("#importModal").waitFor({state:"hidden",timeout:4000});
  await page.locator('nav a[href="#settings"]').click();
  await panel.locator("#apiId").fill("1234");
  await panel.locator("#apiHash").fill("b".repeat(32));

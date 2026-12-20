@@ -1,5 +1,7 @@
 """Account registry and active clients owned by the desktop backend."""
 import asyncio
+import base64
+import binascii
 import re
 import sqlite3
 import time
@@ -10,6 +12,8 @@ PAGE_SIZE = 100
 BULK_LIMIT = 200
 BULK_WORKERS = 4
 MAX_LABEL = 24
+MAX_IMPORT = 1024 * 1024
+SESSION_MAGIC = b"SQLite format 3\x00"
 
 class Registry:
     def __init__(self, folder):
@@ -123,6 +127,7 @@ class Registry:
 
 import os
 import secrets
+import tempfile
 from pathlib import Path
 from telethon import TelegramClient, errors
 import qrcode
@@ -146,6 +151,60 @@ def atomic(path, data):
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def unpack_session(name, content):
+    """Accept a Telethon SQLite session file or a StringSession and return the bytes
+    of a SQLite session plus the slot number found in the file name, if any."""
+    if not isinstance(name, str) or len(name) > 120:
+        raise Problem("Tên tệp phiên không hợp lệ.")
+    if not isinstance(content, str) or not content or len(content) > MAX_IMPORT:
+        raise Problem("Tệp phiên phải là tệp .session của Telethon.")
+    base = name.replace("\\", "/").rsplit("/", 1)[-1].strip()
+    try:
+        raw = base64.b64decode("".join(content.split()), validate=True)
+    except (binascii.Error, ValueError):
+        raise Problem("Tệp phiên không đọc được. Hãy chọn lại tệp .session.")
+    if raw.startswith(SESSION_MAGIC):
+        return raw, 0
+    # A StringSession is base64 text saved as itself; Telethon turns it into the same file.
+    with suppress(Exception):
+        from telethon.sessions import StringSession
+        text = raw.decode("ascii", "ignore").strip()
+        if text and len(text) > 40:
+            packed = base64.b64decode(StringSession.save(StringSession(text)), validate=True)
+            if packed.startswith(SESSION_MAGIC):
+                return packed, 0
+    raise Problem("Tệp không phải phiên Telethon (.session). Chỉ nhận tệp phiên của DEXTER hoặc Telethon.")
+
+
+def session_ok(data):
+    """Check that the decoded file is a Telethon session with an auth key."""
+    try:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "probe.session"
+            path.write_bytes(data)
+            from telethon.sessions import SQLiteSession
+            session = SQLiteSession(str(path))
+            try:
+                key = session.auth_key
+                return bool(key and len(key.key) >= 16 and session.dc_id)
+            finally:
+                session.close()
+    except Exception:
+        return False
+
+
+def write_session(path, data):
+    """Store the imported session exactly as Telethon would write it itself."""
+    tmp = path.with_name("." + path.name + "." + secrets.token_hex(8))
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    with suppress(OSError):
+        path.chmod(0o600)
 
 
 def check_config(number, key):
@@ -387,37 +446,68 @@ class Backend:
                 continue
             if (self.folder / f"slot-{n}.session").exists():
                 with self.registry.db:
-                    self.registry.db.execute("INSERT OR IGNORE INTO accounts VALUES(?, '', '', 'saved', 0)", (n,))
+                    self.registry.db.execute("INSERT OR IGNORE INTO accounts(slot,name,username,state,checked)"
+                                               " VALUES(?, '', '', 'saved', 0)", (n,))
                 known.add(n)
                 continue
             return n
         return 0
 
+    async def import_session(self,data):
+        # SQLite lives on the event loop thread, so only the file work moves to a worker.
+        raw,_=await asyncio.to_thread(unpack_session,data.get("name"),data.get("content"))
+        if not await asyncio.to_thread(session_ok,raw):
+            raise Problem("Tệp phiên không còn hiệu lực hoặc bị hỏng. Hãy nhập tệp .session khác.")
+        if self.job:
+            raise Problem("Đã có một lượt đăng nhập. Hoàn tất hoặc hủy để tiếp tục.")
+        n=self.next_free()
+        if not n:raise Problem(f"Đã hết chỗ trong danh sách {MAX_SLOTS} phiên.")
+        if not self.credentials(n):
+            raise Problem("Nhập API ID và API Hash trong Cài đặt → API Telegram.")
+        await asyncio.to_thread(write_session,self.folder/f"slot-{n}.session",raw)
+        try:
+            self.start("import",n)
+        except Problem:
+            self._wipe(self.folder/f"slot-{n}.session")
+            raise
+        return n
+
     def start(self,op,n=0,method="qr"):
         known=self.registry.slots()
-        if op=="login":
+        if op in ("login","import"):
             if self.job:raise Problem("Đã có một lượt đăng nhập. Hoàn tất hoặc hủy để tiếp tục.")
-            if method not in ("qr","phone"):raise Problem("Chọn QR hoặc số điện thoại.")
+            if op=="login" and method not in ("qr","phone"):raise Problem("Chọn QR hoặc số điện thoại.")
             if not n:
                 n=self.next_free(known)
                 if not n:raise Problem(f"Đã hết chỗ trong danh sách {MAX_SLOTS} phiên.")
-            elif n not in known and n not in self.tasks:
+            elif op=="import" and not (self.folder/f"slot-{n}.session").is_file():
+                raise Problem("Thiếu tệp phiên vừa nhập.")
+            elif op=="login" and n not in known and n not in self.tasks:
                 raise Problem("Không tìm thấy tài khoản.")
         elif op not in ("check","restore","stop") or n not in known:
             raise Problem("Không tìm thấy thao tác hoặc tài khoản.")
+        if op=="import" and n not in known and n not in self.tasks:
+            with self.db:self.db.execute("INSERT OR IGNORE INTO accounts(slot,name,username,state,checked)"
+                                         " VALUES(?, '', '', 'unknown', 0)",(n,))
         if n in self.tasks:raise Problem("Phiên đang xử lý, vui lòng chờ.")
         if op!="stop" and not self.credentials(n):
             raise Problem("Nhập API ID và API Hash trong Cài đặt → API Telegram.")
         if op=="login":
             self.job={"id":secrets.token_hex(16),"slot":n,"method":method,"phase":"connecting"}
             self.notice="Đang kết nối Telegram…"
-        self.tasks[n]=asyncio.create_task(self.run(op,n,method,n not in known))
+        elif op=="import":
+            self.job={"id":secrets.token_hex(16),"slot":n,"method":"import","phase":"working"}
+            self.notice="Đang mở tệp phiên…"
+        self.tasks[n]=asyncio.create_task(self.run(op,n,method,op=="login" and n not in known))
         def release(task):
             if self.tasks.get(n) is task:
                 self.tasks.pop(n,None)
-                if op=="login":
+                if op in ("login","import"):
                     self.job=self.prompt=self.answer=None
-                    self.notice="Đã hủy đăng nhập." if task.cancelled() else "Kiểm tra quyền ghi thư mục phiên."
+                    if op=="login":
+                        self.notice="Đã hủy đăng nhập." if task.cancelled() else "Kiểm tra quyền ghi thư mục phiên."
+                    elif task.cancelled():
+                        self.notice="Đã hủy nhập tệp phiên."
             if not task.cancelled():task.exception()
         self.tasks[n].add_done_callback(release)
         return n
@@ -506,13 +596,17 @@ class Backend:
         authorized=False
         uncertain=False
         message=""
+        imported=False
+        cancelled=False
         try:
             if op=="stop":
                 self.pause(n,True)
                 await self.disconnect(n)
                 message="Đã tạm dừng và giữ phiên."
                 return
-            if op!="login" and not path.is_file():
+            if op=="import":
+                imported=True
+            elif op!="login" and not path.is_file():
                 self.registry.state(n,"reauth")
                 raise Problem("Thiếu tệp phiên. Đăng nhập lại trên web.")
             c=self.clients.pop(n,None)
@@ -530,6 +624,10 @@ class Backend:
                         raise
                 authorized=True
                 self.job["phase"]="verifying"
+            if op=="import":
+                if not await asyncio.wait_for(c.is_user_authorized(),20):
+                    raise Problem("Tệp phiên không còn hiệu lực. Hãy nhập tệp .session mới hơn.")
+                self.job["phase"]="verifying"
             user=await asyncio.wait_for(c.get_me(),20)
             if not user or not user.is_self or user.deleted:
                 self.registry.state(n,"reauth")
@@ -538,8 +636,10 @@ class Backend:
             self.pause(n,False)
             self.clients[n]=c
             success=True
-            if op!="restore":message="Đã kết nối Telegram. Phiên được lưu trên backend."
+            if op=="import":message="Đã nhập tệp phiên. Phiên được lưu trên backend."
+            elif op!="restore":message="Đã kết nối Telegram. Phiên được lưu trên backend."
         except asyncio.CancelledError:
+            cancelled=True
             message="Đã hủy thao tác."
             raise
         except Problem as exc:message=str(exc)
@@ -577,13 +677,22 @@ class Backend:
             if not success and c:
                 if new and path.is_file():
                     if authorized or uncertain:
-                        with self.db:self.db.execute("INSERT OR IGNORE INTO accounts VALUES(?, '', '', 'unknown', 0)",(n,))
+                        with self.db:self.db.execute("INSERT OR IGNORE INTO accounts(slot,name,username,state,checked)"
+                                         " VALUES(?, '', '', 'unknown', 0)",(n,))
                     else:
                         # Only a new incomplete login owns this path. Existing profiles are never erased.
                         for suffix in ("","-journal","-wal","-shm"):
                             with suppress(OSError):Path(str(path)+suffix).unlink(missing_ok=True)
                 with self.db:self.db.execute("UPDATE accounts SET state='unknown' WHERE slot=? AND state='live'",(n,))
-            if op=="login":
+            if imported and not success:
+                if cancelled:
+                    # The user aborted: nothing was saved, so leave no trace of the file.
+                    self._wipe(path)
+                    self.registry.remove(n)
+                else:
+                    # Keep the file so a fresh copy can be retried, and flag the row.
+                    self.registry.state(n,"reauth")
+            if op in ("login","import"):
                 self.job=self.prompt=self.answer=None
             if message:self.notice=f"Phiên {n:02d} · {message}"
             self.tasks.pop(n,None)

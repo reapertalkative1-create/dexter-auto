@@ -15,6 +15,7 @@ from invite_client import InviteClient, explain
 from agent import DEFAULT_URL, measure
 
 PORT=18769
+IMPORT_BODY = 1200 * 1024
 WEB_ORIGIN=DEFAULT_URL
 
 def dashboard_url(key):
@@ -176,6 +177,7 @@ class Controller:
             n=data.get("slot",0)
             if type(n)!=int or not 0<=n<=MAX_SLOTS:raise ValueError()
             self.backend.start("login",n,data.get("method"))
+        elif path=="/import":await self.backend.import_session(data)
         elif path=="/answer":self.backend.reply(data)
         elif path=="/bulk":
             if data.get("op")=="forget":
@@ -208,7 +210,7 @@ class Controller:
                 if name in headers:raise ValueError()
                 headers[name]=value.strip()
             length=int(headers.get("content-length","0"))
-            if "transfer-encoding" in headers or not 0<=length<=4096:raise ValueError()
+            if "transfer-encoding" in headers or not 0<=length<=IMPORT_BODY:raise ValueError()
             body=await asyncio.wait_for(reader.readexactly(length),4)
             code,payload,cors=await self.dispatch(verb,path,headers,body)
         except Problem as e:code,payload,cors=409,{"error":str(e)},""
