@@ -255,6 +255,13 @@ class Local(unittest.IsolatedAsyncioTestCase):
         code,view=await self.request("/import",body)
         self.assertEqual(code,409)
         self.assertIn("200",view["error"])
+    async def test_import_total_is_capped_at_1000(self):
+        await self.config()
+        # A client that declares more than the per-run ceiling is clamped, never trusted.
+        body={"files":[{"name":"a.session","content":"bm90"}],"first":True,"total":50000,"more":True}
+        view=(await self.request("/import",body))[1]
+        self.assertEqual(view["total"],1000)
+        self.assertEqual(self.b.snapshot()["imports"]["total"],1000)
     async def test_import_cancel_stops_and_reports(self):
         await self.config()
         await self.post("/import",{"files":[{"name":"a.session","content":session_b64(4)}],

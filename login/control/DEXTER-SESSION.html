@@ -129,7 +129,7 @@ dialog{max-height:min(92dvh,660px)}
 <div class="body">
 <form id="importForm">
 <label><span>Tệp phiên (chọn được nhiều tệp)</span><input id="importFile" type="file" accept=".session,.txt" multiple required></label>
-<p class="sub">Chọn một hoặc nhiều tệp <b>.session</b> của DEXTER hoặc Telethon, tối đa 50000 tệp mỗi lượt. Tệp nào lỗi vẫn hiện trong danh sách kèm lý do; các tệp còn lại vẫn được nhập. Tài khoản vẫn đăng nhập bình thường trên điện thoại.</p>
+<p class="sub">Chọn một hoặc nhiều tệp <b>.session</b> của DEXTER hoặc Telethon, tối đa 1000 tệp mỗi lượt. Tệp nào lỗi vẫn hiện trong danh sách kèm lý do; các tệp còn lại vẫn được nhập. Tài khoản vẫn đăng nhập bình thường trên điện thoại.</p>
 <div class="bar"><button class="primary" id="importGo">Nhập và đăng nhập</button><button id="importStop" type="button" hidden>Dừng nhập</button></div>
 </form>
 <p id="importError" role="alert"></p>
@@ -446,7 +446,7 @@ const row=(name,cls,note)=>{
  return li;
 };
 let localImport=null;
-const importChunk=200,importShow=500;
+const importChunk=200,importShow=500,importMax=1000;
 function drawImportResults(){
  const box=$("importResults"),list=$("importList"),state=localImport||data?.imports;
  while(list.firstChild)list.removeChild(list.firstChild);
@@ -462,7 +462,10 @@ function drawImportResults(){
 }
 $("importSession").onclick=openImport;
 $("importClose").onclick=()=>$("importModal").close();
-$("importFile").onchange=()=>{$("importError").textContent=""};
+$("importFile").onchange=()=>{
+ const n=($("importFile").files||[]).length;
+ $("importError").textContent=n>importMax?("Mỗi lượt nhập tối đa "+importMax+" tệp. Bạn đang chọn "+n+" tệp."):"";
+};
 let importRun=null;
 function importBusy(on){$("importStop").hidden=!on;$("importGo").disabled=on;$("importClose").disabled=on}
 function importText(bytes){
@@ -481,6 +484,10 @@ $("importForm").onsubmit=async e=>{
  if(importRun)return;
  const picked=[...($("importFile").files||[])];
  if(!picked.length)return;
+ if(picked.length>importMax){
+  $("importError").textContent="Mỗi lượt nhập tối đa "+importMax+" tệp. Bạn đang chọn "+picked.length+" tệp.";
+  return;
+ }
  const files=[],rejected=[];
  for(const file of picked){
   if(!/\.session$|\.txt$/i.test(file.name)){rejected.push({name:file.name,error:"Không phải tệp .session."});continue}
@@ -498,7 +505,7 @@ $("importForm").onsubmit=async e=>{
  try{
   for(let i=0;i<run.files.length&&!run.stopped;i+=importChunk){
    const part=[];
-   // Encode one chunk at a time: a 50000-file selection never sits in memory as base64.
+   // Encode one chunk at a time: a 1000-file selection never sits in memory as base64.
    for(const file of run.files.slice(i,i+importChunk))
     part.push({name:file.name,content:importText(new Uint8Array(await file.arrayBuffer()))});
    const more=i+part.length<run.files.length;

@@ -65,6 +65,7 @@ assert($("tgModal").open&&!$("methods").hidden);
 assert(/id="importSession"[^>]*>Nhập tệp phiên</.test(markup));
 assert(/id="importFile"[^>]*multiple/.test(markup));
 for(const id of ["importResults","importSummary","importList"])assert(id in ids,id);
+assert(/id="importStop"/.test(markup)&&/tối đa 1000 tệp mỗi lượt/.test(markup),"import ceiling shown");
 assert(!$("importModal").open);
 $("importSession").onclick();
 assert($("importModal").open&&!$("importForm").hidden);

@@ -13,7 +13,7 @@ BULK_LIMIT = 200
 BULK_WORKERS = 4
 MAX_LABEL = 24
 MAX_IMPORT = 1024 * 1024
-IMPORT_LIMIT = 50000
+IMPORT_LIMIT = 1000
 IMPORT_BATCH = 200
 IMPORT_REPORT = 500
 SESSION_MAGIC = b"SQLite format 3\x00"
@@ -488,6 +488,8 @@ class Backend:
             raise Problem("Hãy chọn ít nhất một tệp phiên.")
         if len(batch)>IMPORT_BATCH:
             raise Problem(f"Mỗi lần gửi tối đa {IMPORT_BATCH} tệp.")
+        if len(batch)>IMPORT_LIMIT:
+            raise Problem(f"Mỗi lượt nhập tối đa {IMPORT_LIMIT} tệp.")
         first=data.get("first") is True or not self.imports
         if first:
             if self.imports and self.imports["running"]:
@@ -497,7 +499,8 @@ class Backend:
             if not self.credentials(0):
                 raise Problem("Nhập API ID và API Hash trong Cài đặt → API Telegram.")
             total=data.get("total")
-            total=total if type(total)==int and 0<total<=IMPORT_LIMIT else len(batch)
+            total=min(total,IMPORT_LIMIT) if type(total)==int and total>0 else len(batch)
+            total=max(total,len(batch))
             self.imports={"running":True,"total":total,"done":0,"ok":0,"failed":0,"items":[]}
         elif not self.imports or not self.imports["running"]:
             raise Problem("Lượt nhập đã kết thúc. Chọn tệp lại để nhập tiếp.")
