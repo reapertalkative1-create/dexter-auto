@@ -1,8 +1,8 @@
-# DEXTER — Full administration distribution
-- `source/`: complete tracked source of this online administration project, including Worker, tests, Windows and Ubuntu connection agents, deployment configuration.
-- `windows/DEXTER.exe`: unsigned Windows x64 connection and telemetry client. It is not the original Telegram application or an execution service.
-- Ubuntu: run `bash START-CONNECT.sh` from source with Python 3.10+ and the dependencies in that script.
-- Worker: deploy `source` with `npx wrangler@4 deploy` in your authorized Cloudflare account.
-- Web: pair each machine, then select it in Quản lý Session and load administrative data. Manage aliases and manual tasks, export/restore JSON. Backups exclude connection tokens. Delete a device to revoke it and remove its administrative records.
-- The connection is outbound HTTPS only. No remote commands, account credentials or automated Telegram sending. No permanent session after stopping the process; active connections renew automatically. Browser stores per-device viewing capabilities; do not use a shared browser.
-- Tests cover source logic and an offline EXE smoke test; they do not certify deployment or live machine connectivity.
+# DEXTER
+
+Mở DEXTER.exe để kết nối web và quản lý tài khoản Telegram trong cùng cửa sổ. Bản Windows chỉ có một tệp chạy. Dữ liệu đăng nhập nằm trong thư mục người dùng đã có. Không cần di chuyển phiên.
+
+- Hướng dẫn Windows trong docs/WINDOWS-EXE.md.
+- Đăng nhập và lưu phiên trong docs/SESSION.md.
+- Cài đặt Ubuntu, kết nối và triển khai web trong docs/DEPLOY.md.
+- Báo cáo kiểm thử đi kèm gói phát hành sử dụng dữ liệu mẫu. Không chứa mã ghép nối, OTP hoặc phiên tài khoản thật.

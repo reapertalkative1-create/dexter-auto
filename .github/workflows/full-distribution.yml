@@ -5,6 +5,8 @@ on:
     paths:
       - 'cloudflare/**'
       - 'monitor/**'
+      - 'login/**'
+      - 'scripts/local-manager.mjs'
       - 'scripts/**'
       - 'docs/**'
       - 'START-CONNECT.sh'
@@ -37,7 +39,7 @@ jobs:
           $p = Start-Process -FilePath "$PWD/dist/DEXTER.exe" -ArgumentList "--self-test" -PassThru
           if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "Smoke test timeout" }
           if ($p.ExitCode -ne 0) { throw "Smoke test failed" }
-      - name: Package tracked source and Windows Connect
+      - name: Package tracked source and DEXTER desktop
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force bundle/source,bundle/windows | Out-Null
@@ -50,6 +52,9 @@ jobs:
           Get-ChildItem bundle/windows/*.exe | Get-FileHash -Algorithm SHA256 | ForEach-Object {
             "{0}  {1}" -f $_.Hash.ToLowerInvariant(), (Split-Path $_.Path -Leaf)
           } | Set-Content -Encoding ascii bundle/windows/SHA256.txt
+      - if: failure()
+        shell: pwsh
+        run: if (Test-Path desktop-smoke.log) { Get-Content desktop-smoke.log }
       - uses: actions/upload-artifact@v4
         with:
           name: DEXTER-ADMIN-FULL

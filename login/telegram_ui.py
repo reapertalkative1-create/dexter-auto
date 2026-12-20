@@ -169,7 +169,7 @@ async def authorize_phone(client, title):
 async def confirm_desktop(method):
     """Confirm on this computer without blocking the loopback server."""
     view = tk.Toplevel()
-    view.title("DEXTER Login · Xác nhận")
+    view.title("DEXTER · Xác nhận")
     view.resizable(False,False)
     mode = "quét mã QR" if method == "qr" else "nhập số điện thoại"
     tk.Label(view,text="Bạn vừa chọn "+mode+" trên DEXTER?",font=("Segoe UI",11,"bold"),

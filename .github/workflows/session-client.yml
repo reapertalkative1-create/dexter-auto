@@ -1,9 +1,9 @@
-name: DEXTER Telegram desktop
+name: DEXTER desktop integration tests
 on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['login/**', '.github/workflows/session-client.yml', 'scripts/local-manager.mjs']
+    paths: ['login/**', 'monitor/**', '.github/workflows/session-client.yml', 'scripts/local-manager.mjs']
 permissions:
   contents: read
 jobs:
@@ -14,16 +14,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install -r login/requirements.txt pyinstaller
+      - run: python -m pip install -r login/requirements.txt
       - run: node scripts/local-manager.mjs
       - run: python -m unittest discover -s login -v
-      - run: python -m PyInstaller --onefile --noconsole --name DexterLogin --paths monitor --hidden-import vault --hidden-import telegram_ui --hidden-import server --hidden-import backend --add-data "login/DEXTER-SESSION.html:." --paths login --collect-all telethon --collect-all qrcode login/launcher.py
-      - run: |
-          Start-Process -FilePath dist/DexterLogin.exe -ArgumentList "--install" -Wait
-          if (!(Test-Path "$env:LOCALAPPDATA/DexterLogin/DexterLogin.exe")) { throw "Install failed" }
-          if (!(Test-Path "HKCU:/Software/Classes/dexter-login/shell/open/command")) { throw "Protocol missing" }
-          (Get-FileHash dist/DexterLogin.exe).Hash
-      - uses: actions/upload-artifact@v4
-        with:
-          name: DEXTER-Telegram-Client
-          path: dist/DexterLogin.exe

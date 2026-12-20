@@ -18,7 +18,7 @@ async def main():
         await asyncio.sleep(2)
         self.busy=False
         self.note="TEST LOGIN CANCELLED"
-    with tempfile.TemporaryDirectory() as d,patch("server.tk.Tk"),patch("server.tk.Label"),patch("server.tk.Button"),patch("server.webbrowser.open",side_effect=lambda *_:print("READY",flush=True)),patch("server.Backend.command",fake_command),patch("telegram_ui.confirm_desktop",accept):
-        await server.serve(Path(d))
+    with tempfile.TemporaryDirectory() as d,patch("server.tk.Tk"),patch("server.desktop_window"),patch("server.Backend.command",fake_command),patch("telegram_ui.confirm_desktop",accept):
+        await server.serve(Path(d),ready=lambda *_:print("READY",flush=True))
 
 asyncio.run(main())

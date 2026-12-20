@@ -41,7 +41,12 @@ def desktop_request(verb, path, headers, backend, logins):
     return 200, {"phase":logins.phase(status[1])}, cors
 
 
-async def serve(home, start_login=False, login_id="", method="qr"):
+def desktop_window(root,login,open_accounts):
+    from invite_gui import App
+    return App(root,PORT,login,open_accounts)
+
+
+async def serve(home, start_login=False, login_id="", method="qr", *, ready=None):
     from tkinter import messagebox
     key=secrets.token_hex(32)
     host=f"127.0.0.1:{PORT}"
@@ -117,15 +122,11 @@ async def serve(home, start_login=False, login_id="", method="qr"):
             elif time.time()-marker.stat().st_mtime<15:
                 webbrowser.open(origin)
                 return
-        messagebox.showinfo("DEXTER","Cổng 18769 đang bận. Hãy đóng DEXTER cũ và chạy lại MO-SESSION.cmd.")
+        messagebox.showinfo("DEXTER","Cổng 18769 đang bận. Hãy đóng DEXTER cũ và mở lại DEXTER.")
         return
     backend=Backend(home/"telegram")
     logins=LoginJobs(backend)
     root=tk.Tk()
-    root.title("DEXTER Login · Telegram")
-    root.configure(bg="#191916",padx=24,pady=24)
-    tk.Label(root,text="DEXTER   /   TELEGRAM",fg="#e49c75",bg="#191916",font=("Consolas",15,"bold")).pack(anchor="w")
-    tk.Label(root,text="Backend đang chạy · Có thể đóng tab trình duyệt",bg="#191916",fg="#f3efe8",pady=14).pack()
     def launch_native(mode):
         if backend.busy or logins.tasks:
             for window in root.winfo_children():
@@ -135,12 +136,7 @@ async def serve(home, start_login=False, login_id="", method="qr"):
             return
         open_card(secrets.token_hex(16),mode)
 
-    for caption,mode in (("Quét mã QR","qr"),("Nhập số điện thoại","phone")):
-        tk.Button(root,text=caption,bg="#e49c75",fg="#191916",
-                  command=lambda m=mode:launch_native(m)).pack(fill="x",pady=4)
-    progress=tk.Label(root,text="",wraplength=380,bg="#191916",fg="#f3efe8")
-    progress.pack(pady=6)
-    tk.Button(root,text="Mở danh sách tài khoản",bg="#e49c75",fg="#191916",command=lambda:webbrowser.open(origin)).pack(fill="x")
+    app=desktop_window(root,launch_native,lambda:webbrowser.open(origin))
     closing=False
     def close():
         nonlocal closing
@@ -153,7 +149,6 @@ async def serve(home, start_login=False, login_id="", method="qr"):
     instance=secrets.token_hex(16).encode()
     pulse.write_bytes(instance)
     signal.unlink(missing_ok=True)
-    webbrowser.open(origin)
     def open_card(tag,mode="qr"):
         if not tag:
             submit()
@@ -162,7 +157,9 @@ async def serve(home, start_login=False, login_id="", method="qr"):
     if start_login:
         open_card(login_id,method)
     try:
+        if ready:ready(origin,app)
         last=0
+        refresh_at=0
         while not closing:
             now=asyncio.get_running_loop().time()
             if now-last>5:
@@ -177,11 +174,14 @@ async def serve(home, start_login=False, login_id="", method="qr"):
                     if request_file.read_bytes()==instance:
                         open_card(m[1],m[2] or "qr")
                     request_file.unlink(missing_ok=True)
-            current = next(iter(logins.views.values()),None)
-            progress.configure(text=current.note if current else backend.note)
+            if now>=refresh_at:
+                current=next(iter(logins.views.values()),None)
+                app.update_telegram(current.note if current else backend.note,backend.snapshot()["accounts"])
+                refresh_at=now+.4
             root.update()
             await asyncio.sleep(.05)
     finally:
+        app.stop()
         pulse.unlink(missing_ok=True)
         server.close()
         await server.wait_closed()

@@ -1,8 +1,9 @@
 @echo off
 cd /d "%~dp0"
-if not exist "DexterLogin.exe" if not exist "login\DEXTER-SESSION.html" node scripts\local-manager.mjs
-if exist "DexterLogin.exe" (
- start /wait "" "DexterLogin.exe" --install
+if not exist "DEXTER.exe" node scripts\local-manager.mjs
+if errorlevel 1 goto fail
+if exist "DEXTER.exe" (
+ start /wait "" "DEXTER.exe" --install
  exit /b
 )
 set "V=%LOCALAPPDATA%\DexterLogin\venv"

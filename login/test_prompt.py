@@ -40,10 +40,14 @@ class WindowTest(unittest.IsolatedAsyncioTestCase):
         from pathlib import Path
         from unittest.mock import patch
         import server
+        import sys
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"monitor"))
+        self.addCleanup(sys.path.pop,0)
 
         # Drive the real desktop window until the API setup opens. No Telegram traffic.
         with tempfile.TemporaryDirectory() as d,patch("server.webbrowser.open"),patch("tkinter.messagebox.askyesno",return_value=True):
-            task=asyncio.create_task(server.serve(Path(d)))
+            windows=[]
+            task=asyncio.create_task(server.serve(Path(d),ready=lambda _,app:windows.append(app)))
 
             async def wait_widget(find):
                 for _ in range(100):
@@ -56,17 +60,40 @@ class WindowTest(unittest.IsolatedAsyncioTestCase):
                         return widget
                 self.fail("Window or control missing")
 
-            root=await wait_widget(lambda:tk._default_root)
+            app=await wait_widget(lambda: windows and windows[0])
+            root=app.root
             def popups():
                 return [w for w in root.winfo_children() if isinstance(w,tk.Toplevel)]
             try:
+                calls=[]
+                def fake_server(path,data,token=""):
+                    calls.append((path,data))
+                    if path=="claim":
+                        return {"id":"b"*64,"agent_token":"c"*64}
+                    return {}
+                app.client.request=fake_server
+                app.client.share_accounts=False
+                app.client.profile_directory=""
+                app.entry.insert(0,"a"*32)
+                app.button.invoke()
+                await wait_widget(lambda:app.connected and not app.busy)
+                self.assertTrue(calls[-1][1]["online"])
+                self.assertNotIn("accounts",calls[-1][1])
+                self.assertEqual(app.entry.get(),"")
+                self.assertEqual(sum(isinstance(w,tk.Tk) for w in [root,*root.winfo_children()]),1)
                 for label,tag in [("Quét mã QR","QR"),("Nhập số điện thoại","Số điện thoại")]:
-                    direct=next(w for w in root.winfo_children() if isinstance(w,tk.Button) and w.cget("text")==label)
+                    direct=next(w for w in app.methods.values() if w.cget("text")==label)
                     direct.invoke()
                     win=(await wait_widget(popups))[0]
                     self.assertIn(tag,win.title())
                     win.destroy()
                     await asyncio.sleep(.3)
+                    self.assertTrue(app.connected)
+                app.button.invoke()
+                self.assertFalse(app.connected)
+                self.assertTrue(root.winfo_exists())
+                app.accounts.invoke()
+                server.webbrowser.open.assert_called_once_with("http://127.0.0.1:18769")
             finally:
                 if not task.done():
                     root.tk.call(root.protocol("WM_DELETE_WINDOW"))

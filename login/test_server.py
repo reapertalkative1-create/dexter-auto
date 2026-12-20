@@ -18,9 +18,9 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
             result=(await reader.read()).decode()
             writer.close()
             return result
-        with tempfile.TemporaryDirectory() as d,patch("server.tk.Tk") as tk,patch("server.tk.Label"),patch("server.tk.Button"),patch("server.webbrowser.open",side_effect=start),patch("tkinter.messagebox.askyesno",return_value=True):
+        with tempfile.TemporaryDirectory() as d,patch("server.tk.Tk") as tk,patch("server.desktop_window"),patch("tkinter.messagebox.askyesno",return_value=True):
             tk.return_value.protocol.side_effect=close
-            task=asyncio.create_task(server.serve(Path(d)))
+            task=asyncio.create_task(server.serve(Path(d),ready=start))
             try:
                 for i in range(100):
                     if hasattr(self,"address"):break

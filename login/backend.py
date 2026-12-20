@@ -241,7 +241,7 @@ class LoginJobs:
                 view.confirming=False
             await view.command("add",view.reserved)
         except Exception:
-            view.note="Không mở được cửa sổ đăng nhập. Mở lại DEXTER Login."
+            view.note="Không mở được cửa sổ đăng nhập. Mở lại DEXTER."
         finally:
             n=view.reserved
             self.tasks.pop(identity,None)

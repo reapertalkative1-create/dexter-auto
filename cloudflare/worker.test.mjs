@@ -59,13 +59,14 @@ test('dashboard limits desktop connections to the login bridge and never redirec
  assert.equal((await handle(req('/api/pair/windows/status'),{})).status,503);
 });
 
-test('distinct downloads for login and monitoring with workflow fallback',async()=>{
+test('both desktop entry points download the same DEXTER application',async()=>{
  const page=await(await handle(req('/'),{})).text();
- assert.match(page,/Tải DEXTER Connect/);
- assert.ok(page.includes('https://github.com/reapertalkative1-create/dexter-auto/actions/runs/49795174741/artifacts/16997477560'));
- assert.ok(page.includes('https://github.com/reapertalkative1-create/dexter-auto/actions/workflows/windows-exe.yml'));
- assert.match(page,/id="tgDownload" href="https:\/\/github.com\/reapertalkative1-create\/dexter-auto\/actions\/runs\/\d+\/artifacts\/\d+"/);
- assert.match(page,/session-client.yml/);
+ const link=id=>page.split(id+' href="')[1].split('"')[0];
+ const download=link('backend-download-button"');
+ assert.equal(download,link('id="tgDownload"'));
+ assert.ok(download.startsWith("https://github.com/reapertalkative1-create/dexter-auto/actions/"));
+ assert.equal(page.split("Tải DEXTER cho Windows").length-1,2);
+ assert.doesNotMatch(page,/DEXTER Connect|DEXTER Login|DexterLogin\.exe|session-client\.yml/);
 });
 
 test('dashboard connection labels depend on real heartbeat, not on local service port',async()=>{
@@ -107,5 +108,6 @@ test('account list replaces browser slots and device summary',async()=>{
  for(const id of ['teleLogin','accounts','accountFilter','accountSearch'])assert.ok(page.includes('id="'+id+'"'));
  assert.doesNotMatch(page,/adminTaskForm|adminProfileForm|webSessions|profileSummary|teleStats|Telegram Web/);
  assert.doesNotMatch(js,/dexter-login:\/\/open|dexter.local.manager/);
- assert.match(js,/dexter-login:\/\/manager/);
+ assert.doesNotMatch(js,/dexter-login:/);
+ assert.ok(js.includes('byId("tgLaunch").onclick=()=>chooseLogin(method)'));
 });

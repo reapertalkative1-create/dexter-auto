@@ -36,10 +36,10 @@ def post(base, mode, action, auth, data=None):
         return json.loads(res.read(8192))
 
 
-def measure():
+def measure(port=8765):
     start = time.monotonic()
     try:
-        with socket.create_connection(("127.0.0.1", 8765), timeout=1):
+        with socket.create_connection(("127.0.0.1", port), timeout=1):
             online = True
             latency = round((time.monotonic() - start) * 1000, 1)
     except OSError:

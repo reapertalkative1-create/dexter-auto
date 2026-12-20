@@ -42,7 +42,7 @@ try {
   const accepted=await sent;
   assert.equal(accepted.status(),202);
   assert.deepEqual(await accepted.json(),{phase:"confirm"});
-  await web.locator("#tgStatus").filter({hasText:"Tiếp tục trong DEXTER Login"}).waitFor();
+  await web.locator("#tgStatus").filter({hasText:"Tiếp tục trong DEXTER"}).waitFor();
   assert.ok(await web.isDisabled("#tgQr")&&await web.isDisabled("#tgPhone"));
   const id=accepted.url().split("/").pop();
   const job=await p.evaluate(async id=>{
