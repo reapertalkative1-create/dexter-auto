@@ -13,7 +13,10 @@ on:
       - '.github/workflows/windows-exe.yml'
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
+concurrency:
+  group: windows-exe-release
+  cancel-in-progress: false
 jobs:
   windows-exe:
     runs-on: windows-latest
@@ -60,3 +63,15 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 30
+      - name: Publish DEXTER.exe to the rolling desktop-latest release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view desktop-latest *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create desktop-latest --target $env:GITHUB_SHA --title "DEXTER Windows (bản mới nhất)" --notes "Bản DEXTER.exe tự động cập nhật từ nhánh main. Tải trực tiếp: DEXTER.exe." --latest
+            if ($LASTEXITCODE -ne 0) { throw "Could not create desktop-latest release" }
+          }
+          gh release upload desktop-latest dist/DEXTER.exe dist/HUONG-DAN.md dist/SHA256.txt --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Could not upload desktop-latest assets" }

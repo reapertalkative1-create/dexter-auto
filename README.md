@@ -1,7 +1,7 @@
 # DEXTER · Điều khiển trên web
 
 1. Thoát bản cũ bằng nút Dừng backend hoặc đóng cửa sổ cũ. Giữ nguyên thư mục dữ liệu.
-2. Giải nén, chạy DEXTER.exe trên Windows x64. Backend chạy nền và mở https://dexter-auto.finnhr.workers.dev/#manager trong trình duyệt mặc định. Nếu trình duyệt hỏi, cho phép trang này kết nối với máy của bạn.
+2. Tải DEXTER.exe mới nhất tại https://github.com/reapertalkative1-create/dexter-auto/releases/download/desktop-latest/DEXTER.exe rồi chạy trên Windows x64. Backend chạy nền và mở https://dexter-auto.finnhr.workers.dev/#manager trong trình duyệt mặc định. Nếu trình duyệt hỏi, cho phép trang này kết nối với máy của bạn.
 3. Vào Cài đặt → API Telegram. Nhập API ID và API Hash một lần và chờ Đã lưu trên backend. Muốn thay API, chọn Thay đổi API → Lưu thay đổi. Tài khoản cũ có cấu hình riêng tiếp tục dùng cấu hình đó.
 4. Vào Quản lý Session → Đăng nhập Telegram. Quét QR hoặc nhập số điện thoại và xác minh. Chỉ dùng tài khoản của bạn.
 5. Đóng tab vẫn giữ phiên và kết nối. Mở lại trang trên cùng máy và trình duyệt. Nếu trình duyệt chặn bộ nhớ của khung nhúng hoặc backend đã khởi động lại, chạy DEXTER.exe một lần nữa. Nút Dừng backend ngắt kết nối và giữ phiên.

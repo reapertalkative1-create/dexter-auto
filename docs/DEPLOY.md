@@ -26,4 +26,4 @@ Chạy `bash START-CONNECT.sh --monitor` (hoặc `python3 monitor/invite_cli.py`
 
 Triển khai tại thư mục có `wrangler.jsonc` bằng `npx wrangler@4 deploy` trong tài khoản được cấp quyền. Giữ binding `INVITE_DEVICES` và lịch sử migration; migration `v3-remove-pair` xóa Durable Object pairing cũ. Trang https://dexter-auto.finnhr.workers.dev là tên miền được phép nhúng phần điều khiển. Không mở cổng nội bộ ra Internet.
 
-Bản Windows mới nhất nằm trong mục Artifacts của quy trình **Build DEXTER Windows EXE** trên GitHub Actions. Gói đầy đủ (mã nguồn và `DEXTER.exe`) nằm trong **DEXTER full administration package**. GitHub có thể yêu cầu đăng nhập.
+Bản Windows mới nhất luôn có tại https://github.com/reapertalkative1-create/dexter-auto/releases/download/desktop-latest/DEXTER.exe (release `desktop-latest`, tự cập nhật sau mỗi lần build thành công trên nhánh main). Mục Artifacts của quy trình **Build DEXTER Windows EXE** trên GitHub Actions giữ bản của từng lần chạy; gói đầy đủ (mã nguồn và `DEXTER.exe`) nằm trong **DEXTER full administration package**.
