@@ -176,6 +176,19 @@ class Local(unittest.IsolatedAsyncioTestCase):
         for secret in ("secret-test","00000","12025550199","b"*32,"sample-only"):
             self.assertNotIn(secret,str(result))
             self.assertFalse(any(secret.encode() in p.read_bytes() for p in self.home.rglob("*") if p.is_file() and p.name!="app.cfg"))
+    async def test_phone_errors_are_actionable(self):
+        class Denied(Fake):
+            async def send_code_request(self,phone):raise errors.ApiIdInvalidError(None)
+        await self.config()
+        self.b.factory=Denied
+        await self.post("/login",dict(method="phone"))
+        job=await self.phase("phone")
+        self.assertEqual((await self.request("/answer",dict(id=job["id"],nonce=job["prompt"]["nonce"],value="+0912345678")))[0],409)
+        self.assertIn("quốc tế",(await self.request("/answer",dict(id=job["id"],nonce=job["prompt"]["nonce"],value="0912")))[1]["error"])
+        await self.answer("phone","+84912345678")
+        await self.finish()
+        self.assertIn("API ID",self.b.notice)
+        self.assertIn("my.telegram.org",self.b.notice)
     async def test_cancel_and_lock(self):
         await self.config();await self.post("/login",{"method":"qr"})
         j=await self.phase("qr")

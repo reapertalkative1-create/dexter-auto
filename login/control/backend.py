@@ -389,7 +389,8 @@ class Backend:
         if not isinstance(value,str) or not value or len(value)>512:raise Problem("Hãy nhập giá trị hợp lệ.")
         if self.job["phase"]=="phone":
             value=re.sub(r"[ ()-]","",value.strip())
-            if not re.fullmatch(r"\+[1-9][0-9]{6,14}",value):raise Problem("Nhập số quốc tế, ví dụ +84…")
+            if not re.fullmatch(r"\+[1-9][0-9]{6,14}",value):
+                raise Problem("Số điện thoại phải ở dạng quốc tế, ví dụ +84912345678.")
         if self.job["phase"]=="code" and not re.fullmatch(r"[0-9]{3,12}",value):
             raise Problem("Mã Telegram chỉ gồm chữ số.")
         self.answer.set_result(value)
@@ -503,12 +504,21 @@ class Backend:
             message="Đã hủy thao tác."
             raise
         except Problem as exc:message=str(exc)
-        except errors.FloodWaitError as exc:message=f"Telegram yêu cầu đợi {exc.seconds} giây."
-        except errors.PhoneNumberInvalidError:message="Số điện thoại không hợp lệ."
+        except errors.FloodWaitError as exc:message=f"Telegram yêu cầu đợi {exc.seconds} giây. Hãy thử lại sau."
+        except errors.ApiIdInvalidError:message=("API ID và API Hash chưa đúng nên Telegram từ chối gửi mã. "
+                                                 "Vào my.telegram.org/apps lấy API ID/Hash của chính bạn rồi lưu lại.")
+        except errors.ApiIdPublishedFloodError:message="API này đã bị giới hạn công khai. Hãy tạo API riêng tại my.telegram.org/apps."
+        except errors.PhoneNumberInvalidError:message="Telegram không nhận số này. Kiểm tra mã quốc gia, ví dụ +84912345678."
+        except errors.PhoneNumberUnoccupiedError:message="Số này chưa được đăng ký Telegram. Tạo tài khoản trước rồi đăng nhập."
+        except errors.PhoneNumberBannedError:message="Số này đã bị Telegram khóa, không thể đăng nhập."
+        except errors.PhoneNumberFloodError:message="Số này đã yêu cầu mã quá nhiều lần. Chờ 24 giờ rồi thử lại."
+        except (errors.SendCodeUnavailableError,errors.FloodTestPhoneWaitError) as exc:
+            seconds=getattr(exc,"seconds",None)
+            message=f"Telegram tạm dừng gửi mã cho số này. Chờ {seconds} giây rồi thử lại." if seconds else "Telegram tạm dừng gửi mã cho số này. Hãy thử lại sau."
         except errors.PhoneCodeInvalidError:message="Mã xác nhận chưa đúng."
+        except errors.PhoneCodeEmptyError:message="Telegram không nhận tin nhắn. Hãy nhập lại số (hoặc dùng số) để gửi lại mã."
         except errors.PhoneCodeExpiredError:message="Mã đã hết hạn. Đăng nhập lại để nhận mã mới."
         except errors.PasswordHashInvalidError:message="Mật khẩu hai bước chưa đúng."
-        except errors.ApiIdInvalidError:message="Kiểm tra API ID và API Hash trong Cài đặt → API Telegram."
         except (errors.UnauthorizedError,errors.SessionRevokedError,errors.SessionExpiredError,errors.AuthKeyUnregisteredError):
             self.registry.state(n,"reauth")
             message="Phiên đã hết hiệu lực. Hãy đăng nhập lại."

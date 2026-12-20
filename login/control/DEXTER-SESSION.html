@@ -440,18 +440,43 @@ $("apiHash").oninput=$("apiId").oninput=()=>{
 $("apiForm").onsubmit=e=>{e.preventDefault();return saveApi()};
 for(const m of ["qr","phone"])$(m==="qr"?"tgQr":"tgPhone").onclick=()=>post("/login",{slot,method:m,request:requestId});
 function normalizePhone(value){
- const trimmed=value.trim();
- return trimmed&&!trimmed.startsWith("+")?"+"+trimmed:trimmed;
+ const cleaned=value.trim().replace(/[\s().-]/g,"");
+ if(!cleaned)return "";
+ if(cleaned.startsWith("+"))return "+"+cleaned.slice(1).replace(/\D/g,"");
+ if(cleaned.startsWith("00"))return "+"+cleaned.slice(2).replace(/\D/g,"");
+ return "+"+cleaned.replace(/\D/g,"");
+}
+function phoneProblem(phone){
+ if(!phone)return "Nhập số điện thoại kèm mã quốc gia.";
+ if(phone.startsWith("+0"))return "Số bắt đầu bằng 0 là số nội bộ. Bỏ số 0 và thêm mã quốc gia, ví dụ +84…";
+ if(!/^\+[1-9][0-9]{6,14}$/.test(phone))return "Số chưa hợp lệ. Ví dụ: +84912345678";
+ return "";
+}
+function setCaretToEnd(field){
+ try{
+  if(document.activeElement!==field)return;
+  field.setSelectionRange(field.value.length,field.value.length);
+ }catch{}
 }
 $("value").oninput=()=>{
  if(data?.login?.phase!=="phone")return;
  const phone=normalizePhone($("value").value);
- if(phone!==$("value").value)$("value").value=phone;
+ if(phone!==$("value").value){$("value").value=phone;setCaretToEnd($("value"))}
+ if($("error").textContent)$("error").textContent=phoneProblem(phone);
 };
 $("answerForm").onsubmit=e=>{
- e.preventDefault();if(!data.login?.prompt)return;
- let value=$("value").value;$("value").value="";
- if(data.login.phase==="phone")value=normalizePhone(value);
+ e.preventDefault();if(!data.login?.prompt||busy)return;
+ const phase=data.login.phase;
+ let value=$("value").value;
+ if(phase==="phone"){
+  value=normalizePhone(value);
+  const problem=phoneProblem(value);
+  if(problem){$("error").textContent=problem;$("value").focus();return}
+ }else if(phase==="code"){
+  value=value.trim();
+  if(!/^[0-9]{3,12}$/.test(value)){$("error").textContent="Mã Telegram chỉ gồm chữ số.";$("value").focus();return}
+ }else if(!value.trim()){$("error").textContent="Hãy nhập mật khẩu xác minh hai bước.";return}
+ $("value").value="";
  post("/answer",{id:activeId,nonce:data.login.prompt.nonce,value});
 };
 async function cancel(){if(busy)return;if(activeId)await post("/answer",{id:activeId,cancel:true});else{requestId=preferred="";closeLogin()}}

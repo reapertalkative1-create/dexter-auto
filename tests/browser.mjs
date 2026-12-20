@@ -75,6 +75,13 @@ try{
  await panel.locator('input[type="tel"]').waitFor({timeout:5000});
  await panel.locator("#value").pressSequentially("84912345678");
  assert.equal(await panel.locator("#value").inputValue(),"+84912345678");
+ await panel.locator("#value").fill("0912345678");
+ await panel.locator("#answerForm button").click();
+ await panel.locator("#error").filter({hasText:"mã quốc gia"}).waitFor({timeout:4000});
+ assert.equal(await panel.locator("#value").inputValue(),"+0912345678");
+ await panel.locator("#value").fill("");
+ await panel.locator("#value").pressSequentially("+84912345678");
+ assert.equal(await panel.locator("#error").textContent(),"");
  await panel.locator("#cancel").click();
  assert.equal(page.url(),origin+"/#manager");
  assert.equal(context.pages().length,1);
