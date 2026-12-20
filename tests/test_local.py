@@ -467,6 +467,23 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(opts.get("connection_retries"),2)
         await self.post("/answer",dict(id=job["id"],cancel=True))
         await self.finish()
+    async def test_held_session_does_not_receive_updates(self):
+        # Decrypting Telegram's update stream for a session that is only held
+        # open cost ~99% of a CPU core with 25 accounts. A check must therefore
+        # keep the client alive without subscribing it to updates.
+        await self.config()
+        (self.home/"telegram"/"slot-1.session").write_bytes(b"authorized")
+        with self.b.db:
+            self.b.db.execute("INSERT OR IGNORE INTO accounts(slot,name,state) VALUES(1,'','saved')")
+        await self.post("/check/1")
+        await self.finish()
+        self.assertTrue(self.b.clients[1].connected)
+        self.assertIs(self.b.clients[1].opts.get("receive_updates"),False)
+        # A QR login still needs updates, so that path must keep them on.
+        await self.post("/stop/1");await self.finish()
+        await self.post("/login",{"method":"qr"})
+        await self.phase("qr")
+        self.assertIs(Fake.opened[-1].opts.get("receive_updates"),True)
     async def test_migrate_error_is_explained(self):
         class Migrating(Fake):
             async def send_code_request(self,phone):raise errors.PhoneMigrateError(None,5)

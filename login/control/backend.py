@@ -55,6 +55,14 @@ class Registry:
         migrate = not (folder / "accounts.sqlite").exists()
         self.db = sqlite3.connect(folder / "accounts.sqlite")
         self.db.row_factory = sqlite3.Row
+        # WAL keeps readers from waiting on writers, and NORMAL avoids an fsync
+        # per commit. Bulk actions commit several times per account, so this is
+        # the single biggest speed win; a crash can only lose the last batch.
+        for pragma in ("PRAGMA journal_mode=WAL", "PRAGMA synchronous=NORMAL",
+                       "PRAGMA temp_store=MEMORY", "PRAGMA cache_size=-8000"):
+            with suppress(Exception):
+                self.db.execute(pragma)
+        self._slots = None
         self.db.execute("""CREATE TABLE IF NOT EXISTS accounts(
             slot INTEGER PRIMARY KEY, name TEXT, username TEXT, state TEXT, checked INTEGER,
             alias TEXT NOT NULL DEFAULT '', label TEXT NOT NULL DEFAULT '')""")
@@ -92,6 +100,14 @@ class Registry:
         self.proxy_table()
         self.db.execute("CREATE TABLE IF NOT EXISTS bindings(slot INTEGER PRIMARY KEY,"
                         " proxy INTEGER NOT NULL, since INTEGER NOT NULL DEFAULT 0)")
+        # The panel filters by state, health and label on every refresh, and the
+        # proxy pool looks rows up by state; without indexes these are full scans.
+        for statement in ("CREATE INDEX IF NOT EXISTS accounts_state ON accounts(state)",
+                          "CREATE INDEX IF NOT EXISTS accounts_health ON accounts(health)",
+                          "CREATE INDEX IF NOT EXISTS accounts_label ON accounts(label)",
+                          "CREATE INDEX IF NOT EXISTS proxies_state ON proxies(state)"):
+            with suppress(Exception):
+                self.db.execute(statement)
         self.db.commit()
 
     def rows(self):
@@ -172,7 +188,16 @@ class Registry:
         return counts
 
     def slots(self):
-        return {row[0] for row in self.db.execute("SELECT slot FROM accounts")}
+        """Every stored slot, memoised until the database is written.
+
+        sqlite3 exposes total_changes, which rises on any INSERT/UPDATE/DELETE,
+        so the cache cannot go stale even if a caller writes through a path this
+        method does not know about. A copy is returned: callers add to the set.
+        """
+        stamp = self.db.total_changes
+        if self._slots is None or self._slots[0] != stamp:
+            self._slots = (stamp, {row[0] for row in self.db.execute("SELECT slot FROM accounts")})
+        return set(self._slots[1])
 
 
     def keyed(self):
@@ -1622,10 +1647,21 @@ class Backend:
                 self.registry.state(n,"reauth")
                 raise Problem("Thiếu tệp phiên. Đăng nhập lại trên web.")
             c=self.clients.pop(n,None)
+            # A held session only exists to show "live" and to keep the login
+            # warm. Telegram would otherwise stream every update of that account
+            # into it, and decrypting that stream costs about 2% of a CPU core
+            # per account: 25 idle sessions measured 99% busy. Logging in still
+            # needs updates (QR confirmation arrives as one), so only other
+            # operations switch them off.
+            wants_updates = op=="login"
+            if c and wants_updates and getattr(c,"_no_updates",False):
+                await self.disconnect(n)
+                c=None
             if not c:
                 args=(str(path),*self.credentials(n))
                 options=dict(connection_retries=2,request_retries=1,
                              flood_sleep_threshold=0,raise_last_call_error=True,
+                             receive_updates=wants_updates,
                              device_model="DEXTER Backend")
                 # A working proxy is chosen and opened before Telegram is touched,
                 # so a dead proxy is reported by name instead of a silent timeout.
