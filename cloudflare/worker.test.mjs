@@ -64,7 +64,9 @@ test('both desktop entry points download the same DEXTER application',async()=>{
  const link=id=>page.split(id+' href="')[1].split('"')[0];
  const download=link('backend-download-button"');
  assert.equal(download,link('id="tgDownload"'));
- assert.ok(download.startsWith("https://github.com/reapertalkative1-create/dexter-auto/actions/"));
+ assert.ok(download.startsWith("https://github.com/reapertalkative1-create/dexter-auto/actions/runs/"));
+ assert.match(download,/\/artifacts\/\d+$/);
+ assert.ok(page.includes("actions/workflows/windows-exe.yml"));
  assert.equal(page.split("Tải DEXTER cho Windows").length-1,2);
  assert.doesNotMatch(page,/DEXTER Connect|DEXTER Login|DexterLogin\.exe|session-client\.yml/);
 });

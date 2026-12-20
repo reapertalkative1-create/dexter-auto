@@ -1,6 +1,10 @@
 @echo off
 setlocal
 cd /d "%~dp0"
+if exist "..\BAT-DAU.txt" if exist "..\DEXTER.exe" (
+ start "" "%~dp0..\DEXTER.exe"
+ exit /b 0
+)
 for %%F in ("DEXTER.exe" "..\windows\DEXTER.exe") do (
  if exist "%%~F" (
   start "" "%%~fF"
