@@ -15,7 +15,7 @@ from invite_client import InviteClient, explain
 from agent import DEFAULT_URL, measure
 
 PORT=18769
-IMPORT_BODY = 1200 * 1024
+IMPORT_BODY = 16 * 1024 * 1024
 WEB_ORIGIN=DEFAULT_URL
 
 def dashboard_url(key):
@@ -172,12 +172,15 @@ class Controller:
         data=json.loads(body)
         if not isinstance(data,dict):raise ValueError()
         m=re.fullmatch(r"/(check|stop|forget)/([1-9][0-9]{0,4})",path)
+        reply=None
         if path=="/configure":self.backend.configure(data)
         elif path=="/login":
             n=data.get("slot",0)
             if type(n)!=int or not 0<=n<=MAX_SLOTS:raise ValueError()
             self.backend.start("login",n,data.get("method"))
-        elif path=="/import":await self.backend.import_session(data)
+        elif path=="/import":
+            if "files" in data:reply={"ok":True,"items":await self.backend.import_many(data)}
+            else:await self.backend.import_session(data)
         elif path=="/answer":self.backend.reply(data)
         elif path=="/bulk":
             if data.get("op")=="forget":
@@ -195,7 +198,7 @@ class Controller:
             if self.backend.job or self.backend.tasks:raise Problem("Chờ thao tác hoàn tất hoặc hủy đăng nhập trước khi dừng.")
             asyncio.get_running_loop().call_later(.2,self.exit.set)
         else:return 404,{},""
-        return 202,{"ok":True},""
+        return 202,reply or {"ok":True},""
 
     async def handle(self,reader,writer):
         try:

@@ -13,6 +13,7 @@ BULK_LIMIT = 200
 BULK_WORKERS = 4
 MAX_LABEL = 24
 MAX_IMPORT = 1024 * 1024
+IMPORT_LIMIT = 100
 SESSION_MAGIC = b"SQLite format 3\x00"
 
 class Registry:
@@ -233,6 +234,7 @@ class Backend:
         self.prompt=None
         self.answer=None
         self.bulk=None
+        self.imports=None
         self.bulk_task=None
         self.config=read_config(folder/"app.cfg")
         self.private={}
@@ -280,6 +282,7 @@ class Backend:
                 "total": total, "stored": sum(counts.values()), "offset": offset, "limit": limit,
                 "counts": counts, "max_slots": MAX_SLOTS, "bulk_limit": BULK_LIMIT,
                 "labels": self.registry.labels(),
+                "imports": self.imports,
                 "bulk": self.bulk_status(),
                 "login": self.job and {**self.job, "prompt": self.prompt}}
 
@@ -452,6 +455,62 @@ class Backend:
                 continue
             return n
         return 0
+
+    async def import_many(self,data):
+        """Import several session files one by one. A bad file is reported and skipped,
+        so the rest still land in the list."""
+        files=data.get("files")
+        if not isinstance(files,list) or not files:
+            raise Problem("Hãy chọn ít nhất một tệp phiên.")
+        if len(files)>IMPORT_LIMIT:
+            raise Problem(f"Mỗi lượt nhập tối đa {IMPORT_LIMIT} tệp.")
+        if self.imports and self.imports["running"]:
+            raise Problem("Đang nhập phiên khác. Vui lòng chờ.")
+        if self.job:
+            raise Problem("Đã có một lượt đăng nhập. Hoàn tất hoặc hủy để tiếp tục.")
+        if not self.credentials(0):
+            raise Problem("Nhập API ID và API Hash trong Cài đặt → API Telegram.")
+        self.imports={"running":True,"total":len(files),"done":0,"ok":0,"failed":0,"items":[]}
+        results=[]
+        for item in files:
+            name=str((item or {}).get("name",""))[:120]
+            try:
+                if not isinstance(item,dict):
+                    raise Problem("Tệp không hợp lệ.")
+                n=await self.import_session(item)
+            except Problem as exc:
+                self.imports["done"]+=1
+                self.imports["failed"]+=1
+                self.imports["items"].append({"name":name,"error":str(exc)})
+                results.append({"name":name,"error":str(exc)})
+                continue
+            except Exception:
+                self.imports["done"]+=1
+                self.imports["failed"]+=1
+                self.imports["items"].append({"name":name,"error":"Không đọc được tệp phiên này."})
+                results.append({"name":name,"error":"Không đọc được tệp phiên này."})
+                continue
+            with suppress(Exception):
+                task=self.tasks.get(n)
+                if task:
+                    await asyncio.wait_for(asyncio.shield(task),120)
+            self.imports["done"]+=1
+            if n in self.clients:
+                self.imports["ok"]+=1
+                self.imports["items"].append({"name":name,"slot":n})
+                results.append({"name":name,"slot":n})
+            else:
+                reason=self.notice.split(" · ",1)[-1] or "Không đăng nhập được bằng tệp này."
+                self.imports["failed"]+=1
+                self.imports["items"].append({"name":name,"error":reason})
+                results.append({"name":name,"error":reason})
+        self.imports["running"]=False
+        good=sum(1 for r in results if "slot" in r)
+        bad=len(results)-good
+        self.notice=(f"Đã nhập {good} tệp phiên." if not bad else
+                     f"Đã nhập {good} tệp phiên, {bad} tệp lỗi.")
+        # Always return every file, failed ones included, so the panel can list them.
+        return results
 
     async def import_session(self,data):
         # SQLite lives on the event loop thread, so only the file work moves to a worker.
@@ -694,6 +753,13 @@ class Backend:
                     self.registry.state(n,"reauth")
             if op in ("login","import"):
                 self.job=self.prompt=self.answer=None
+            if imported and not success and self.imports and self.imports["running"]:
+                for item in self.imports["items"]:
+                    if item.get("slot")==n and "error" not in item:
+                        item["error"]=message or "Không đăng nhập được bằng tệp này."
+                        self.imports["ok"]=max(0,self.imports["ok"]-1)
+                        self.imports["failed"]+=1
+                        break
             if message:self.notice=f"Phiên {n:02d} · {message}"
             self.tasks.pop(n,None)
 

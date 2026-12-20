@@ -8,7 +8,12 @@
 :root[data-theme=light]{color-scheme:light;--bg:#f6f3ed;--card:#fffefa;--base:#f8f6f2;--fg:#282621;--sub:#676157;--line:#dfd9ce;--tone:#a54823;--ink:white;--ok:#267446;--warn:#8e5513;--error:#af3d35;--tint:#f8e5d9;--control:#f2eee7}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg)}[hidden]{display:none!important}button,input,select{font:inherit;color:inherit;min-width:0;max-width:100%;border-radius:8px;background:var(--base);border:1px solid var(--line);padding:10px 13px}button,select{cursor:pointer}button{font-size:14px;font-weight:550;line-height:1.4;background:var(--control)}button:hover:not(:disabled),summary:hover{border-color:var(--tone);color:var(--tone)}button:disabled{opacity:.46;cursor:default}button:focus-visible,input:focus,select:focus,summary:focus-visible,a:focus{outline:2px solid var(--tone);outline-offset:3px}a{color:var(--tone)}button.primary{background:var(--tone);color:var(--ink);border-color:transparent}button.primary:hover:not(:disabled){color:var(--ink);filter:brightness(1.09)}.danger{color:var(--error)}.ghost{background:none;border-color:transparent}
 main,.top{max-width:1090px;margin:auto;padding:0 26px}header{background:var(--base);border-bottom:1px solid var(--line)}.top,.bar,.tools,.actions,.row,.brand{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.top,.bar{justify-content:space-between}.top{min-height:72px;padding-block:12px}.brand{font:bold 19px Consolas,monospace;letter-spacing:2px}.mark,.avatar{display:grid;place-items:center;background:var(--tint);color:var(--tone);border-radius:10px;width:38px;height:38px;flex:none}.mark{font:bold 21px Consolas,monospace;letter-spacing:-1px}.status{font-size:13px;color:var(--sub)}.status:before{content:"";display:inline-block;width:8px;height:8px;margin-right:8px;background:currentColor;border-radius:100%}.live{color:var(--ok)}.reauth,.unknown{color:var(--warn)}
-.hero{margin:34px 0 22px}h1,h2,p{margin:0}h1{font-size:clamp(26px,4vw,34px);font-weight:630;line-height:1.25;letter-spacing:-1px}h2{font-size:18px;font-weight:600}.sub,small{color:var(--sub);font-size:13px}.hero p{margin-top:6px}.panel,details{background:var(--card);border:1px solid var(--line);border-radius:13px;margin:15px 0}.tools{padding:18px}.tools input{flex:1 1 180px}.tools select,.tools input{font-size:14px;min-height:42px}.actions{gap:7px}.actions button{font-size:13px}.row{padding:16px 18px;border-top:1px solid var(--line);gap:13px}.avatar{font-size:18px;font-weight:600}.info{flex:1 1 145px;overflow-wrap:anywhere}.row small{display:block;font-size:12px;margin-top:3px}.state{min-width:150px;font-size:13px}.quiet{padding:42px 18px;text-align:center;color:var(--sub);border-top:1px solid var(--line)}.quiet strong{display:block;color:var(--fg);font-size:17px;margin-bottom:5px}#teleNote,#message{overflow-wrap:anywhere;font-size:14px;color:var(--tone);margin:10px 0}#teleNote:empty,#message:empty{display:none}#banner{padding:16px 18px;background:var(--tint);border:1px solid var(--line);border-radius:10px;margin:18px 0}summary{font-size:14px;font-weight:600;padding:16px 18px;cursor:pointer}summary span{margin-left:8px;font-weight:400}.body{padding:0 18px 18px;display:grid;gap:12px}.body input:not([type=checkbox]){width:100%}.body label{font-size:13px}.body label input[type=checkbox]{accent-color:var(--tone)}footer{color:var(--sub);font-size:13px;padding:7px 0 35px}dialog{margin:auto;width:min(448px,calc(100vw - 24px));max-height:95dvh;color:var(--fg);background:var(--card);padding:22px;border:1px solid var(--line);border-radius:15px;box-shadow:0 20px 70px #0004}dialog::backdrop{background:#100f0dc7}dialog .body{padding:15px 0 0}dialog form,dialog label{display:grid;gap:9px}dialog input{font-size:16px}dialog button{min-height:42px}#tgClose{font-size:22px;line-height:1;padding:4px 9px;min-height:34px}.method{text-align:left;display:grid;gap:4px;padding:15px;background:var(--base)}.method small{font-weight:400}.method b{font-size:16px}.method b:after{content:"›";float:right;color:var(--tone)}canvas{display:block;max-width:100%;width:min(265px,100%);height:auto;margin:auto;border-radius:9px;image-rendering:pixelated}#qrBox{text-align:center}#ask .actions{justify-content:flex-end;margin-top:18px}#question{overflow-wrap:anywhere;margin-top:10px}#error,#importError{color:var(--error);font-size:14px}#importError:empty{display:none}#qrTime{margin-top:6px}#loginHelp{font-size:13px;color:var(--sub)}
+.hero{margin:34px 0 22px}h1,h2,p{margin:0}h1{font-size:clamp(26px,4vw,34px);font-weight:630;line-height:1.25;letter-spacing:-1px}h2{font-size:18px;font-weight:600}.sub,small{color:var(--sub);font-size:13px}.hero p{margin-top:6px}.panel,details{background:var(--card);border:1px solid var(--line);border-radius:13px;margin:15px 0}.tools{padding:18px}.tools input{flex:1 1 180px}.tools select,.tools input{font-size:14px;min-height:42px}.actions{gap:7px}.actions button{font-size:13px}.row{padding:16px 18px;border-top:1px solid var(--line);gap:13px}.avatar{font-size:18px;font-weight:600}.info{flex:1 1 145px;overflow-wrap:anywhere}.row small{display:block;font-size:12px;margin-top:3px}.state{min-width:150px;font-size:13px}.quiet{padding:42px 18px;text-align:center;color:var(--sub);border-top:1px solid var(--line)}.quiet strong{display:block;color:var(--fg);font-size:17px;margin-bottom:5px}#teleNote,#message{overflow-wrap:anywhere;font-size:14px;color:var(--tone);margin:10px 0}#teleNote:empty,#message:empty{display:none}#banner{padding:16px 18px;background:var(--tint);border:1px solid var(--line);border-radius:10px;margin:18px 0}summary{font-size:14px;font-weight:600;padding:16px 18px;cursor:pointer}summary span{margin-left:8px;font-weight:400}.body{padding:0 18px 18px;display:grid;gap:12px}.body input:not([type=checkbox]){width:100%}.body label{font-size:13px}.body label input[type=checkbox]{accent-color:var(--tone)}footer{color:var(--sub);font-size:13px;padding:7px 0 35px}dialog{margin:auto;width:min(448px,calc(100vw - 24px));max-height:95dvh;color:var(--fg);background:var(--card);padding:22px;border:1px solid var(--line);border-radius:15px;box-shadow:0 20px 70px #0004}dialog::backdrop{background:#100f0dc7}dialog .body{padding:15px 0 0}dialog form,dialog label{display:grid;gap:9px}dialog input{font-size:16px}dialog button{min-height:42px}#tgClose{font-size:22px;line-height:1;padding:4px 9px;min-height:34px}.method{text-align:left;display:grid;gap:4px;padding:15px;background:var(--base)}.method small{font-weight:400}.method b{font-size:16px}.method b:after{content:"›";float:right;color:var(--tone)}canvas{display:block;max-width:100%;width:min(265px,100%);height:auto;margin:auto;border-radius:9px;image-rendering:pixelated}#qrBox{text-align:center}#ask .actions{justify-content:flex-end;margin-top:18px}#question{overflow-wrap:anywhere;margin-top:10px}#error,#importError{color:var(--error);font-size:14px}#importError:empty{display:none}
+#importResults ul{list-style:none;margin:0;padding:0;display:grid;gap:6px;max-height:240px;overflow:auto}
+#importResults li{padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--base);font-size:13px;display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap}
+#importResults li b{overflow-wrap:anywhere}
+#importResults li.ok{color:var(--ok)}#importResults li.bad{color:var(--error)}
+#importResults li small{color:var(--sub);font-size:12px}#qrTime{margin-top:6px}#loginHelp{font-size:13px;color:var(--sub)}
 @media(max-width:650px){main,.top{padding-inline:14px}.brand{font-size:16px;gap:7px}.top{gap:6px}.status{font-size:12px}.top .actions{gap:4px}.mark{width:30px;height:30px;font-size:17px}.hero{margin:25px 0 18px}.hero button{width:100%}.tools,.row{padding:13px}.tools input{flex-basis:100%}.tools select{flex:1}.state{min-width:0}.row .actions{flex-basis:100%}.row .actions button{flex:auto}.info{flex-basis:90px}.row small{font-size:11px}dialog{padding:18px}.top button{padding:7px 9px}.row .state small{max-width:115px}summary span{display:block;margin-left:19px}footer button{padding-left:0}}
 #apiForm,#apiForm label{display:grid;gap:8px;min-width:0}
 #apiForm{gap:14px}.apiInputs{display:grid;grid-template-columns:1fr 2fr;gap:14px}
@@ -123,11 +128,12 @@ dialog{max-height:min(92dvh,660px)}
 <dialog id="importModal" aria-labelledby="importTitle"><div class="bar"><h2 id="importTitle">Nhập tệp phiên</h2><button class="ghost" id="importClose" aria-label="Đóng">×</button></div>
 <div class="body">
 <form id="importForm">
-<label><span>Tệp phiên</span><input id="importFile" type="file" accept=".session,.txt" required></label>
-<p class="sub">Chọn tệp <b>.session</b> của DEXTER hoặc Telethon. DEXTER đăng nhập bằng tệp này rồi lưu lại trên máy; tài khoản vẫn đăng nhập bình thường trên điện thoại.</p>
+<label><span>Tệp phiên (chọn được nhiều tệp)</span><input id="importFile" type="file" accept=".session,.txt" multiple required></label>
+<p class="sub">Chọn một hoặc nhiều tệp <b>.session</b> của DEXTER hoặc Telethon. Tệp nào lỗi vẫn hiện trong danh sách kèm lý do; các tệp còn lại vẫn được nhập. Tài khoản vẫn đăng nhập bình thường trên điện thoại.</p>
 <button class="primary" id="importGo">Nhập và đăng nhập</button>
 </form>
 <p id="importError" role="alert"></p>
+<div id="importResults" hidden><p class="sub" id="importSummary" role="status"></p><ul id="importList"></ul></div>
 </div></dialog>
 <dialog id="tgModal" aria-labelledby="title"><div class="bar"><h2 id="title">Đăng nhập Telegram</h2><button class="ghost" id="tgClose" aria-label="Đóng">×</button></div>
 <div class="body">
@@ -351,11 +357,12 @@ async function refresh(){
   if($("health").className==="status reauth"){$("banner").hidden=true;$("error").textContent=""}
   $("health").textContent="Backend đang chạy";$("health").className="status live";
   $("teleLogin").disabled=saving;$("importSession").disabled=saving||!!data.login;$("teleNote").textContent=data.note;
-  if(data.login&&$("importModal").open)$("importModal").close();
+  if(data.login&&data.login.method!=="import"&&$("importModal").open)$("importModal").close();
   settingsView();
+  if($("importModal").open)drawImportResults();
   const signature=JSON.stringify([data.accounts,data.total,data.offset,data.counts,data.bulk,data.labels]);
   if(signature!==previous){previous=signature;render()}
-  if(data.login)displayLogin(data.login);
+  if(data.login&&data.login.method!=="import")displayLogin(data.login);
   else if(activeId){closeLogin();requestId=preferred=""}
   else if(preferred==="settings"){
    preferred="";$("settings").open=true;
@@ -430,28 +437,60 @@ $("teleLogin").onclick=()=>openLogin();
 function openImport(){
  $("importFile").value="";$("importError").textContent="";
  $("importForm").hidden=false;
+ drawImportResults();
  if(!$("importModal").open)$("importModal").showModal();
+}
+const row=(name,cls,note)=>{
+ const li=document.createElement("li");li.className=cls;
+ li.append(add("b",name),add("small",note||""));
+ return li;
+};
+let localImport=null;
+function drawImportResults(){
+ const box=$("importResults"),list=$("importList"),state=data?.imports||localImport;
+ while(list.firstChild)list.removeChild(list.firstChild);
+ if(!state||!state.items.length){box.hidden=true;return}
+ box.hidden=false;
+ $("importSummary").textContent=state.running?("Đang nhập "+state.done+" / "+state.total+" tệp…"):
+  (state.ok+" tệp thành công · "+state.failed+" tệp lỗi");
+ for(const it of state.items)
+  list.append(it.error?row(it.name,"bad",it.error):row(it.name,"ok","Đã nhập vào phiên "+String(it.slot).padStart(2,"0")));
 }
 $("importSession").onclick=openImport;
 $("importClose").onclick=()=>$("importModal").close();
 $("importFile").onchange=()=>{$("importError").textContent=""};
 $("importForm").onsubmit=async e=>{
  e.preventDefault();
- const file=$("importFile").files?.[0];
- if(!file)return;
- if(!/\.session$|\.txt$/i.test(file.name)){$("importError").textContent="Hãy chọn tệp .session.";return}
- if(file.size>1024*1024){$("importError").textContent="Tệp lớn hơn 1 MB. Tệp phiên thường chỉ vài chục KB.";return}
- const bytes=new Uint8Array(await file.arrayBuffer());
- let text="";
- for(let i=0;i<bytes.length;i+=8192)text+=String.fromCharCode.apply(null,bytes.subarray(i,i+8192));
- $("importGo").disabled=true;$("importError").textContent="Đang kiểm tra tệp phiên…";
+ const picked=[...($("importFile").files||[])];
+ if(!picked.length)return;
+ const files=[],rejected=[];
+ for(const file of picked){
+  if(!/\.session$|\.txt$/i.test(file.name)){rejected.push({name:file.name,error:"Không phải tệp .session."});continue}
+  if(file.size>1024*1024){rejected.push({name:file.name,error:"Tệp lớn hơn 1 MB."});continue}
+  const bytes=new Uint8Array(await file.arrayBuffer());
+  let text="";
+  for(let i=0;i<bytes.length;i+=8192)text+=String.fromCharCode.apply(null,bytes.subarray(i,i+8192));
+  files.push({name:file.name,content:btoa(text)});
+ }
+ if(!files.length&&!rejected.length)return;
+ $("importGo").disabled=true;$("importError").textContent="";
+ const local=[...rejected];
  try{
-  await api("/import",{name:file.name,content:btoa(text)});
-  $("importModal").close();
-  await refresh();
+  if(files.length){
+   const result=await api("/import",{files:files});
+   for(const it of result.items||[])local.push(it);
+  }
  }catch(err){
+  for(const f of files)local.push({name:f.name,error:err.message});
   $("importError").textContent=err.message;
- }finally{$("importGo").disabled=false}
+ }
+ const ok=local.filter(r=>r.slot).length,bad=local.length-ok;
+ localImport={running:false,total:local.length,ok,failed:bad,items:local};
+ if(!bad)localImport=null;
+ drawImportResults();
+ if(bad&&!ok)$("importError").textContent=$("importError").textContent||"Không nhập được tệp nào.";
+ try{await refresh()}catch{}
+ $("importGo").disabled=false;
 };
 $("editApi").onclick=()=>{clearApi();editing=true;settingsView();focusApi()};
 $("cancelEdit").onclick=()=>{clearApi();settingsView()};

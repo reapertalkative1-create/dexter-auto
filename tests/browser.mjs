@@ -71,6 +71,12 @@ try{
  await panel.locator("#importSession").click();
  await panel.locator("#importModal[open]").waitFor({timeout:4000});
  assert.equal(await panel.locator("#importFile").count(),1);
+ assert.equal(await panel.locator("#importFile[multiple]").count(),1);
+ await panel.locator("#importFile").setInputFiles({name:"bad.session",mimeType:"application/octet-stream",buffer:Buffer.from("not a session")});
+ await panel.locator("#importGo").click();
+ await panel.locator("#importResults li.bad").first().waitFor({timeout:9000});
+ assert.match(await panel.locator("#importList li.bad").first().innerText(),/bad.session/);
+ assert.match(await panel.locator("#importSummary").innerText(),/0 tệp thành công · 1 tệp lỗi/);
  await panel.locator("#importClose").click();
  await panel.locator("#importModal").waitFor({state:"hidden",timeout:4000});
  await page.locator('nav a[href="#settings"]').click();

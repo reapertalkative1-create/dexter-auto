@@ -207,6 +207,34 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.b.clients),1)
         self.assertEqual(self.b.clients[1].path.name,"slot-1.session")
         self.assertNotIn("qrcode",str(view))
+    async def test_import_many_reports_each_bad_file(self):
+        await self.config()
+        result=(await self.request("/import",{"files":[
+            {"name":"good.session","content":session_b64(4)},
+            {"name":"broken.session","content":"bm90IGEgc2Vzc2lvbg=="},
+            {"name":"second.session","content":session_b64(6)},
+        ]}))[1]
+        await self.finish()
+        self.assertEqual([("slot" in r) for r in result["items"]],[True,False,True])
+        self.assertIn("Tệp không phải phiên",result["items"][1]["error"])
+        slots=[r["slot"] for r in self.b.snapshot()["accounts"]]
+        self.assertEqual(slots,[1,2])
+        view=self.b.snapshot()
+        self.assertEqual(view["imports"]["ok"],2)
+        self.assertEqual(view["imports"]["failed"],1)
+        self.assertEqual(view["imports"]["items"][1]["name"],"broken.session")
+        self.assertFalse(view["imports"]["running"])
+        self.assertIn("2 tệp phiên",view["note"])
+    async def test_import_many_all_bad_keeps_list_untouched(self):
+        await self.config()
+        code,body=await self.request("/import",{"files":[{"name":"a.session","content":"bm90"}]})
+        self.assertEqual(code,202)
+        self.assertFalse(body["items"][0].get("slot"))
+        self.assertIn("không phải phiên",body["items"][0]["error"])
+        view=self.b.snapshot()
+        self.assertEqual(view["total"],0)
+        self.assertEqual(view["imports"]["failed"],1)
+        self.assertEqual(view["imports"]["items"][0]["name"],"a.session")
     async def test_import_requires_api_and_never_clobbers(self):
         await self.qr()
         first=self.b.clients[1]
