@@ -5,6 +5,9 @@ import sqlite3
 import time
 from contextlib import suppress
 
+MAX_SLOTS = 20000
+PAGE_SIZE = 100
+
 class Registry:
     def __init__(self, folder):
         self.folder = folder
@@ -17,12 +20,40 @@ class Registry:
         with self.db:
             self.db.execute("UPDATE accounts SET state='saved' WHERE state='live'")
             for path in (folder.glob("slot-*.session") if migrate else []):
-                m = re.fullmatch(r"slot-([1-9]|[1-4][0-9]|50)\.session",path.name)
-                if m and path.is_file() and path.stat().st_size:
+                m = re.fullmatch(r"slot-([0-9]{1,5})\.session",path.name)
+                if m and 1 <= int(m[1]) <= MAX_SLOTS and path.is_file() and path.stat().st_size:
                     self.db.execute("INSERT OR IGNORE INTO accounts VALUES(?, '', '', 'saved', 0)",(int(m[1]),))
 
     def rows(self):
         return [dict(row) for row in self.db.execute("SELECT * FROM accounts ORDER BY slot")]
+
+    def page(self, query="", state="", offset=0, limit=PAGE_SIZE):
+        clauses, args = [], []
+        if query:
+            like = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            clauses.append(r"(name LIKE ? ESCAPE '\' OR username LIKE ? ESCAPE '\' OR CAST(slot AS TEXT)=?)")
+            args += [like, like, query.lstrip("@#")]
+        if state in ("live", "saved", "reauth", "unknown"):
+            clauses.append("state=?")
+            args.append(state)
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        total = self.db.execute("SELECT COUNT(*) FROM accounts" + where, args).fetchone()[0]
+        rows = [dict(row) for row in self.db.execute(
+            "SELECT * FROM accounts" + where + " ORDER BY slot LIMIT ? OFFSET ?", args + [limit, offset])]
+        return total, rows
+
+    def counts(self):
+        counts = {"live": 0, "saved": 0, "reauth": 0, "unknown": 0}
+        for state, number in self.db.execute("SELECT state, COUNT(*) FROM accounts GROUP BY state"):
+            counts[state] = number
+        return counts
+
+    def slots(self):
+        return {row[0] for row in self.db.execute("SELECT slot FROM accounts")}
+
+    def restorable(self):
+        return [row[0] for row in self.db.execute(
+            "SELECT slot FROM accounts WHERE state IN ('saved','unknown') ORDER BY slot")]
 
     def save(self, slot, user):
         name = " ".join(filter(None,[user.first_name,user.last_name])).strip()[:80]
@@ -120,18 +151,23 @@ class Backend:
             self.db.execute("INSERT OR IGNORE INTO paused VALUES (?)" if value else
                             "DELETE FROM paused WHERE slot=?",(n,))
 
-    def snapshot(self):
-        rows=self.registry.rows()
-        paused=self.paused()
+    def snapshot(self, query="", state="", offset=0, limit=PAGE_SIZE):
+        offset = max(0, min(int(offset), MAX_SLOTS))
+        limit = max(1, min(int(limit), 500))
+        total, rows = self.registry.page(query.strip()[:60], state, offset, limit)
+        paused = self.paused()
         for row in rows:
-            n=row["slot"]
-            row["paused"]=n in paused
-            row["pending"]=n in self.tasks
-            row["configured"]=bool(self.credentials(n))
-            if row["state"]=="live" and (n not in self.clients or not self.clients[n].is_connected()):
-                row["state"]="unknown"
-        return {"accounts":rows,"note":self.notice,"configured":bool(self.config),
-                "login":self.job and {**self.job,"prompt":self.prompt}}
+            n = row["slot"]
+            row["paused"] = n in paused
+            row["pending"] = n in self.tasks
+            row["configured"] = bool(self.credentials(n))
+            if row["state"] == "live" and (n not in self.clients or not self.clients[n].is_connected()):
+                row["state"] = "unknown"
+        counts = self.registry.counts()
+        return {"accounts": rows, "note": self.notice, "configured": bool(self.config),
+                "total": total, "stored": sum(counts.values()), "offset": offset, "limit": limit,
+                "counts": counts, "max_slots": MAX_SLOTS,
+                "login": self.job and {**self.job, "prompt": self.prompt}}
 
     def configure(self,data):
         number, key = data.get("api_id"), data.get("api_hash")
@@ -150,20 +186,33 @@ class Backend:
         self.restore()
 
     def restore(self):
-        for r in self.snapshot()["accounts"]:
-            if r["configured"] and not r["paused"] and r["state"] in ("saved","unknown") and not r["pending"]:
-                self.start("restore",r["slot"])
+        for n in self.registry.restorable():
+            if n not in self.tasks:
+                self.start("restore", n)
+
+    def next_free(self, known=None):
+        known = self.registry.slots() if known is None else known
+        used = known | set(self.tasks)
+        for n in range(1, MAX_SLOTS + 1):
+            if n in used:
+                continue
+            if (self.folder / f"slot-{n}.session").exists():
+                with self.registry.db:
+                    self.registry.db.execute("INSERT OR IGNORE INTO accounts VALUES(?, '', '', 'saved', 0)", (n,))
+                known.add(n)
+                continue
+            return n
+        return 0
 
     def start(self,op,n=0,method="qr"):
-        known={r["slot"]:r for r in self.registry.rows()}
+        known=self.registry.slots()
         if op=="login":
             if self.job:raise Problem("Đã có một lượt đăng nhập. Hoàn tất hoặc hủy để tiếp tục.")
             if method not in ("qr","phone"):raise Problem("Chọn QR hoặc số điện thoại.")
             if not n:
-                n=next((i for i in range(1,51) if i not in known and i not in self.tasks and
-                        not (self.folder/f"slot-{i}.session").exists()),0)
-                if not n:raise Problem("Đã hết chỗ trong danh sách 50 phiên.")
-            elif n not in known:
+                n=self.next_free(known)
+                if not n:raise Problem(f"Đã hết chỗ trong danh sách {MAX_SLOTS} phiên.")
+            elif n not in known and n not in self.tasks:
                 raise Problem("Không tìm thấy tài khoản.")
         elif op not in ("check","restore","stop","logout") or n not in known:
             raise Problem("Không tìm thấy thao tác hoặc tài khoản.")

@@ -10,7 +10,7 @@ import hmac
 import urllib.error
 import webbrowser
 from contextlib import suppress
-from backend import Backend, Problem, atomic, protect
+from backend import Backend, Problem, atomic, protect, MAX_SLOTS, PAGE_SIZE
 from invite_client import InviteClient, explain
 from agent import DEFAULT_URL, measure
 
@@ -159,17 +159,22 @@ class Controller:
             return 403,{},""
         if verb=="GET" and path=="/health":return 200,{"service":"dexter-local-background"},""
         if not secrets.compare_digest(self.token,h.get("x-dexter","")):return 403,{},""
-        if verb=="GET" and path=="/accounts":
-            return 200,{**self.backend.snapshot(),"web":self.monitor.snapshot()},""
+        if verb=="GET" and path.split("?")[0]=="/accounts":
+            from urllib.parse import parse_qs, urlparse
+            q=parse_qs(urlparse(path).query)
+            def one(k,d=""):return (q.get(k) or [d])[0]
+            try:offset=int(one("offset","0"));limit=int(one("limit",str(PAGE_SIZE)))
+            except ValueError:raise ValueError()
+            return 200,{**self.backend.snapshot(one("q"),one("state"),offset,limit),"web":self.monitor.snapshot()},""
         if verb!="POST" or h.get("origin")!=self.origin or h.get("content-type","").split(";")[0]!="application/json":
             return 403,{},""
         data=json.loads(body)
         if not isinstance(data,dict):raise ValueError()
-        m=re.fullmatch(r"/(check|stop|logout)/([1-9]|[1-4][0-9]|50)",path)
+        m=re.fullmatch(r"/(check|stop|logout)/([1-9][0-9]{0,4})",path)
         if path=="/configure":self.backend.configure(data)
         elif path=="/login":
             n=data.get("slot",0)
-            if type(n)!=int or not 0<=n<=50:raise ValueError()
+            if type(n)!=int or not 0<=n<=MAX_SLOTS:raise ValueError()
             self.backend.start("login",n,data.get("method"))
         elif path=="/answer":self.backend.reply(data)
         elif m:

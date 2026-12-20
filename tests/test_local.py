@@ -185,6 +185,35 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.b.snapshot()["accounts"])
         self.assertIsNone(self.b.job)
         self.assertFalse((self.home/"telegram/slot-1.session").exists())
+    async def test_large_registry_pages_and_search(self):
+        await self.config()
+        db=self.b.db
+        with db:
+            for i in range(1,1201):
+                db.execute("INSERT INTO accounts VALUES(?,?,?,?,?)",(i,f"Acc {i}",f"user{i}","saved",0))
+        n,result=await self.request("/accounts")
+        self.assertEqual(n,200)
+        self.assertEqual(result["total"],1200)
+        self.assertEqual(len(result["accounts"]),100)
+        self.assertEqual(result["counts"]["saved"],1200)
+        self.assertEqual(result["accounts"][0]["slot"],1)
+        n,result=await self.request("/accounts?offset=1100")
+        self.assertEqual(len(result["accounts"]),100)
+        self.assertEqual(result["accounts"][0]["slot"],1101)
+        n,result=await self.request("/accounts?q=user777")
+        self.assertEqual(result["total"],1)
+        self.assertEqual(result["accounts"][0]["slot"],777)
+        n,result=await self.request("/accounts?q=%231200")
+        self.assertEqual(result["accounts"][0]["slot"],1200)
+        n,result=await self.request("/accounts?q=zzz")
+        self.assertEqual(result["total"],0)
+        n,result=await self.request("/accounts?state=live")
+        self.assertEqual(result["total"],0)
+        self.assertEqual(self.b.next_free(),1201)
+        fresh=self.b.snapshot()
+        self.assertEqual(fresh["max_slots"],20000)
+        self.assertEqual(len(fresh["accounts"]),100)
+
     async def test_old_private_config(self):
         await self.ctrl.close()
         folder=self.home/"telegram"

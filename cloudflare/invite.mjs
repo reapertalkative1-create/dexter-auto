@@ -1,4 +1,4 @@
-// Isolated, read-only monitoring invites. No backend RPC.
+﻿// Isolated, read-only monitoring invites. No backend RPC.
 import {emptyWorkspace,changeWorkspace} from "./workspace.mjs";
 export const IDLE_LEASE_MS=30*24*60*60*1000;
 const validNumber=(v,max)=>typeof v==="number"&&Number.isFinite(v)&&v>=0&&v<=max?Math.round(v*10)/10:null;
@@ -58,18 +58,18 @@ export async function routeInvite(req,env){
  }
  const auth=bearer(req);if(!auth)return err("unauthorized",401);
  let metrics=null;if(action==="heartbeat"){try{const raw=await body(req,32768);metrics=cleanMetrics(raw);if(metrics){
- if(Array.isArray(raw.accounts)&&raw.accounts.length<=50){
+ if(Array.isArray(raw.accounts)&&raw.accounts.length<=200){
   const seen=new Set();
   metrics.accounts=[];
   for(const r of raw.accounts){
-   if(!r||!Number.isInteger(r.slot)||r.slot<1||r.slot>50||seen.has(r.slot)||
+   if(!r||!Number.isInteger(r.slot)||r.slot<1||r.slot>20000||seen.has(r.slot)||
       !["live","saved","reauth","unknown"].includes(r.state)||typeof r.name!=="string"||
       typeof r.username!=="string"||!/^\w{0,32}$/.test(r.username)||!Number.isSafeInteger(r.checked)||r.checked<0||r.checked>1e10)continue;
    seen.add(r.slot);
    metrics.accounts.push({slot:r.slot,name:r.name.slice(0,80),username:r.username,state:r.state,checked:r.checked});
   }
  }
- const p=raw.profile_counts;if(p&&[p.total,p.with_session,p.authorized].every(n=>Number.isInteger(n)&&n>=0&&n<=50)&&p.authorized<=p.with_session&&p.with_session<=p.total)metrics.profile_counts={total:p.total,with_session:p.with_session,authorized:p.authorized};}}catch{}if(!metrics)return err("bad_metrics",400)}
+ const p=raw.profile_counts;if(p&&[p.total,p.with_session,p.authorized].every(n=>Number.isInteger(n)&&n>=0&&n<=20000)&&p.authorized<=p.with_session&&p.with_session<=p.total)metrics.profile_counts={total:p.total,with_session:p.with_session,authorized:p.authorized};}}catch{}if(!metrics)return err("bad_metrics",400)}
  let mutation=null;if(action==="workspace"&&req.method==="POST"){try{mutation=await body(req,32768);if(!mutation||typeof mutation!=="object"||Array.isArray(mutation))throw Error("body")}catch{return err("bad_body",400)}}
  return call(id,action,{authHash:await hash(auth),metrics,mutation,write:req.method==="POST"});
 }

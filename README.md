@@ -12,6 +12,8 @@ Trang web và backend cần chạy trên cùng máy. Trang chỉ hiển thị ph
 
 DEXTER mở trang bằng liên kết ghép tạm thời dùng một lần, hiệu lực 3 phút. Không chia sẻ liên kết mở ban đầu. Mã nằm sau dấu # và được trang xóa trước khi chuyển vào khung nhúng. Khóa điều khiển trong bộ nhớ trình duyệt chỉ có hiệu lực tới khi backend dừng. Không chia sẻ tệp phiên. Trên máy dùng chung, hãy đóng DEXTER.exe sau khi dùng.
 
+Danh sách hỗ trợ tới 20000 tài khoản, tải theo trang 100 tài khoản với tìm kiếm và lọc trạng thái trên backend. Mỗi tài khoản cần một phiên Telegram riêng; số phiên kết nối đồng thời phụ thuộc mạng, CPU và RAM của máy. Tài khoản đã tạm dừng không được tự kết nối lại khi mở DEXTER.
+
 API và phiên Telegram ở thư mục %LOCALAPPDATA%\DexterLogin\telegram. Windows bảo vệ cấu hình bằng DPAPI. Tệp phiên Telethon vẫn cần giữ bí mật. Trên Ubuntu, cấu hình lưu trong ~/.local/share/DexterLogin/telegram/app.cfg với quyền 0600, không mã hóa. OTP và mật khẩu hai bước chỉ dùng để xác minh. DEXTER không gửi các giá trị này lên Worker. Tùy chọn đồng bộ tên và trạng thái ở phần giám sát hoạt động riêng.
 
 Nếu khởi động thất bại, xem %LOCALAPPDATA%\DexterLogin\khoi-dong.txt. Bản Windows chưa ký số. Tham số --background chỉ khởi động nền. Mở DEXTER.exe bình thường để cấp quyền cho một tab web. DEXTER không tự khởi động cùng hệ điều hành.

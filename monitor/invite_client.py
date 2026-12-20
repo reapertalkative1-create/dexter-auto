@@ -123,7 +123,7 @@ def account_summary(folder=None):
     try:
         if not db.exists():return []
         with closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True,timeout=.3)) as conn:
-            rows=conn.execute("SELECT slot,name,username,state,checked FROM accounts ORDER BY slot LIMIT 50").fetchall()
+            rows=conn.execute("SELECT slot,name,username,state,checked FROM accounts ORDER BY slot LIMIT 200").fetchall()
         pulse=folder/"active"
         online=pulse.exists() and abs(time.time()-pulse.stat().st_mtime)<20
         return [dict(slot=n,name=name[:80],username=user[:32],state=state if state!="live" or online else "saved",checked=checked)

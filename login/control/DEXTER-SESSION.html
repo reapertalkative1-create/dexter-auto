@@ -13,6 +13,7 @@ main,.top{max-width:1090px;margin:auto;padding:0 26px}header{background:var(--ba
 #apiForm,#apiForm label{display:grid;gap:8px;min-width:0}
 #apiForm{gap:14px}.apiInputs{display:grid;grid-template-columns:1fr 2fr;gap:14px}
 #apiNote{overflow-wrap:anywhere}#apiNote.bad{color:var(--error)}#configured.saved{color:var(--ok)}
+.pager{padding:12px 18px;border-top:1px solid var(--line);justify-content:flex-end;gap:12px}
 @media(max-width:650px){.apiInputs{grid-template-columns:1fr}#apiForm input{font-size:16px}}
 body{background:transparent}main{padding:0 1px;max-width:none}.top{padding:0 3px;min-height:36px}
 header{background:transparent;border:0}.hero{margin:14px 0}.hero h1{font-size:21px;letter-spacing:0}
@@ -46,7 +47,8 @@ dialog{max-height:min(92dvh,660px)}
 </div></details>
 <section class="panel">
 <div class="tools"><input type="search" id="accountSearch" placeholder="Tìm tên hoặc @username" aria-label="Tìm tài khoản"><select id="accountFilter" aria-label="Lọc trạng thái"><option value="">Tất cả trạng thái</option><option value="live">Đang kết nối</option><option value="saved">Đã lưu</option><option value="reauth">Cần đăng nhập</option><option value="unknown">Chưa xác định</option></select><button id="reload">Làm mới</button></div>
-<div id="accounts"></div></section>
+<div id="accounts"></div>
+<div class="tools pager"><button id="prevPage" type="button" disabled>‹ Trang trước</button><span class="sub" id="pageInfo" role="status"></span><button id="nextPage" type="button" disabled>Trang sau ›</button></div></section>
 <footer class="bar"><span>Đóng tab vẫn giữ kết nối.</span></footer>
 </main>
 <dialog id="tgModal" aria-labelledby="title"><div class="bar"><h2 id="title">Đăng nhập Telegram</h2><button class="ghost" id="tgClose" aria-label="Đóng">×</button></div>
@@ -82,7 +84,8 @@ window.addEventListener("message",e=>{
  document.documentElement.dataset.theme=e.data.light?"light":"dark";
  setView(e.data.view);
 });
-let data=null,slot=0,screen="",busy=false,polling=false,previous="",activeId="",stopped=false,qrEnd=0,seq=0;
+let data=null,slot=0,screen="",busy=false,polling=false,previous="",activeId="",stopped=false,qrEnd=0,seq=0,offset=0;
+const pageSize=100;
 const states={live:"Đang kết nối",saved:"Đã lưu",reauth:"Cần đăng nhập",unknown:"Chưa xác định"};
 const modal=$("tgModal");
 function add(tag,text,cls){const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e}
@@ -173,12 +176,11 @@ function confirmAction(text){
 }
 function render(){
  if(!data)return;
- const q=$("accountSearch").value.trim().toLowerCase(),filter=$("accountFilter").value;
- const list=data.accounts.filter(r=>(!filter||r.state===filter)&&[r.name,"@"+r.username,String(r.slot)].join(" ").toLowerCase().includes(q));
- $("count").textContent=data.accounts.length+" tài khoản đã lưu · "+data.accounts.filter(a=>a.state==="live").length+" đang kết nối";
+ const live=data.counts?.live||0,stored=data.stored??data.total??0;
+ $("count").textContent=stored+" tài khoản đã lưu · "+live+" đang kết nối";
  $("accounts").replaceChildren();
- if(!list.length){const blank=add("div","","quiet");blank.append(add("strong",data.accounts.length?"Không tìm thấy tài khoản":"Chưa có tài khoản"),add("span",data.accounts.length?"Hãy thử bộ lọc khác.":"Chọn Đăng nhập Telegram để thêm tài khoản đầu tiên."));$("accounts").append(blank)}
- for(const r of list){
+ if(!data.accounts.length){const blank=add("div","","quiet");blank.append(add("strong",stored?"Không tìm thấy tài khoản":"Chưa có tài khoản"),add("span",stored?"Hãy thử bộ lọc khác.":"Chọn Đăng nhập Telegram để thêm tài khoản đầu tiên."));$("accounts").append(blank)}
+ for(const r of data.accounts){
   const name=r.name||"Phiên "+r.slot,row=add("article","","row"),info=add("div","","info"),state=add("div","","state"),buttons=add("div","","actions");
   info.append(add("strong",name),add("small",(r.username?"@"+r.username+" · ":"")+"#"+r.slot));
   state.append(add("span",r.pending?"Đang xử lý…":r.paused?"Đã tạm dừng":!r.configured?"Cần cấu hình API":states[r.state],"status "+r.state),
@@ -200,18 +202,31 @@ function render(){
   }
   row.append(add("div",name[0].toUpperCase(),"avatar"),info,state,buttons);$("accounts").append(row);
  }
+ pager();
+}
+function pager(){
+ const total=data?.total||0,offset=data?.offset||0,limit=data?.limit||100;
+ $("prevPage").disabled=offset<=0;
+ $("nextPage").disabled=offset+limit>=total;
+ const from=total?offset+1:0,to=Math.min(offset+limit,total);
+ $("pageInfo").textContent=total?from+"–"+to+" / "+total+(total>limit?" · trang "+Math.floor(offset/limit):""):"";
+}
+function listQuery(){
+ const q=$("accountSearch").value.trim(),state=$("accountFilter").value;
+ return "?offset="+offset+"&limit="+pageSize+"&q="+encodeURIComponent(q)+"&state="+encodeURIComponent(state);
 }
 async function refresh(){
  if(stopped||!token)return;
  const stamp=++seq;
  try{
-  const result=await api("/accounts");if(stamp!==seq||stopped)return;
+  const result=await api("/accounts"+listQuery());if(stamp!==seq||stopped)return;
   data=result;
+  if(result.total&&result.offset>=result.total&&result.offset>0){offset=Math.max(0,result.offset-result.limit);return refresh()}
   if($("health").className==="status reauth"){$("banner").hidden=true;$("error").textContent=""}
   $("health").textContent="Backend đang chạy";$("health").className="status live";
   $("teleLogin").disabled=saving;$("teleNote").textContent=data.note;
   settingsView();
-  const signature=JSON.stringify(data.accounts);
+  const signature=JSON.stringify([data.accounts,data.total,data.offset,data.counts]);
   if(signature!==previous){previous=signature;render()}
   if(data.login)displayLogin(data.login);
   else if(activeId){closeLogin();requestId=preferred=""}
@@ -235,7 +250,11 @@ async function post(path,body={},after=null){
  catch(e){showError(e.message)}finally{busy=false}
 }
 $("switchMode").onclick=()=>{const r=document.documentElement;r.dataset.theme=r.dataset.theme==="light"?"dark":"light"};
-$("accountSearch").oninput=$("accountFilter").onchange=render;
+let searchTimer;
+$("accountSearch").oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{offset=0;refresh()},250)};
+$("accountFilter").onchange=()=>{offset=0;refresh()};
+$("prevPage").onclick=()=>{offset=Math.max(0,offset-pageSize);refresh()};
+$("nextPage").onclick=()=>{offset+=pageSize;refresh()};
 $("teleLogin").onclick=()=>openLogin();
 $("editApi").onclick=()=>{clearApi();editing=true;settingsView();focusApi()};
 $("cancelEdit").onclick=()=>{clearApi();settingsView()};
