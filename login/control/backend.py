@@ -24,7 +24,11 @@ HEALTH_SPAM = ("spam", "restricted", "limited")
 HEALTH_ALL = ("ok",) + HEALTH_DEAD + HEALTH_SPAM + ("unknown", "error")
 PROBE_TIMEOUT = 60
 PROBE_ATTEMPTS = 2
-HEALTH_WORKERS = 6
+HEALTH_WORKERS = 3
+SPAMBOT = "SpamBot"
+SPAMBOT_WAIT = 25
+SPAMBOT_CLEAN = ("good news", "no limits", "free as a bird", "no restrictions")
+SPAMBOT_PAUSE = 8  # seconds between two @SpamBot asks; tests lower it
 SESSION_COLUMNS = ("dc_id","server_address","port","auth_key","takeout_id")
 
 class Registry:
@@ -173,7 +177,7 @@ import os
 import secrets
 import tempfile
 from pathlib import Path
-from telethon import TelegramClient, errors
+from telethon import TelegramClient, errors, functions
 import qrcode
 
 class Problem(Exception):
@@ -318,6 +322,25 @@ def _probe_text(exc):
     return (str(exc).strip() or type(exc).__name__)[:150]
 
 
+def _read_spambot(text):
+    """Map a @SpamBot answer to a verdict plus the reason it gave.
+
+    A clean account gets "Good news, no limits are currently applied to your
+    account. You're free as a bird!" while a limited one gets a notice such as
+    "I'm very sorry that you had to contact me. Unfortunately, some Telegram
+    features are unavailable for your account right now." The reason is kept in
+    Vietnamese-style text only for the clean case; otherwise the bot's own words
+    are stored, because it names the limit and the date it ends.
+    """
+    flat = " ".join(text.split())
+    low = flat.lower()
+    if any(marker in low for marker in SPAMBOT_CLEAN):
+        return "ok", "", 0
+    if "unfortunately" in low or "limited" in low or "restriction" in low:
+        return "spam", flat[:150], 0
+    return "unknown", flat[:150], 0
+
+
 def judge_probe(error=None, wait=None, restricted=None, unregistered=None, banned=None):
     """Turn what Telegram answered into one health verdict.
 
@@ -358,6 +381,7 @@ class Backend:
         self.bulk=None
         self.imports=None
         self.bulk_task=None
+        self.spambot_lock=asyncio.Lock()
         self.config=read_config(folder/"app.cfg")
         self.private={}
         self.db=self.registry.db
@@ -442,12 +466,11 @@ class Backend:
         return len(rows)
 
     async def probe(self, n):
-        """Read-only health check for one account.
+        """Health check for one account, including its spam status.
 
         Connects with a private copy of the session file (so a running account is
-        never disturbed or locked), reads get_me and the account flags, and writes
-        a verdict. Nothing is ever sent to Telegram, so probing cannot itself
-        trigger a spam restriction.
+        never disturbed or locked), reads the account, then asks @SpamBot whether
+        Telegram has limited it. The only thing sent is one /start to @SpamBot.
         """
         path = self.folder / f"slot-{n}.session"
         if not path.is_file() or not path.stat().st_size:
@@ -457,15 +480,31 @@ class Backend:
         if not creds:
             self.registry.health(n, "unknown", "Cần cấu hình API ID/Hash.", 0)
             return "unknown"
-        verdict, note, until = await self._probe_once(n, path, creds, PROBE_ATTEMPTS)
+        try:
+            verdict, note, until = await self._probe_once(n, path, creds, PROBE_ATTEMPTS)
+        except errors.FloodWaitError as exc:
+            verdict, note, until = "limited", f"FloodWait {int(exc.seconds)}s", exc.seconds
+        except errors.PeerFloodError as exc:
+            verdict, note, until = "spam", _probe_text(exc) or "Bị chặn gửi tin (PeerFlood).", 0
+        except (errors.UserBannedInChannelError, errors.ChatWriteForbiddenError) as exc:
+            verdict, note, until = "spam", _probe_text(exc), 0
+        except (errors.AuthKeyUnregisteredError, errors.SessionRevokedError,
+                errors.SessionExpiredError, errors.UnauthorizedError) as exc:
+            verdict, note, until = "revoked", _probe_text(exc), 0
+        except asyncio.TimeoutError:
+            verdict, note, until = "error", "Hết thời gian chờ Telegram.", 0
         if verdict in HEALTH_DEAD:
             self.registry.state(n, "reauth")
         self.registry.health(n, verdict, note, until)
         return verdict
 
     async def _probe_once(self, n, path, creds, attempts):
-        """One read-only probe. Timeouts and network errors are retried, because a
-        busy connection or a slow Telegram response says nothing about the account."""
+        """One probe: read the account, then ask @SpamBot about it.
+
+        @SpamBot is the only reliable source for a silent spam block: a limited
+        account often carries no public flag at all. Asking it costs exactly one
+        message per account, so it runs on few workers with a pause between them.
+        """
         scratch = Path(tempfile.mkdtemp(prefix="dexter-probe-"))
         copy = scratch / "probe.session"
         c = None
@@ -488,14 +527,8 @@ class Backend:
                     verdict, note = "deleted", "Tài khoản đã bị xoá."
                 elif getattr(user, "scam", False):
                     verdict, note = "spam", "Telegram gắn cờ spam cho tài khoản."
-                elif getattr(user, "restricted", False):
-                    reasons = " ".join(map(str, getattr(user, "restriction_reason", None) or []))
-                    if any(word in reasons.lower() for word in ("spam", "flood", "limit", "abuse")):
-                        verdict, note = "spam", reasons[:150] or "Telegram giới hạn tài khoản."
-                    else:
-                        verdict, note = "restricted", reasons[:150] or "Telegram giới hạn tài khoản."
                 else:
-                    verdict, note = "ok", ""
+                    verdict, note, until = await self._ask_spambot(c, user)
         except errors.FloodWaitError as exc:
             verdict, note, until = "limited", f"FloodWait {int(exc.seconds)}s", exc.seconds
         except errors.PeerFloodError as exc:
@@ -531,6 +564,38 @@ class Backend:
             await asyncio.sleep(3)
             return await self._probe_once(n, path, creds, attempts - 1)
         return verdict, note, until
+
+    async def _ask_spambot(self, c, user):
+        """Send one /start to @SpamBot and read its reply.
+
+        The bot is the only reliable source for a silent spam block: a limited
+        account usually carries no public flag at all. This sends a message from
+        the account, so it is serialised and spaced out.
+        """
+        try:
+            bot = await asyncio.wait_for(c.get_entity(SPAMBOT), 20)
+        except Exception:
+            # Not cached in this session yet: resolve the bot once, then read it.
+            await asyncio.wait_for(c(functions.contacts.ResolveUsernameRequest(SPAMBOT)), 20)
+            bot = await asyncio.wait_for(c.get_entity(SPAMBOT), 20)
+        async with self.spambot_lock:
+            try:
+                async with c.conversation(bot, timeout=SPAMBOT_WAIT) as talk:
+                    await asyncio.wait_for(talk.send_message("/start"), 20)
+                    for _ in range(4):
+                        message = await talk.get_response()
+                        if message is None:
+                            break
+                        text = (message.raw_text or "").strip()
+                        if len(text) < 12 or text.lower().startswith("i'm a bot"):
+                            continue
+                        await asyncio.sleep(SPAMBOT_PAUSE)
+                        return _read_spambot(text)
+            except errors.FloodWaitError as exc:
+                return "limited", f"FloodWait {int(exc.seconds)}s", exc.seconds
+            finally:
+                await asyncio.sleep(SPAMBOT_PAUSE)
+        return "error", "@SpamBot không trả lời.", 0
 
     def targets(self, data, what="chạy"):
         slots = data.get("slots")

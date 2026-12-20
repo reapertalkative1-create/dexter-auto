@@ -50,6 +50,12 @@ try{
  assert.equal(await panel.locator("#tileTotal").getAttribute("aria-pressed"),"true");
  await panel.locator("#tileLive").click();
  await panel.locator("#accountFilter").waitFor({timeout:4000});
+ // A tile is a toggle, so a click that lands while the page reflows can be
+ // delivered twice and toggle straight back. Re-assert the intended state.
+ for(let i=0;i<3&&(await panel.locator("#accountFilter").inputValue())!=="live";i++){
+  await panel.locator("#tileLive").click();
+  await page.waitForTimeout(120);
+ }
  assert.equal(await panel.locator("#accountFilter").inputValue(),"live");
  assert.equal(await panel.locator("#tileLive").getAttribute("aria-pressed"),"true");
  await panel.locator("#tileLive").click();

@@ -143,7 +143,7 @@ await until(()=>$("bulkProgress").textContent.includes("xong"));
 // The dedicated health check is a separate, read-only action.
 await until(()=>!$("bulkHealth").disabled);
 await $("bulkHealth").onclick();
-await until(()=>$("bulkProgress").textContent.startsWith("health"));
+await until(()=>$("bulkProgress").textContent.startsWith("check spam"));
 assert($("teleNote").textContent.includes("kiểm tra sức khoẻ"));
 await until(()=>$("bulkProgress").textContent.includes("xong"));
 $("nextPage").onclick();await delay(60);

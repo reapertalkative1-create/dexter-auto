@@ -7,11 +7,14 @@ sys.path[:0]=[str(root/"login"/"control"),str(root/"monitor")]
 from launcher import reopen
 from server import Controller,WEB_ORIGIN,dashboard_url
 from backend import atomic,read_config,Problem,errors
+import backend as backend_module
+backend_module.SPAMBOT_PAUSE=0  # do not sleep between fake @SpamBot asks in tests
 from telethon import TelegramClient
 
 class Fake:
     opened=[]
     error=None
+    spambot_reply="Good news, no limits are currently applied to your account. You're free as a bird!"
     def __init__(self,path,*creds,**opts):
         self.path=Path(path)
         if self.path.is_file() and self.path.read_bytes().startswith(b"SQLite format 3"):
@@ -31,6 +34,19 @@ class Fake:
     async def connect(self):self.connected=True
     async def disconnect(self): self.connected=False
     def is_connected(self):return self.connected
+    async def get_entity(self,name):return name
+    def conversation(self,bot,timeout=25):
+        owner=self
+        class Talk:
+            async def __aenter__(self):return self
+            async def __aexit__(self,*exc):return False
+            async def send_message(self,what):
+                assert what=="/start"
+                owner.sent=what
+                return SimpleNamespace(id=1)
+            async def get_response(self):
+                return SimpleNamespace(raw_text=Fake.spambot_reply)
+        return Talk()
     async def is_user_authorized(self):
         # A real .session file is already signed in; the fake marks it with b"authorized".
         data=self.path.read_bytes()
@@ -515,6 +531,32 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sorted(r["slot"] for r in dead),[4])
         # The spam filter also surfaces flood-waited accounts, since both are limits.
         self.assertEqual(sorted(r["slot"] for r in self.b.snapshot(state="spam")["accounts"]),[2,3])
+    async def test_spambot_reply_decides_spam(self):
+        await self.config()
+        import base64, sqlite3
+        (self.home/"telegram/slot-1.session").write_bytes(base64.b64decode(session_b64(1)))
+        with self.b.db:
+            self.b.db.execute("INSERT INTO accounts(slot,name,username,state,checked) VALUES(?,?,?,?,?)",
+                              (1,"Acc 1","user1","saved",0))
+        original=Fake.spambot_reply
+        try:
+            # A silent spam block: no public flag, only @SpamBot knows about it.
+            Fake.spambot_reply=("I'm very sorry that you had to contact me. Unfortunately, some "
+                                "Telegram features are unavailable for your account right now.")
+            await self.post("/bulk",{"op":"health","slots":[1]})
+            await self.finish()
+            row=self.b.snapshot()["accounts"][0]
+            self.assertEqual(row["health"],"spam")
+            self.assertIn("unfortunately",row["health_note"].lower())
+            # The clean answer puts it back to ok and clears the reason.
+            Fake.spambot_reply=original
+            await self.post("/bulk",{"op":"health","slots":[1]})
+            await self.finish()
+            row=self.b.snapshot()["accounts"][0]
+            self.assertEqual(row["health"],"ok")
+            self.assertEqual(row["health_note"],"")
+        finally:
+            Fake.spambot_reply=original
     async def test_old_private_config(self):
         await self.ctrl.close()
         folder=self.home/"telegram"

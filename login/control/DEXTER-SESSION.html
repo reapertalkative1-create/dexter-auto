@@ -17,7 +17,7 @@ main,.top{max-width:1090px;margin:auto;padding:0 26px}header{background:var(--ba
 @media(max-width:650px){main,.top{padding-inline:14px}.brand{font-size:16px;gap:7px}.top{gap:6px}.status{font-size:12px}.top .actions{gap:4px}.mark{width:30px;height:30px;font-size:17px}.hero{margin:25px 0 18px}.hero button{width:100%}.tools,.row{padding:13px}.tools input{flex-basis:100%}.tools select{flex:1}.state{min-width:0}.row .actions{flex-basis:100%}.row .actions button{flex:auto}.info{flex-basis:90px}.row small{font-size:11px}dialog{padding:18px}.top button{padding:7px 9px}.row .state small{max-width:115px}summary span{display:block;margin-left:19px}footer button{padding-left:0}}
 #apiForm,#apiForm label{display:grid;gap:8px;min-width:0}
 #apiForm{gap:14px}.apiInputs{display:grid;grid-template-columns:1fr 2fr;gap:14px}
-#apiNote{overflow-wrap:anywhere}#apiNote.bad{color:var(--error)}#configured.saved{color:var(--ok)}
+#healthLine{min-height:1.55em;font-variant-numeric:tabular-nums}#apiNote{overflow-wrap:anywhere}#apiNote.bad{color:var(--error)}#configured.saved{color:var(--ok)}
 .pager{padding:11px 16px;border-top:1px solid var(--line);justify-content:flex-end;gap:10px}
 .pager button{min-height:32px;padding:5px 12px;font-size:13px}
 .bulk{padding:10px 14px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:9px;background:var(--base)}
@@ -97,7 +97,7 @@ dialog{max-height:min(92dvh,660px)}
 <button type="button" class="tile warn" id="tileAttention" data-filter="attention" aria-pressed="false" title="Chỉ xem tài khoản cần đăng nhập lại"><b id="dashAttention">0</b><span>Cần chú ý</span><small id="dashAttentionNote">cần đăng nhập</small></button>
 <button type="button" class="tile" id="tileSelected" data-clear="1" aria-pressed="false" title="Bỏ chọn tất cả tài khoản đang chọn"><b id="dashSelected">0</b><span>Đang chọn</span><small id="dashLabels">0 nhãn</small></button>
 </div>
-<div class="tools"><input type="search" id="accountSearch" placeholder="Tìm tên, nhãn hoặc @username" aria-label="Tìm tài khoản"><select id="accountFilter" aria-label="Lọc trạng thái"><option value="">Tất cả trạng thái</option><option value="live">Đang kết nối</option><option value="saved">Đã lưu</option><option value="attention">Cần chú ý</option><option value="reauth">Cần đăng nhập</option><option value="unknown">Chưa xác định</option><option value="ok">Sống (kiểm tra OK)</option><option value="spam">Spam / bị hạn chế</option><option value="dead">Die · thu hồi · khoá</option></select><select id="labelFilter" aria-label="Lọc theo nhãn"><option value="">Tất cả nhãn</option></select><button id="reload">Làm mới</button></div>
+<div class="tools"><input type="search" id="accountSearch" placeholder="Tìm tên, nhãn hoặc @username" aria-label="Tìm tài khoản"><select id="accountFilter" aria-label="Lọc trạng thái"><option value="">Tất cả trạng thái</option><option value="live">Đang kết nối</option><option value="saved">Đã lưu</option><option value="attention">Cần chú ý</option><option value="reauth">Cần đăng nhập</option><option value="unknown">Chưa xác định</option><option value="ok">Sạch (SpamBot báo OK)</option><option value="spam">Spam / bị giới hạn gửi</option><option value="dead">Die · thu hồi · khoá</option></select><select id="labelFilter" aria-label="Lọc theo nhãn"><option value="">Tất cả nhãn</option></select><button id="reload">Làm mới</button></div>
 <div id="bulkBar" class="tools bulk" hidden>
 <div class="line">
 <label class="check"><input type="checkbox" id="selectAll"> Chọn trang này</label>
@@ -108,7 +108,7 @@ dialog{max-height:min(92dvh,660px)}
 <div class="line ops">
 <div class="bulk-ops">
 <button id="bulkCheck" type="button">Kiểm tra</button>
-<button id="bulkHealth" type="button">Kiểm tra sức khoẻ</button>
+<button id="bulkHealth" type="button" title="Đọc tài khoản rồi hỏi @SpamBot về tình trạng hạn chế. Mỗi tài khoản gửi 1 tin /start cho @SpamBot.">Check spam (@SpamBot)</button>
 <button id="bulkConnect" type="button">Kết nối</button>
 <button id="bulkPause" type="button">Tạm dừng</button>
 <button id="bulkForget" type="button" class="danger">Xoá</button>
@@ -172,7 +172,7 @@ window.addEventListener("message",e=>{
 let data=null,slot=0,screen="",busy=false,polling=false,previous="",activeId="",stopped=false,qrEnd=0,seq=0,offset=0;
 const pageSize=100;
 const states={live:"Đang kết nối",saved:"Đã lưu",reauth:"Cần đăng nhập",unknown:"Chưa xác định"};
-const healths={ok:["Sống","ok"],limited:["Chờ giới hạn","warn"],spam:["Spam","bad"],restricted:["Bị hạn chế","warn"],banned:["Bị khoá","bad"],deleted:["Đã xoá","bad"],revoked:["Thu hồi","bad"],missing:["Thiếu tệp","bad"],error:["Lỗi kiểm tra","warn"]};
+const healths={ok:["Sạch","ok"],limited:["Chờ giới hạn","warn"],spam:["Spam","bad"],restricted:["Bị hạn chế","warn"],banned:["Bị khoá","bad"],deleted:["Đã xoá","bad"],revoked:["Thu hồi","bad"],missing:["Thiếu tệp","bad"],error:["Lỗi kiểm tra","warn"],unknown:["Chưa rõ","warn"]};
 function healthLine(r,now){
  const info=healths[r.health];
  if(!info)return null;
@@ -288,7 +288,8 @@ function updateSelectionUi(){
  $("selectAll").checked=page.length>0&&page.every(n=>selection.has(n));
  $("selectAll").disabled=!page.length;
  const b=data?.bulk;
- $("bulkProgress").textContent=b&&b.running?`${b.op} · ${b.done}/${b.total}`:b?`${b.op} xong · ${b.total} tài khoản`:"";
+ const label=b?(b.op==="health"?"check spam":b.op):"";
+ $("bulkProgress").textContent=b&&b.running?`${label} · ${b.done}/${b.total}`:b?`${label} xong · ${b.total} tài khoản`:"";
  $("dashSelected").textContent=n;
  $("dashLabels").textContent=(data?.labels||[]).length+" nhãn";
 }
@@ -304,7 +305,7 @@ function render(){
  const live=data.counts?.live||0,stored=data.stored??data.total??0;
  $("count").textContent=stored+" tài khoản đã lưu · "+live+" đang kết nối";
  const hc=data.health_counts||{};
- $("healthLine").textContent=stored?[["ok","sống "+(hc.ok||0)],["spam","spam "+(hc.spam||0)],["limited","chờ giới hạn "+(hc.limited||0)],["bad","die "+(hc.dead??((hc.revoked||0)+(hc.banned||0)+(hc.deleted||0)+(hc.missing||0)))]].map(([k,t])=>t).join(" · "):"";
+ $("healthLine").textContent=stored?[["sạch "+(hc.ok||0)],["spam "+((hc.spam||0)+(hc.limited||0))],["die "+((hc.revoked||0)+(hc.banned||0)+(hc.deleted||0)+(hc.missing||0))]].map(t=>t).join(" · "):"";
  $("dashTotal").textContent=stored;
  $("dashLive").textContent=live;
  $("dashSaved").textContent=data.counts?.saved||0;
