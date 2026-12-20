@@ -120,6 +120,12 @@ class Local(unittest.IsolatedAsyncioTestCase):
     async def finish(self):
         await asyncio.gather(*list(self.b.tasks.values()),return_exceptions=True)
         self.assertFalse(self.b.tasks)
+        # Bulk actions (including the health check) run on their own task, and the
+        # backend clears that attribute when it finishes, so keep our own handle.
+        task=self.b.bulk_task
+        if task:
+            await asyncio.wait_for(asyncio.shield(task),30)
+            await asyncio.gather(task,return_exceptions=True)
     async def qr(self):
         await self.config()
         await self.post("/login",{"method":"qr"})
