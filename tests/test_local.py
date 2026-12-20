@@ -15,6 +15,7 @@ class Fake:
         self.path=Path(path)
         self.path.touch()
         self.creds=creds
+        self.opts=opts
         self.connected=False
         self.wait=asyncio.Event()
         self.opened.append(self)
@@ -189,6 +190,26 @@ class Local(unittest.IsolatedAsyncioTestCase):
         await self.finish()
         self.assertIn("API ID",self.b.notice)
         self.assertIn("my.telegram.org",self.b.notice)
+    async def test_client_uses_official_retry_policy(self):
+        await self.config()
+        await self.post("/login",dict(method="phone"))
+        job=await self.phase("phone")
+        opts=Fake.opened[-1].opts
+        self.assertTrue(opts.get("raise_last_call_error"))
+        self.assertGreaterEqual(opts.get("request_retries"),1)
+        self.assertGreaterEqual(opts.get("connection_retries"),2)
+        await self.post("/answer",dict(id=job["id"],cancel=True))
+        await self.finish()
+    async def test_migrate_error_is_explained(self):
+        class Migrating(Fake):
+            async def send_code_request(self,phone):raise errors.PhoneMigrateError(None,5)
+        await self.config()
+        self.b.factory=Migrating
+        await self.post("/login",dict(method="phone"))
+        job=await self.phase("phone")
+        await self.answer("phone","+84912345678")
+        await self.finish()
+        self.assertIn("DC 5",self.b.notice)
     async def test_cancel_and_lock(self):
         await self.config();await self.post("/login",{"method":"qr"})
         j=await self.phase("qr")

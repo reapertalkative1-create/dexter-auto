@@ -469,8 +469,9 @@ class Backend:
                 raise Problem("Thiếu tệp phiên. Đăng nhập lại trên web.")
             c=self.clients.pop(n,None)
             if not c:
-                c=self.factory(str(path),*self.credentials(n),connection_retries=1,request_retries=0,
-                               flood_sleep_threshold=0,device_model="DEXTER Backend")
+                c=self.factory(str(path),*self.credentials(n),connection_retries=2,request_retries=1,
+                               flood_sleep_threshold=0,raise_last_call_error=True,
+                               device_model="DEXTER Backend")
             if not c.is_connected():await asyncio.wait_for(c.connect(),20)
             if op=="logout":
                 if not await asyncio.wait_for(c.log_out(),20):
@@ -519,6 +520,12 @@ class Backend:
         except errors.PhoneCodeEmptyError:message="Telegram không nhận tin nhắn. Hãy nhập lại số (hoặc dùng số) để gửi lại mã."
         except errors.PhoneCodeExpiredError:message="Mã đã hết hạn. Đăng nhập lại để nhận mã mới."
         except errors.PasswordHashInvalidError:message="Mật khẩu hai bước chưa đúng."
+        except errors.PhoneMigrateError as exc:
+            message=f"Telegram chuyển số này sang máy chủ DC {exc.new_dc} nhưng chưa kết nối được. Hãy thử lại sau ít phút."
+        except errors.NetworkMigrateError:message="Telegram yêu cầu chuyển máy chủ. Hãy thử lại sau ít phút."
+        except errors.RPCError as exc:
+            name=type(exc).__name__
+            message=(f"Telegram từ chối: {name}. Hãy thử lại sau ít phút.")
         except (errors.UnauthorizedError,errors.SessionRevokedError,errors.SessionExpiredError,errors.AuthKeyUnregisteredError):
             self.registry.state(n,"reauth")
             message="Phiên đã hết hiệu lực. Hãy đăng nhập lại."
