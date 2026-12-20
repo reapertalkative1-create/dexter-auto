@@ -1,33 +1,29 @@
-# DEXTER • Backend chạy nền cho Windows x64
+# DEXTER · Điều khiển trên web
 
-## Cài đặt → API Telegram
+1. Thoát bản cũ bằng nút Dừng backend hoặc đóng cửa sổ cũ. Giữ nguyên thư mục dữ liệu.
+2. Giải nén, chạy DEXTER.exe trên Windows x64. Backend chạy nền và mở https://dexter-auto.finnhr.workers.dev/#manager trong trình duyệt mặc định. Nếu trình duyệt hỏi, cho phép trang này kết nối với máy của bạn.
+3. Vào Cài đặt → API Telegram. Nhập API ID và API Hash một lần và chờ Đã lưu trên backend. Muốn thay API, chọn Thay đổi API → Lưu thay đổi. Tài khoản cũ có cấu hình riêng tiếp tục dùng cấu hình đó.
+4. Vào Quản lý Session → Đăng nhập Telegram. Quét QR hoặc nhập số điện thoại và xác minh. Chỉ dùng tài khoản của bạn.
+5. Đóng tab vẫn giữ phiên và kết nối. Mở lại trang trên cùng máy và trình duyệt. Nếu trình duyệt chặn bộ nhớ của khung nhúng hoặc backend đã khởi động lại, chạy DEXTER.exe một lần nữa. Nút Dừng backend ngắt kết nối và giữ phiên.
 
-Mở DEXTER.exe và nhập API ID và API Hash của ứng dụng trên trang điều khiển cục bộ. Khi cả hai đúng định dạng, DEXTER tự lưu sau 0,7 giây và hiện **Đã lưu trên backend**. Telegram xác minh thông tin khi bạn đăng nhập. Dùng **Thay đổi API → Lưu thay đổi** nếu cần sửa.
+## Hoạt động
 
-Đăng nhập bằng QR hoặc số điện thoại. Sau khi đăng xuất, mở lại máy hoặc thêm tài khoản, cấu hình vẫn được dùng lại dưới cùng tài khoản hệ điều hành. Không cần ghép nối web. Trên Ubuntu Desktop, dùng `bash START-CONNECT.sh` từ mã nguồn GitHub. Ubuntu lưu cấu hình tại `~/.local/share/DexterLogin/telegram/app.cfg` với quyền 0600, không mã hóa.
+Trang web và backend cần chạy trên cùng máy. Trang chỉ hiển thị phần điều khiển qua khung nhúng được giới hạn theo tên miền. Cổng 18769 chỉ nhận yêu cầu nội bộ. Không mở cổng ra Internet. Không cần gõ địa chỉ IP hoặc ghép mã giám sát để đăng nhập Telegram.
 
-## Vận hành
+DEXTER mở trang bằng liên kết ghép tạm thời dùng một lần, hiệu lực 3 phút. Không chia sẻ liên kết mở ban đầu. Mã nằm sau dấu # và được trang xóa trước khi chuyển vào khung nhúng. Khóa điều khiển trong bộ nhớ trình duyệt chỉ có hiệu lực tới khi backend dừng. Không chia sẻ tệp phiên. Trên máy dùng chung, hãy dừng backend sau khi dùng.
 
-- Chạy DEXTER.exe một lần. Tiến trình chạy dưới tài khoản Windows hiện tại, không có cửa sổ Tk hay console. DEXTER tự mở trình duyệt mặc định vào trang quản lý. Nhấn lại EXE để trở về trang điều khiển đang dùng. Nếu đã tắt trình duyệt mặc định, hãy chọn lại ứng dụng mặc định cho HTTP trong Windows.
-- Không tự cài dịch vụ, không tự khởi động cùng Windows. Sau khi khởi động lại máy, chạy lại EXE. Đóng tab không dừng backend. Chọn Dừng backend để ngắt kết nối và giữ các phiên. Nút Tạm dừng giữ trạng thái tài khoản cho tới khi chọn Kết nối. Đăng xuất yêu cầu xác nhận và thu hồi phiên tương ứng khi Telegram chấp nhận.
-- DEXTER thử khôi phục những phiên còn hiệu lực khi khởi động. Nếu Telegram thu hồi phiên, dùng Đăng nhập để xác minh lại. Nếu mất mạng lúc khởi động, chọn Kết nối sau khi mạng trở lại.
-- Giao diện cục bộ dùng cổng 18769. EXE mở trang với khóa điều khiển riêng cho lần chạy và xóa khóa khỏi thanh địa chỉ. Khóa điều khiển tạm ở sessionStorage của tab nhằm cho phép F5. Nếu chỉ gõ địa chỉ hoặc mở một tab khác không có khóa, hãy chạy lại EXE. Không chia sẻ đường dẫn mở ban đầu.
-- API ID, API Hash và phiên Telethon được giữ ở backend. Trang web gửi đầu vào để xác minh trên loopback. Mã OTP và mật khẩu hai bước không được ứng dụng lưu ra tệp. Trình quản lý mật khẩu của trình duyệt có thể đưa ra đề nghị ghi nhớ riêng.
-- Dữ liệu cũ nằm tại %LOCALAPPDATA%\DexterLogin\telegram. Giữ nguyên cả thư mục khi nâng cấp. Phiên Telethon là tệp SQLite nhạy cảm, không cung cấp cho người khác. Trên Windows, cấu hình API và khóa ghép web dùng DPAPI theo tài khoản Windows. Tệp .session giữ định dạng Telethon cũ. Các cấu hình API riêng còn dùng được sẽ được ưu tiên. Nếu các API riêng giống nhau và chưa có cấu hình chung, DEXTER dùng lại cho tài khoản mới.
-- Tùy chọn Đồng bộ trạng thái lên web giữ mã ghép ở backend tới khi hết hạn hoặc bị thu hồi. Phần web Cloudflare chỉ theo dõi thiết bị và có thể yêu cầu mở tab điều khiển cục bộ trên cùng máy. Chỉ gửi thông tin hiển thị tài khoản nếu bạn bật chia sẻ. Không truyền phiên, QR, API Hash, OTP hay 2FA tới Worker. Trình duyệt có thể yêu cầu quyền truy cập mạng cục bộ khi bắt đầu từ Worker. Luôn có thể vào bằng EXE. Gói không tự triển khai Cloudflare.
-- Tệp Windows tự dựng chưa ký số. Chi tiết triển khai web có trong [hướng dẫn cài đặt](docs/DEPLOY.md).
+API và phiên Telegram ở thư mục %LOCALAPPDATA%\DexterLogin\telegram. Windows bảo vệ cấu hình bằng DPAPI. Tệp phiên Telethon vẫn cần giữ bí mật. Trên Ubuntu, cấu hình lưu trong ~/.local/share/DexterLogin/telegram/app.cfg với quyền 0600, không mã hóa. OTP và mật khẩu hai bước chỉ dùng để xác minh. DEXTER không gửi các giá trị này lên Worker. Tùy chọn đồng bộ tên và trạng thái ở phần giám sát hoạt động riêng.
 
-## Mã nguồn
-Có thể xây dựng lại trên Windows x64 bằng Python 3.12 và Node.js 22 trong thư mục source.
+Nếu khởi động thất bại, xem %LOCALAPPDATA%\DexterLogin\khoi-dong.txt. Bản Windows chưa ký số. Tham số --background chỉ khởi động nền. Mở DEXTER.exe bình thường để cấp quyền cho một tab web. DEXTER không tự khởi động cùng hệ điều hành.
+
+## Xây dựng và kiểm thử
+
+Trên Ubuntu Desktop chạy `bash START-CONNECT.sh`. Trên Windows x64 dùng Python 3.12 và Node.js 22. Có thể chạy trực tiếp từ mã nguồn bằng `pythonw login/control/launcher.py` sau khi cài thư viện.
 
     python -m pip install -r requirements-build.txt
-    python scripts/build_windows.py
-
-Tệp tạo mới ở dist/DEXTER.exe. Để chạy từ mã nguồn đã cài thư viện, dùng pythonw login/control/launcher.py trên Windows. Lệnh --background chỉ chạy nền. Mở bằng lệnh thông thường để vào trang điều khiển. Lệnh --self-test chạy thử trên dữ liệu tạm và không kết nối Telegram.
-
-## Kiểm thử
     python -m unittest discover -s tests -v
     python tests/check_web.py
     node --test cloudflare/*.test.mjs
+    python scripts/build_windows.py
 
-Kiểm tra JavaScript cần Node 22+. Bài kiểm tra tương tác chạy script nhúng với DOM giả và backend HTTP thật. Test Telegram dùng tài khoản mô phỏng. Không có tài khoản, mật khẩu, mã đăng nhập hoặc dữ liệu cá nhân thật trong gói.
+Kết quả Windows ở dist/DEXTER.exe. Các bài kiểm thử đăng nhập dùng Telegram mô phỏng. Xem [hướng dẫn triển khai](docs/DEPLOY.md).

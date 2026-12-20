@@ -6,6 +6,7 @@ from pathlib import Path
 import secrets
 import re
 import time
+import hmac
 import urllib.error
 import webbrowser
 from contextlib import suppress
@@ -15,6 +16,13 @@ from agent import DEFAULT_URL, measure
 
 PORT=18769
 WEB_ORIGIN=DEFAULT_URL
+
+def dashboard_url(key):
+    # The fragment never reaches the Worker. Redeem once, in the embedded view.
+    grant = str(int(time.time())) + "." + secrets.token_hex(16)
+    proof = hmac.digest(key.encode(), grant.encode(), "sha256").hex()
+    return WEB_ORIGIN+"/#attach/"+grant+"."+proof
+
 
 class Monitor:
     def __init__(self, home, port):
@@ -90,9 +98,8 @@ class Controller:
         self.token=secrets.token_hex(32)
         self.nonce=secrets.token_hex(16)
         self.exit=asyncio.Event()
-        self.requests={}
-        self.last_open=-100
-        self.processing=set()
+        self.used_grants={}
+        self.authority=secrets.token_hex(32)
 
     async def open(self,background=False,factory=None):
         self.http=await asyncio.start_server(self.handle,"127.0.0.1",self.port,limit=16384,start_serving=False)
@@ -105,26 +112,28 @@ class Controller:
         self.pulse=self.backend.folder/"active"
         self.pulse.write_bytes(secrets.token_hex(16).encode())
         self.monitor=Monitor(self.home,self.port)
-        atomic(self.marker,self.token.encode())
+        atomic(self.marker,self.authority.encode())
         await self.http.start_serving()
         self.backend.restore()
         self.monitor_task=asyncio.create_task(self.monitor.run())
         self.pulse_task=asyncio.create_task(self.maintain())
-        if not background:self.launch()
+        if not background:await asyncio.to_thread(self.opener,dashboard_url(self.authority))
 
     async def maintain(self):
         while True:
             self.pulse.touch()
-            now=time.monotonic()
-            for k in list(self.requests):
-                if self.requests[k][1]<now:
-                    self.requests.pop(k,None)
-                    self.backend.remote_status.pop(k,None)
+            self.used_grants={k:v for k,v in self.used_grants.items() if v>time.time()}
             await asyncio.sleep(5)
 
-    def launch(self,fragment=""):
-        self.last_open=time.monotonic()
-        asyncio.create_task(asyncio.to_thread(self.opener,self.origin+"/#"+self.token+fragment))
+    def claim(self, proof):
+        if not re.fullmatch(r"[0-9]{10}\.[a-f0-9]{32}\.[a-f0-9]{64}",proof):return False
+        grant, sig = proof.rsplit(".",1)
+        issued=int(grant.split(".")[0])
+        if grant in self.used_grants or not 0<=time.time()-issued<180:return False
+        expected=hmac.digest(self.authority.encode(),grant.encode(),"sha256").hex()
+        if not secrets.compare_digest(sig,expected):return False
+        self.used_grants[grant]=issued+180
+        return True
 
     async def close(self):
         self.http.close()
@@ -135,37 +144,19 @@ class Controller:
         self.pulse.unlink(missing_ok=True)
         self.marker.unlink(missing_ok=True)
 
-    def bridge(self,verb,path,h):
-        # Existing Worker buttons can only open the local login chooser and poll a coarse phase.
-        m=re.fullmatch(r"/desktop/(start/(qr|phone)|status)/([a-f0-9]{32})",path)
-        settings = path == "/desktop/settings"
-        if (not m and not settings) or h.get("origin")!=WEB_ORIGIN: return 403,{},""
-        method="POST" if settings or m[2] else "GET"
-        cors=f"Access-Control-Allow-Origin: {WEB_ORIGIN}\r\nAccess-Control-Allow-Methods: {method}\r\nAccess-Control-Allow-Headers: X-Dexter-Desktop\r\nVary: Origin\r\n"
-        if verb=="OPTIONS" and h.get("access-control-request-method")==method:
-            return 204,{},cors+"Access-Control-Allow-Private-Network: true\r\n"
-        if verb!=method or h.get("x-dexter-desktop")!="1":return 403,{},""
-        if settings:
-            # The web dashboard may open this view, but never read or write API settings.
-            if self.backend.job or time.monotonic()-self.last_open<2:
-                return 409,{"phase":"busy"},cors
-            self.launch("/settings")
-            return 202,{"phase":"running"},cors
-        rid=m[3]
-        if method=="POST":
-            if self.backend.job or rid in self.requests or time.monotonic()-self.last_open<2:
-                return 409,{"phase":"busy"},cors
-            self.requests[rid]=(m[2],time.monotonic()+360)
-            self.launch("/"+m[2]+"/"+rid)
-            return 202,{"phase":"running"},cors
-        phase=self.backend.remote_status.get(rid,"running" if rid in self.requests else "missing")
-        return 200,{"phase":phase},cors
-
     async def dispatch(self,verb,path,h,body):
         if h.get("host")!=self.host:return 403,{},""
-        if path.startswith("/desktop/"):return self.bridge(verb,path,h)
+        if path=="/desktop/panel" and verb=="GET" and h.get("sec-fetch-dest")=="iframe":
+            return 200,self.page,""
+        if path=="/desktop/ready" and h.get("origin")==WEB_ORIGIN:
+            cors=(f"Access-Control-Allow-Origin: {WEB_ORIGIN}\r\nVary: Origin\r\n"
+                  "Access-Control-Allow-Methods: GET\r\nAccess-Control-Allow-Private-Network: true\r\n")
+            if verb=="OPTIONS":return 204,{},cors
+            if verb=="GET":return 200,{"embedded":True},cors
         if h.get("sec-fetch-site","none") not in ("none","same-origin"):return 403,{},""
-        if verb=="GET" and path=="/":return 200,self.page,""
+        if verb=="POST" and path=="/claim" and h.get("origin")==self.origin:
+            if self.claim(h.get("x-dexter-grant","")):return 200,{"token":self.token},""
+            return 403,{},""
         if verb=="GET" and path=="/health":return 200,{"service":"dexter-local-background"},""
         if not secrets.compare_digest(self.token,h.get("x-dexter","")):return 403,{},""
         if verb=="GET" and path=="/accounts":
@@ -179,9 +170,7 @@ class Controller:
         elif path=="/login":
             n=data.get("slot",0)
             if type(n)!=int or not 0<=n<=50:raise ValueError()
-            rid=data.get("request")
-            if not rid or rid not in self.requests:rid=None
-            self.backend.start("login",n,data.get("method"),rid)
+            self.backend.start("login",n,data.get("method"))
         elif path=="/answer":self.backend.reply(data)
         elif m:
             if m[1]=="logout" and data.get("confirm") is not True:raise Problem("Hãy xác nhận đăng xuất.")
@@ -214,10 +203,13 @@ class Controller:
         except Exception:code,payload,cors=400,{"error":"Yêu cầu không hợp lệ."},""
         mime="text/html" if isinstance(payload,bytes) else "application/json"
         data=payload if isinstance(payload,bytes) else (b"" if code==204 else json.dumps(payload).encode())
+        is_panel=mime=="text/html"
+        corp="cross-origin" if is_panel else "same-origin"
+        ancestors=WEB_ORIGIN if is_panel else "'none'"
         with suppress(OSError):
             writer.write((f"HTTP/1.1 {code} Response\r\n{cors}Connection: close\r\nContent-Type: {mime}; charset=utf-8\r\n"
                           f"Content-Length: {len(data)}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n"
-                          "X-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: same-origin\r\n"
-                          f"Content-Security-Policy: default-src 'none'; script-src 'nonce-{self.nonce}'; style-src 'nonce-{self.nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n\r\n").encode()+data)
+                          f"X-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: {corp}\r\n"
+                          f"Content-Security-Policy: default-src 'none'; script-src 'nonce-{self.nonce}'; style-src 'nonce-{self.nonce}'; connect-src 'self'; frame-ancestors {ancestors}; base-uri 'none'; form-action 'none'\r\n\r\n").encode()+data)
             await writer.drain()
         writer.close()

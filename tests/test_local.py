@@ -5,7 +5,7 @@ from datetime import datetime, timezone, timedelta
 root=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(root/"login"/"control"),str(root/"monitor")]
 from launcher import reopen
-from server import Controller,WEB_ORIGIN
+from server import Controller,WEB_ORIGIN,dashboard_url
 from backend import atomic,read_config,Problem,errors
 from telethon import TelegramClient
 
@@ -63,7 +63,7 @@ class Local(unittest.IsolatedAsyncioTestCase):
         h,raw=(await reader.read()).split(b"\r\n\r\n",1)
         writer.close();await writer.wait_closed()
         self.assertIn(b"no-store",h)
-        return int(h.split()[1]),json.loads(raw) if path!="/" else raw
+        return int(h.split()[1]),raw if b"text/html" in h else json.loads(raw)
     async def post(self,path,body={}):
         n,d=await self.request(path,body)
         self.assertEqual(n,202,d)
@@ -142,7 +142,9 @@ class Local(unittest.IsolatedAsyncioTestCase):
         await self.qr()
         self.assertTrue(await reopen(self.home,self.ctrl.port,False,self.pages.append))
         self.assertEqual(len(self.pages),1)
-        self.assertIn(self.ctrl.token,self.pages[0])
+        self.assertTrue(self.pages[0].startswith(WEB_ORIGIN+"/#attach/"))
+        self.assertNotIn(self.ctrl.token,self.pages[0])
+        self.assertNotIn(self.ctrl.authority,self.pages[0])
         self.assertTrue(self.b.clients[1].connected)
         before=self.ctrl.token
         await self.ctrl.close()
@@ -197,32 +199,40 @@ class Local(unittest.IsolatedAsyncioTestCase):
         for patch in [{"x-dexter":""},{"origin":"https://example.org"},{"sec-fetch-site":"cross-site"},{"host":"example.org"},{"origin":WEB_ORIGIN}]:
             self.assertEqual((await self.request("/configure",{},dict(self.auth,**patch)))[0],403)
         self.assertEqual((await self.request("/accounts",headers={"host":self.ctrl.host}))[0],403)
-        code,html=await self.request("/")
-        self.assertEqual(code,200);self.assertNotIn(self.ctrl.token.encode(),html)
-        self.assertNotIn(b"tkinter",html);self.assertIn(b'id="tgPhone"',html)
+        self.assertEqual((await self.request("/"))[0],403)
+        self.assertEqual((await self.request("/desktop/panel"))[0],403)
+        header={"host":self.ctrl.host,"sec-fetch-dest":"iframe","sec-fetch-site":"cross-site"}
+        code,html=await self.request("/desktop/panel",headers=header)
+        self.assertEqual(code,200)
+        self.assertNotIn(self.ctrl.token.encode(),html)
+        self.assertIn(b'id="tgPhone"',html)
         self.assertFalse(self.pages)
-    async def test_dashboard_opens_settings_without_access(self):
-        h={"origin":WEB_ORIGIN,"host":self.ctrl.host,"x-dexter-desktop":"1"}
+
+    async def test_website_can_only_probe_readiness(self):
+        web={"origin":WEB_ORIGIN,"host":self.ctrl.host,"sec-fetch-site":"cross-site"}
         await self.config()
-        self.assertEqual((await self.request("/desktop/settings",{},dict(h,origin="https://example.org")))[0],403)
-        self.assertEqual((await self.request("/desktop/settings",headers=h))[0],403)
-        self.assertEqual(await self.request("/desktop/settings",{},h),(202,{"phase":"running"}))
-        for _ in range(100):
-            if self.pages:break
-            await asyncio.sleep(.01)
-        self.assertEqual(self.pages,[self.ctrl.origin+"/#"+self.ctrl.token+"/settings"])
-        self.assertEqual((await self.request("/configure",{},h))[0],403)
-        self.assertEqual((await self.request("/accounts",headers=h))[0],403)
+        self.assertEqual(await self.request("/desktop/ready",headers=web),(200,{"embedded":True}))
+        self.assertEqual((await self.request("/desktop/ready",headers=dict(web,origin="https://example.org")))[0],403)
+        for path in ("/desktop/settings","/desktop/start/qr/"+"a"*32,"/configure","/claim","/answer"):
+            self.assertEqual((await self.request(path,{},web))[0],403)
+        self.assertEqual((await self.request("/accounts",headers=web))[0],403)
+        self.assertFalse(self.pages)
         self.assertIsNone(self.b.job)
 
-    async def test_remote_button_only_opens_local_web(self):
-        rid="e"*32
-        h={"origin":WEB_ORIGIN,"host":self.ctrl.host,"x-dexter-desktop":"1"}
-        result=await self.request("/desktop/start/qr/"+rid,{},h)
-        self.assertEqual(result,(202,{"phase":"running"}))
-        self.assertIsNone(self.b.job)
-        self.assertEqual((await self.request("/accounts",headers=h))[0],403)
-        self.assertEqual((await self.request("/desktop/status/"+rid,headers=h))[1],{"phase":"running"})
+    async def test_grant_once_only_on_same_origin(self):
+        from unittest.mock import patch
+        from time import time
+        url=dashboard_url(self.ctrl.authority)
+        self.assertTrue(url.startswith(WEB_ORIGIN+"/#attach/"))
+        grant=url.split("#attach/")[1]
+        h={"origin":self.ctrl.origin,"host":self.ctrl.host,"x-dexter-grant":grant}
+        self.assertEqual((await self.request("/claim",{},dict(h,origin=WEB_ORIGIN)))[0],403)
+        with patch("server.time.time",return_value=time()+181):
+            self.assertEqual((await self.request("/claim",{},h))[0],403)
+        self.assertEqual(await self.request("/claim",{},h),(200,{"token":self.ctrl.token}))
+        self.assertEqual((await self.request("/claim",{},h))[0],403)
+        self.assertFalse(self.pages)
+
     async def test_no_data_config(self):
         self.assertEqual((await self.request("/login",{"method":"phone"}))[0],409)
         self.assertEqual((await self.request("/configure",dict(api_id="invalid",api_hash="123")))[0],409)

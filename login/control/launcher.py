@@ -10,7 +10,7 @@ if not getattr(sys,"frozen",False):
     source=Path(__file__).resolve()
     sys.path[:0]=[str(source.parent),str(source.parents[2]/"monitor")]
 from backend import protect
-from server import Controller,PORT
+from server import Controller,PORT,dashboard_url
 
 HOME=(Path(os.environ["LOCALAPPDATA"]) if os.name=="nt" else Path.home()/".local"/"share")/"DexterLogin"
 
@@ -28,7 +28,7 @@ async def reopen(home,port,background=False,opener=webbrowser.open):
                 raw+=await asyncio.wait_for(reader.read(4096),2)
             writer.close()
             if json.loads(raw.split(b"\r\n\r\n")[1]).get("service")!="dexter-local-background":return False
-            if not background:await asyncio.to_thread(opener,f"http://127.0.0.1:{port}/#"+key)
+            if not background:await asyncio.to_thread(opener,dashboard_url(key))
             return True
         except (OSError,ValueError,IndexError,asyncio.TimeoutError):
             await asyncio.sleep(.1)
@@ -67,7 +67,7 @@ def entry():
         path=HOME/"khoi-dong.txt"
         reason=str(exc) if type(exc) is RuntimeError else type(exc).__name__
         path.write_text("DEXTER không khởi động được. "+reason+"\nĐóng bản cũ nếu đang chạy. Kiểm tra cổng 18769 và thư mục dữ liệu.",encoding="utf-8-sig")
-        if not sys.argv[1:]:webbrowser.open(path.as_uri())
+
         raise SystemExit(1)
 
 if __name__=="__main__":entry()

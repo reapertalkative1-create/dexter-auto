@@ -14,10 +14,16 @@ main,.top{max-width:1090px;margin:auto;padding:0 26px}header{background:var(--ba
 #apiForm{gap:14px}.apiInputs{display:grid;grid-template-columns:1fr 2fr;gap:14px}
 #apiNote{overflow-wrap:anywhere}#apiNote.bad{color:var(--error)}#configured.saved{color:var(--ok)}
 @media(max-width:650px){.apiInputs{grid-template-columns:1fr}#apiForm input{font-size:16px}}
+body{background:transparent}main{padding:0 1px;max-width:none}.top{padding:0 3px;min-height:36px}
+header{background:transparent;border:0}.hero{margin:14px 0}.hero h1{font-size:21px;letter-spacing:0}
+#settings{margin-top:8px}.hero button{max-width:100%}
+html[data-view=settings] .hero,html[data-view=settings] section.panel{display:none}
+html[data-view=manager] #settings:has(#configured.saved):not([open]){display:none}
+dialog{max-height:min(92dvh,660px)}
 </style>
 </head>
 <body>
-<header><div class="top"><div class="brand"><span class="mark">›_</span> DEXTER</div><div class="actions"><span class="status" id="health">Đang kết nối</span><button type="button" id="switchMode">Sáng / tối</button></div></div></header>
+<header><div class="top"><span class="status" id="health">Đang kết nối</span><button id="switchMode" hidden>Sáng / tối</button></div></header>
 <main>
 <div class="bar hero"><div><h1>Tài khoản Telegram</h1><p class="sub" id="count">Đang tải danh sách…</p></div><button class="primary" id="teleLogin" disabled>＋ Đăng nhập Telegram</button></div>
 <div id="banner" hidden role="alert"></div>
@@ -42,11 +48,11 @@ main,.top{max-width:1090px;margin:auto;padding:0 26px}header{background:var(--ba
 <div class="tools"><input type="search" id="accountSearch" placeholder="Tìm tên hoặc @username" aria-label="Tìm tài khoản"><select id="accountFilter" aria-label="Lọc trạng thái"><option value="">Tất cả trạng thái</option><option value="live">Đang kết nối</option><option value="saved">Đã lưu</option><option value="reauth">Cần đăng nhập</option><option value="unknown">Chưa xác định</option></select><button id="reload">Làm mới</button></div>
 <div id="accounts"></div></section>
 <details><summary>Đồng bộ trạng thái lên web <span id="pairState" class="sub">Tùy chọn</span></summary>
-<div class="body"><p class="sub">Dùng mã từ <a href="https://dexter-auto.finnhr.workers.dev" target="_blank" rel="noopener noreferrer">Trung tâm vận hành</a> nếu cần theo dõi CPU, RAM và kết nối. Đăng nhập Telegram trên máy này không cần ghép nối.</p>
+<div class="body"><p class="sub">Dùng mã từ Trung tâm vận hành nếu cần theo dõi CPU, RAM và kết nối. Đăng nhập Telegram trên máy này không cần ghép nối.</p>
 <input type="password" id="pairCode" autocomplete="off" placeholder="Mã kết nối một lần" aria-label="Mã kết nối">
 <label><input type="checkbox" id="share"> Chia sẻ tên, @username và trạng thái tài khoản với web đã ghép nối</label>
 <div><button id="pair">Kết nối</button></div><p class="sub" id="pairNote" role="status"></p></div></details>
-<footer class="bar"><span>Đóng tab vẫn giữ kết nối. Mở lại DEXTER.exe để quay về đây.</span><button class="ghost danger" id="shutdown">Dừng backend</button></footer>
+<footer class="bar"><span>Đóng tab vẫn giữ kết nối.</span><button class="ghost danger" id="shutdown">Dừng backend</button></footer>
 </main>
 <dialog id="tgModal" aria-labelledby="title"><div class="bar"><h2 id="title">Đăng nhập Telegram</h2><button class="ghost" id="tgClose" aria-label="Đóng">×</button></div>
 <div class="body">
@@ -63,11 +69,24 @@ main,.top{max-width:1090px;margin:auto;padding:0 26px}header{background:var(--ba
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
-const parts=location.hash.slice(1).split("/");
-let token=parts[0],requestId=parts[2]||"",preferred=parts[1]||"";
-if(!/^[a-f0-9]{64}$/.test(token))token="";
-if(token)history.replaceState(null,"",location.pathname);
-try{if(token)sessionStorage.setItem("dexter-control",token);else token=sessionStorage.getItem("dexter-control")||""}catch{}
+const dashboard="https://dexter-auto.finnhr.workers.dev";
+let token="",preferred="",requestId="";
+const grant=location.hash.slice(1);
+if(grant)history.replaceState(null,"",location.pathname);
+function report(state){
+ parent.postMessage({kind:"dexter-panel",state},dashboard);
+}
+function setView(view){
+ const settings=view==="settings";
+ document.documentElement.dataset.view=settings?"settings":"manager";
+ if(settings)$("settings").open=true;
+ else if(data?.configured&&!editing)$("settings").open=false;
+}
+window.addEventListener("message",e=>{
+ if(e.source!==parent||e.origin!==dashboard||e.data?.kind!=="dexter-view")return;
+ document.documentElement.dataset.theme=e.data.light?"light":"dark";
+ setView(e.data.view);
+});
 let data=null,slot=0,screen="",busy=false,polling=false,previous="",activeId="",stopped=false,qrEnd=0,seq=0;
 const states={live:"Đang kết nối",saved:"Đã lưu",reauth:"Cần đăng nhập",unknown:"Chưa xác định"};
 const modal=$("tgModal");
@@ -97,7 +116,7 @@ function settingsView(){
  const saved=data.configured;
  if(knownConfig!==saved){
   if(saved)clearApi();
-  $("settings").open=!saved;
+  $("settings").open=!saved||document.documentElement.dataset.view==="settings";
   knownConfig=saved;
  }
  $("configured").textContent=saved?"Đã lưu trên backend":"Chưa thiết lập";
@@ -214,6 +233,7 @@ async function refresh(){
  }catch(e){
   if(stamp!==seq||stopped)return;
   if(activeId){closeLogin();data=null}
+  if(e.message.includes("DEXTER.exe"))report("locked");
   $("health").textContent="Mất kết nối";$("health").className="status reauth";$("teleLogin").disabled=true;
   showError(e.message.includes("DEXTER.exe")?e.message:"Không liên lạc được với backend. Mở lại DEXTER.exe.");
  }
@@ -227,7 +247,7 @@ async function post(path,body={},after=null){
    stopped=true;seq++;closeLogin();$("health").textContent="Đã dừng";$("health").className="status";
    $("accounts").replaceChildren();$("count").textContent="Đã giữ lại các phiên trên máy.";
    $("teleNote").textContent="Mở lại DEXTER.exe để chạy backend.";document.querySelectorAll("main button").forEach(b=>b.disabled=true);
-   try{sessionStorage.removeItem("dexter-control")}catch{}token="";return;
+   try{localStorage.removeItem("dexter-control")}catch{}token="";report("stopped");return;
   }
   await refresh();if(after&&data)after();
  }catch(e){showError(e.message)}finally{busy=false}
@@ -289,7 +309,24 @@ modal.oncancel=e=>{e.preventDefault();cancel()};
 $("shutdown").onclick=async()=>{if(await confirmAction("Dừng backend và ngắt kết nối? Các phiên được giữ lại cho lần mở sau."))post("/shutdown",{confirm:true})};
 $("pair").onclick=()=>{if(data?.web.paired)post("/unlink",{},()=>{$("share").checked=false});else{const code=$("pairCode").value;$("pairCode").value="";post("/link",{code,share:$("share").checked})}};
 $("share").onchange=()=>{if(data?.web.paired)post("/share",{share:$("share").checked})};
-if(!token){$("health").textContent="Chưa kết nối";$("count").textContent="";showError("Mở DEXTER.exe trên máy này để vào trang điều khiển.")}
-else{refresh();setInterval(async()=>{timer();if(!busy&&!polling&&!stopped){polling=true;try{await refresh()}finally{polling=false}}},1200)}
+async function connect(){
+ if(window===parent)return;
+ if(grant){
+  try{
+   const r=await fetch("/claim",{method:"POST",headers:{"X-Dexter-Grant":grant},cache:"no-store",credentials:"omit",redirect:"error",signal:AbortSignal.timeout(8000)});
+   if(r.ok)token=(await r.json()).token;
+  }catch{}
+ }
+ try{
+  if(token)localStorage.setItem("dexter-control",token);
+  else token=localStorage.getItem("dexter-control")||"";
+ }catch{}
+ if(!/^[a-f0-9]{64}$/.test(token)){report("locked");return}
+ await refresh();
+ if(!data){report("locked");return}
+ report("ready");
+ setInterval(async()=>{timer();if(!busy&&!polling&&!stopped){polling=true;try{await refresh()}finally{polling=false}}},1500);
+}
+connect();
 </script>
 </body></html>

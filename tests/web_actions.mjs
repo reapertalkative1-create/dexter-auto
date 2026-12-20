@@ -3,7 +3,12 @@ import {runInNewContext} from "node:vm";
 import {strict as assert} from "node:assert";
 import {setTimeout as delay} from "node:timers/promises";
 const origin=process.env.TEST_ORIGIN;
-const markup=await (await fetch(origin+"/")).text();
+import {get} from "node:http";
+const markup=await new Promise((resolve,reject)=>{
+ get(origin+"/desktop/panel",{headers:{"Sec-Fetch-Dest":"iframe"}},r=>{
+  let html="";r.setEncoding("utf8");r.on("data",s=>html+=s);r.on("end",()=>resolve(html));
+ }).on("error",reject);
+});
 class Element {
  constructor(){this.value="";this.dataset={};this.children=[];this.open=false;this.hidden=false;this.textContent=""}
  append(...nodes){this.children.push(...nodes)}
@@ -18,8 +23,11 @@ const ids=Object.fromEntries(Array.from(markup.matchAll(/ id="([^"]+)"/g),m=>[m[
 const $=id=>ids[id];
 const storage=new Map();
 const source=markup.split(/<script nonce="[^"]+">/)[1].split("</script>")[0];
-let tick, writes=0;
-const ctx={setTimeout,clearTimeout,document:{getElementById:$,createElement:()=>new Element(),documentElement:new Element(),querySelectorAll:()=>[]},location:{hash:"#"+process.env.TEST_KEY+"/settings",pathname:"/"},history:{replaceState(){}},sessionStorage:{setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},AbortSignal,setInterval(fn){tick=fn},fetch:(path,opts)=>{
+let tick=async()=>{},writes=0,listener;
+const events=[];
+const parent={postMessage(event,to){assert.equal(to,"https://dexter-auto.finnhr.workers.dev");events.push(event)}};
+const window={addEventListener(name,fn){if(name==="message")listener=fn}};
+const ctx={window,parent,setTimeout,clearTimeout,document:{getElementById:$,createElement:()=>new Element(),documentElement:new Element(),querySelectorAll:()=>[]},location:{hash:"#"+process.env.TEST_KEY,pathname:"/"},history:{replaceState(){}},localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},AbortSignal,setInterval(fn){tick=fn},fetch:(path,opts)=>{
  if(path==="/configure")writes++;
  return fetch(origin+path,{...opts,headers:{...opts.headers,Origin:origin}});
 }};
@@ -68,10 +76,11 @@ assert.equal(connect.textContent,"Kết nối");
 await connect.onclick();await until(()=>$("count").textContent.includes("1 đang kết nối"));
 assert.equal(writes,1);
 const fresh=Object.fromEntries(Object.keys(ids).map(id=>[id,new Element()]));
-const next={...ctx,document:{...ctx.document,getElementById:id=>fresh[id]},setInterval(){}};
+const next={...ctx,location:{hash:"",pathname:"/desktop/panel"},document:{...ctx.document,getElementById:id=>fresh[id]},setInterval(){}};
 runInNewContext(source,next);
+listener({source:parent,origin:"https://dexter-auto.finnhr.workers.dev",data:{kind:"dexter-view",view:"settings"}});
 await until(()=>fresh.configured.textContent.includes("Đã lưu"));
-assert(fresh.settings.open&&fresh.apiForm.hidden&&!fresh.tgModal.open);
+assert(events.some(e=>e.state==="ready"));assert(fresh.settings.open&&fresh.apiForm.hidden&&!fresh.tgModal.open);
 assert.equal(writes,1);
 const stop=$("shutdown").onclick();$("yes").onclick();await stop;
 await until(()=>$("health").textContent==="Đã dừng");
