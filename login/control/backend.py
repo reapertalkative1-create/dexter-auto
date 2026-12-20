@@ -1044,6 +1044,9 @@ class Backend:
             verdict, note, until = "revoked", _probe_text(exc), 0
         except asyncio.TimeoutError:
             verdict, note, until = "error", "Hết thời gian chờ Telegram.", 0
+        except Exception as exc:
+            # A blank verdict looks like the check never ran. Always name the reason.
+            verdict, note, until = "error", f"{type(exc).__name__}: {_probe_text(exc)}", 0
         if verdict in HEALTH_DEAD:
             self.registry.state(n, "reauth")
         self.registry.health(n, verdict, note, until)
@@ -1218,6 +1221,11 @@ class Backend:
                         with suppress(Exception, asyncio.CancelledError):
                             await task
                 except Problem:
+                    pass
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    # One bad account must never stop the rest of the batch.
                     pass
                 finally:
                     if self.bulk:

@@ -636,6 +636,29 @@ class Local(unittest.IsolatedAsyncioTestCase):
         await self.finish()
         self.assertIn(1,self.b.clients)
 
+    async def test_health_failure_is_recorded_not_swallowed(self):
+        # A probe that dies unexpectedly must leave a verdict, otherwise the row
+        # keeps looking unchecked and the user assumes the check never ran.
+        await self.config()
+        db=self.b.db
+        (self.home/"telegram/slot-1.session").write_bytes(b"authorized")
+        with db:
+            db.execute("INSERT INTO accounts(slot,name,username,state,checked) VALUES(1,'A','a','saved',0)")
+        original=self.b._probe_once
+        async def boom(n,path,creds,attempts):
+            raise RuntimeError("synthetic failure")
+        self.b._probe_once=boom
+        try:
+            await self.post("/bulk",{"op":"health","slots":[1]})
+            await self.finish()
+        finally:
+            self.b._probe_once=original
+        row=[r for r in self.b.snapshot(limit=10)["accounts"] if r["slot"]==1][0]
+        self.assertEqual(row["health"],"error")
+        self.assertIn("synthetic failure",row["health_note"])
+        self.assertEqual(self.b.bulk["done"],1)
+        self.assertFalse(self.b.bulk["running"])
+
     async def test_health_check_marks_spam_and_failures(self):
         await self.config()
         # Each slot gets a distinct auth key so the probe's private copy can be
