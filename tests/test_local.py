@@ -345,7 +345,7 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["total"],0)
         self.assertEqual(self.b.next_free(),1201)
         fresh=self.b.snapshot()
-        self.assertEqual(fresh["max_slots"],20000)
+        self.assertEqual(fresh["max_slots"],50000)
         self.assertEqual(len(fresh["accounts"]),100)
 
     async def test_attention_filter_combines_states(self):

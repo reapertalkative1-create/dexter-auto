@@ -7,7 +7,7 @@ import sqlite3
 import time
 from contextlib import suppress
 
-MAX_SLOTS = 20000
+MAX_SLOTS = 50000
 PAGE_SIZE = 100
 BULK_LIMIT = 200
 BULK_WORKERS = 4

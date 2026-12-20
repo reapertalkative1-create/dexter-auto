@@ -62,14 +62,14 @@ export async function routeInvite(req,env){
   const seen=new Set();
   metrics.accounts=[];
   for(const r of raw.accounts){
-   if(!r||!Number.isInteger(r.slot)||r.slot<1||r.slot>20000||seen.has(r.slot)||
+   if(!r||!Number.isInteger(r.slot)||r.slot<1||r.slot>50000||seen.has(r.slot)||
       !["live","saved","reauth","unknown"].includes(r.state)||typeof r.name!=="string"||
       typeof r.username!=="string"||!/^\w{0,32}$/.test(r.username)||!Number.isSafeInteger(r.checked)||r.checked<0||r.checked>1e10)continue;
    seen.add(r.slot);
    metrics.accounts.push({slot:r.slot,name:r.name.slice(0,80),username:r.username,state:r.state,checked:r.checked});
   }
  }
- const p=raw.profile_counts;if(p&&[p.total,p.with_session,p.authorized].every(n=>Number.isInteger(n)&&n>=0&&n<=20000)&&p.authorized<=p.with_session&&p.with_session<=p.total)metrics.profile_counts={total:p.total,with_session:p.with_session,authorized:p.authorized};}}catch{}if(!metrics)return err("bad_metrics",400)}
+ const p=raw.profile_counts;if(p&&[p.total,p.with_session,p.authorized].every(n=>Number.isInteger(n)&&n>=0&&n<=50000)&&p.authorized<=p.with_session&&p.with_session<=p.total)metrics.profile_counts={total:p.total,with_session:p.with_session,authorized:p.authorized};}}catch{}if(!metrics)return err("bad_metrics",400)}
  let mutation=null;if(action==="workspace"&&req.method==="POST"){try{mutation=await body(req,32768);if(!mutation||typeof mutation!=="object"||Array.isArray(mutation))throw Error("body")}catch{return err("bad_body",400)}}
  return call(id,action,{authHash:await hash(auth),metrics,mutation,write:req.method==="POST"});
 }
