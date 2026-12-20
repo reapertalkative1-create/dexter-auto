@@ -14,6 +14,14 @@ main,.top{max-width:1090px;margin:auto;padding:0 26px}header{background:var(--ba
 #apiForm{gap:14px}.apiInputs{display:grid;grid-template-columns:1fr 2fr;gap:14px}
 #apiNote{overflow-wrap:anywhere}#apiNote.bad{color:var(--error)}#configured.saved{color:var(--ok)}
 .pager{padding:12px 18px;border-top:1px solid var(--line);justify-content:flex-end;gap:12px}
+.bulk{padding:12px 18px;border-top:1px solid var(--line);gap:9px}
+.bulk .check{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--sub)}
+.bulk .check input{accent-color:var(--tone)}
+.alias{padding:14px 18px;border-top:1px solid var(--line);align-items:flex-end;gap:10px}
+.alias label{display:grid;gap:6px;font-size:12px;color:var(--sub);flex:1 1 180px}
+.alias input{width:100%;font-size:14px}
+.row>input[type=checkbox]{accent-color:var(--tone);width:17px;height:17px;flex:none;cursor:pointer}
+.tag{display:inline-block;margin-top:5px;padding:2px 8px;border-radius:999px;background:var(--tint);color:var(--tone);font-size:11px}
 @media(max-width:650px){.apiInputs{grid-template-columns:1fr}#apiForm input{font-size:16px}}
 body{background:transparent}main{padding:0 1px;max-width:none}.top{padding:0 3px;min-height:36px}
 header{background:transparent;border:0}.hero{margin:14px 0}.hero h1{font-size:21px;letter-spacing:0}
@@ -46,7 +54,24 @@ dialog{max-height:min(92dvh,660px)}
 <button id="editApi" type="button">Thay đổi API</button></div>
 </div></details>
 <section class="panel">
-<div class="tools"><input type="search" id="accountSearch" placeholder="Tìm tên hoặc @username" aria-label="Tìm tài khoản"><select id="accountFilter" aria-label="Lọc trạng thái"><option value="">Tất cả trạng thái</option><option value="live">Đang kết nối</option><option value="saved">Đã lưu</option><option value="reauth">Cần đăng nhập</option><option value="unknown">Chưa xác định</option></select><button id="reload">Làm mới</button></div>
+<div class="tools"><input type="search" id="accountSearch" placeholder="Tìm tên, nhãn hoặc @username" aria-label="Tìm tài khoản"><select id="accountFilter" aria-label="Lọc trạng thái"><option value="">Tất cả trạng thái</option><option value="live">Đang kết nối</option><option value="saved">Đã lưu</option><option value="reauth">Cần đăng nhập</option><option value="unknown">Chưa xác định</option></select><select id="labelFilter" aria-label="Lọc theo nhãn"><option value="">Tất cả nhãn</option></select><button id="reload">Làm mới</button></div>
+<div id="bulkBar" class="tools bulk" hidden>
+<label class="check"><input type="checkbox" id="selectAll"> Chọn trang này</label>
+<button id="selectMatching" type="button">Chọn theo bộ lọc</button>
+<span class="sub" id="selectCount" role="status">0 đã chọn</span>
+<button id="bulkCheck" type="button">Kiểm tra</button>
+<button id="bulkConnect" type="button">Kết nối</button>
+<button id="bulkPause" type="button">Tạm dừng</button>
+<button id="bulkLogout" type="button" class="danger">Đăng xuất</button>
+<span class="sub" id="bulkProgress" role="status"></span>
+</div>
+<div id="aliasForm" class="tools alias" hidden>
+<label>Tên hiển thị<input id="aliasInput" maxlength="80" autocomplete="off" placeholder="Ví dụ: Nick bán hàng"></label>
+<label>Nhãn<input id="labelInput" maxlength="24" autocomplete="off" placeholder="Ví dụ: team-A"></label>
+<button id="aliasSave" type="button" class="primary">Lưu tên và nhãn</button>
+<button id="aliasCancel" type="button">Hủy</button>
+<span class="sub" id="aliasNote" role="status"></span>
+</div>
 <div id="accounts"></div>
 <div class="tools pager"><button id="prevPage" type="button" disabled>‹ Trang trước</button><span class="sub" id="pageInfo" role="status"></span><button id="nextPage" type="button" disabled>Trang sau ›</button></div></section>
 <footer class="bar"><span>Đóng tab vẫn giữ kết nối.</span></footer>
@@ -174,15 +199,49 @@ function confirmAction(text){
   dlg.returnValue="no";dlg.onclose=()=>resolve(dlg.returnValue==="yes");dlg.showModal();
  });
 }
+const selection=new Set();
+let aliasOpen=false;
+function selectedRows(){return (data?.accounts||[]).filter(r=>selection.has(r.slot))}
+function updateSelectionUi(){
+ const n=selection.size;
+ $("selectCount").textContent=n+" đã chọn";
+ $("bulkBar").hidden=!(data?.accounts?.length);
+ for(const id of ["bulkCheck","bulkConnect","bulkPause","bulkLogout"])$(id).disabled=!n||busy||!!data?.bulk?.running;
+ $("aliasForm").hidden=!(aliasOpen&&n);
+ const first=selectedRows()[0];
+ if(aliasOpen&&n===1){
+  $("aliasInput").value=first.alias||"";
+  $("labelInput").value=first.label||"";
+ }
+ const page=(data?.accounts||[]).map(r=>r.slot);
+ $("selectAll").checked=page.length>0&&page.every(n=>selection.has(n));
+ $("selectAll").disabled=!page.length;
+ const b=data?.bulk;
+ $("bulkProgress").textContent=b&&b.running?`${b.op} · ${b.done}/${b.total}`:b?`${b.op} xong · ${b.total} tài khoản`:"";
+}
+function pruneSelection(){
+ const slots=new Set((data?.accounts||[]).map(r=>r.slot));
+ if(!slots.size)return;
+ for(const n of [...selection])if(!slots.has(n))selection.delete(n);
+}
 function render(){
  if(!data)return;
+ pruneSelection();
  const live=data.counts?.live||0,stored=data.stored??data.total??0;
  $("count").textContent=stored+" tài khoản đã lưu · "+live+" đang kết nối";
+ const labels=data.labels||[],current=$("labelFilter").value;
+ $("labelFilter").replaceChildren(add("option","",""));$("labelFilter").children[0].value="";$("labelFilter").children[0].textContent="Tất cả nhãn";
+ for(const tag of labels){const o=add("option",tag);o.value=tag;$("labelFilter").append(o)}
+ $("labelFilter").value=labels.includes(current)?current:"";
  $("accounts").replaceChildren();
  if(!data.accounts.length){const blank=add("div","","quiet");blank.append(add("strong",stored?"Không tìm thấy tài khoản":"Chưa có tài khoản"),add("span",stored?"Hãy thử bộ lọc khác.":"Chọn Đăng nhập Telegram để thêm tài khoản đầu tiên."));$("accounts").append(blank)}
  for(const r of data.accounts){
-  const name=r.name||"Phiên "+r.slot,row=add("article","","row"),info=add("div","","info"),state=add("div","","state"),buttons=add("div","","actions");
-  info.append(add("strong",name),add("small",(r.username?"@"+r.username+" · ":"")+"#"+r.slot));
+  const name=r.alias||r.name||"Phiên "+r.slot,row=add("article","","row"),info=add("div","","info"),state=add("div","","state"),buttons=add("div","","actions");
+  const pick=add("input");pick.type="checkbox";pick.checked=selection.has(r.slot);pick.setAttribute("aria-label","Chọn "+name);
+  pick.onchange=()=>{if(pick.checked)selection.add(r.slot);else selection.delete(r.slot);updateSelectionUi()};
+  info.append(add("strong",name),add("small",(r.username?"@"+r.username+" · ":"")+("#"+r.slot)));
+  if(r.alias&&r.name)info.append(add("small","Tên Telegram: "+r.name));
+  if(r.label){const tag=add("span",r.label,"tag");tag.title="Nhãn "+r.label;info.append(tag)}
   state.append(add("span",r.pending?"Đang xử lý…":r.paused?"Đã tạm dừng":!r.configured?"Cần cấu hình API":states[r.state],"status "+r.state),
      add("small",r.checked?new Date(r.checked*1000).toLocaleString("vi-VN"):"Chưa kiểm tra"));
   function action(text,op){
@@ -193,6 +252,10 @@ function render(){
     await post("/"+op+"/"+r.slot,{confirm:op==="logout"});
    };buttons.append(b)
   }
+  function editName(){
+   const b=add("button","Đổi tên","ghost");b.disabled=r.pending;
+   b.onclick=()=>{selection.clear();selection.add(r.slot);aliasOpen=true;render()};buttons.append(b)
+  }
   if(!r.configured)action("Cấu hình","login");
   else{
    if(r.state==="reauth"||!r.checked)action("Đăng nhập","login");
@@ -200,9 +263,11 @@ function render(){
    if(r.state==="live")action("Tạm dừng","stop");
    action("Đăng xuất","logout")
   }
-  row.append(add("div",name[0].toUpperCase(),"avatar"),info,state,buttons);$("accounts").append(row);
+  editName();
+  row.append(pick,add("div",name[0].toUpperCase(),"avatar"),info,state,buttons);$("accounts").append(row);
  }
  pager();
+ updateSelectionUi();
 }
 function pager(){
  const total=data?.total||0,offset=data?.offset||0,limit=data?.limit||100;
@@ -212,8 +277,8 @@ function pager(){
  $("pageInfo").textContent=total?from+"–"+to+" / "+total+(total>limit?" · trang "+Math.floor(offset/limit):""):"";
 }
 function listQuery(){
- const q=$("accountSearch").value.trim(),state=$("accountFilter").value;
- return "?offset="+offset+"&limit="+pageSize+"&q="+encodeURIComponent(q)+"&state="+encodeURIComponent(state);
+ const q=$("accountSearch").value.trim(),state=$("accountFilter").value,label=$("labelFilter").value;
+ return "?offset="+offset+"&limit="+pageSize+"&q="+encodeURIComponent(q)+"&state="+encodeURIComponent(state)+"&label="+encodeURIComponent(label);
 }
 async function refresh(){
  if(stopped||!token)return;
@@ -226,7 +291,7 @@ async function refresh(){
   $("health").textContent="Backend đang chạy";$("health").className="status live";
   $("teleLogin").disabled=saving;$("teleNote").textContent=data.note;
   settingsView();
-  const signature=JSON.stringify([data.accounts,data.total,data.offset,data.counts]);
+  const signature=JSON.stringify([data.accounts,data.total,data.offset,data.counts,data.bulk,data.labels]);
   if(signature!==previous){previous=signature;render()}
   if(data.login)displayLogin(data.login);
   else if(activeId){closeLogin();requestId=preferred=""}
@@ -253,8 +318,36 @@ $("switchMode").onclick=()=>{const r=document.documentElement;r.dataset.theme=r.
 let searchTimer;
 $("accountSearch").oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{offset=0;refresh()},250)};
 $("accountFilter").onchange=()=>{offset=0;refresh()};
+$("labelFilter").onchange=()=>{offset=0;refresh()};
 $("prevPage").onclick=()=>{offset=Math.max(0,offset-pageSize);refresh()};
 $("nextPage").onclick=()=>{offset+=pageSize;refresh()};
+$("selectAll").onchange=()=>{
+ const page=data?.accounts||[];
+ for(const r of page){if($("selectAll").checked)selection.add(r.slot);else selection.delete(r.slot)}
+ render();
+};
+$("selectMatching").onclick=()=>{
+ selection.clear();
+ for(const r of data?.accounts||[])selection.add(r.slot);
+ render();
+};
+async function bulk(op,confirmText){
+ if(!selection.size||busy)return;
+ if(confirmText&&!await confirmAction(confirmText))return;
+ const slots=[...selection].slice(0,data?.bulk_limit||200);
+ await post("/bulk",{op,slots,confirm:op==="logout"});
+}
+$("bulkCheck").onclick=()=>bulk("check");
+$("bulkConnect").onclick=()=>bulk("connect");
+$("bulkPause").onclick=()=>bulk("stop");
+$("bulkLogout").onclick=()=>bulk("logout",`Đăng xuất ${selection.size} tài khoản đã chọn? Phiên sẽ bị xóa trên máy.`);
+$("aliasSave").onclick=async()=>{
+ if(!selection.size||busy)return;
+ const alias=$("aliasInput").value.trim(),label=$("labelInput").value.trim();
+ await post("/label",{slots:[...selection],alias,label});
+ aliasOpen=false;$("aliasNote").textContent="Đã lưu.";
+};
+$("aliasCancel").onclick=()=>{aliasOpen=false;$("aliasNote").textContent="";render()};
 $("teleLogin").onclick=()=>openLogin();
 $("editApi").onclick=()=>{clearApi();editing=true;settingsView();focusApi()};
 $("cancelEdit").onclick=()=>{clearApi();settingsView()};

@@ -47,6 +47,9 @@ try{
  await panel.locator("#prevPage").waitFor({timeout:6000});
  assert.equal(await panel.locator("#prevPage").isDisabled(),true);
  assert.equal(await panel.locator("#nextPage").isDisabled(),true);
+ assert.equal(await panel.locator("#selectAll").count(),1);
+ assert.equal(await panel.locator("#labelFilter").count(),1);
+ assert.equal(await panel.locator("#bulkCheck, #bulkConnect, #bulkPause, #bulkLogout").count(),4);
  await page.locator('nav a[href="#settings"]').click();
  await panel.locator("#apiId").fill("1234");
  await panel.locator("#apiHash").fill("b".repeat(32));

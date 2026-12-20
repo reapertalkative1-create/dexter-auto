@@ -190,7 +190,7 @@ class Local(unittest.IsolatedAsyncioTestCase):
         db=self.b.db
         with db:
             for i in range(1,1201):
-                db.execute("INSERT INTO accounts VALUES(?,?,?,?,?)",(i,f"Acc {i}",f"user{i}","saved",0))
+                db.execute("INSERT INTO accounts(slot,name,username,state,checked) VALUES(?,?,?,?,?)",(i,f"Acc {i}",f"user{i}","saved",0))
         n,result=await self.request("/accounts")
         self.assertEqual(n,200)
         self.assertEqual(result["total"],1200)
@@ -213,6 +213,42 @@ class Local(unittest.IsolatedAsyncioTestCase):
         fresh=self.b.snapshot()
         self.assertEqual(fresh["max_slots"],20000)
         self.assertEqual(len(fresh["accounts"]),100)
+
+    async def test_bulk_actions_and_labels(self):
+        await self.config()
+        db=self.b.db
+        with db:
+            for i in range(1,4):
+                db.execute("INSERT INTO accounts VALUES(?,?,?,?,?, '', '')",(i,f"Acc {i}",f"user{i}","saved",0))
+            for i in range(1,4):
+                (self.home/f"telegram/slot-{i}.session").write_bytes(b"authorized")
+        await self.post("/label",{"slots":[1,2],"alias":"Nick bán hàng","label":"team-A"})
+        result=(await self.request("/accounts?label=team-A"))[1]
+        self.assertEqual(result["total"],2)
+        self.assertEqual(result["labels"],["team-A"])
+        self.assertEqual({r["alias"] for r in result["accounts"]},{"Nick bán hàng"})
+        await self.post("/label",{"slots":[1],"alias":"","label":""})
+        result=(await self.request("/accounts?q=Nick"))[1]
+        self.assertEqual([r["slot"] for r in result["accounts"]],[2])
+        self.assertEqual((await self.request("/label",{"slots":[1],"label":"x"*25}))[0],409)
+        self.assertEqual((await self.request("/label",{"slots":[],"label":"x"}))[0],409)
+        self.assertEqual((await self.request("/bulk",{"op":"logout","slots":[1]}))[0],409)
+        self.assertEqual((await self.request("/bulk",{"op":"nope","slots":[1]}))[0],409)
+        self.assertEqual((await self.request("/bulk",{"op":"check","slots":[]}))[0],409)
+        await self.post("/bulk",{"op":"check","slots":[1,2,3]})
+        await self.finish()
+        self.assertTrue(all(n in self.b.clients for n in (1,2,3)))
+        self.assertFalse(self.b.bulk["running"])
+        self.assertEqual(self.b.bulk["done"],3)
+        self.assertEqual([r["state"] for r in self.b.snapshot()["accounts"]],["live"]*3)
+        await self.post("/bulk",{"op":"stop","slots":[1,2]})
+        await self.finish()
+        self.assertEqual(sorted(self.b.clients),[3])
+        await self.post("/bulk",{"op":"logout","slots":[3],"confirm":True})
+        await self.finish()
+        rows=self.b.snapshot()["accounts"]
+        self.assertEqual([r["slot"] for r in rows],[1,2])
+        self.assertTrue(all(r["paused"] for r in rows))
 
     async def test_old_private_config(self):
         await self.ctrl.close()

@@ -165,7 +165,7 @@ class Controller:
             def one(k,d=""):return (q.get(k) or [d])[0]
             try:offset=int(one("offset","0"));limit=int(one("limit",str(PAGE_SIZE)))
             except ValueError:raise ValueError()
-            return 200,{**self.backend.snapshot(one("q"),one("state"),offset,limit),"web":self.monitor.snapshot()},""
+            return 200,{**self.backend.snapshot(one("q"),one("state"),one("label"),offset,limit),"web":self.monitor.snapshot()},""
         if verb!="POST" or h.get("origin")!=self.origin or h.get("content-type","").split(";")[0]!="application/json":
             return 403,{},""
         data=json.loads(body)
@@ -177,6 +177,8 @@ class Controller:
             if type(n)!=int or not 0<=n<=MAX_SLOTS:raise ValueError()
             self.backend.start("login",n,data.get("method"))
         elif path=="/answer":self.backend.reply(data)
+        elif path=="/bulk":self.backend.bulk_start(data)
+        elif path=="/label":self.backend.annotate(data)
         elif m:
             if m[1]=="logout" and data.get("confirm") is not True:raise Problem("Hãy xác nhận đăng xuất.")
             self.backend.start(m[1],int(m[2]))

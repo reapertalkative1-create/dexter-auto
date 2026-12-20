@@ -13,6 +13,7 @@ class Element {
  constructor(){this.value="";this.dataset={};this.children=[];this.open=false;this.hidden=false;this.textContent=""}
  append(...nodes){this.children.push(...nodes)}
  replaceChildren(...nodes){this.children=nodes}
+ setAttribute(){}
  focus(){}
  showModal(){this.open=true}
  close(result){this.returnValue=result;this.open=false;this.onclose?.()}
@@ -72,10 +73,10 @@ assert.equal(storage.size,1);
 assert.equal($("value").value,"");assert.equal($("apiHash").value,"");
 $("teleLogin").onclick();await $("tgQr").onclick();await until(()=>$("qrImage").width>80);
 await $("cancel").onclick();await until(()=>!$("tgModal").open);
-const buttons=$("accounts").children[0].children[3].children;
+const buttons=$("accounts").children[0].children[4].children;
 assert.equal(buttons[1].textContent,"Tạm dừng");
 await buttons[1].onclick();await until(()=>$("count").textContent.includes("0 đang kết nối"));
-const connect=$("accounts").children[0].children[3].children[0];
+const connect=$("accounts").children[0].children[4].children[0];
 assert.equal(connect.textContent,"Kết nối");
 await connect.onclick();await until(()=>$("count").textContent.includes("1 đang kết nối"));
 assert.equal(writes,1);
@@ -90,6 +91,20 @@ $("accountFilter").value="reauth";$("accountFilter").onchange();
 await until(()=>$("pageInfo").textContent==="");
 $("accountFilter").value="";$("accountFilter").onchange();
 await until(()=>$("pageInfo").textContent==="1–1 / 1");
+$("selectAll").checked=true;$("selectAll").onchange();
+assert.equal($("selectCount").textContent,"1 đã chọn");
+$("aliasInput").value="Nick QA";$("labelInput").value="team-A";
+await $("aliasSave").onclick();
+await until(()=>$("accounts").children[0].children[2].children[0].textContent==="Nick QA");
+await until(()=>[...$("labelFilter").children].some(o=>o.value==="team-A"));
+$("labelFilter").value="team-A";$("labelFilter").onchange();
+await until(()=>$("pageInfo").textContent==="1–1 / 1");
+$("labelFilter").value="";$("labelFilter").onchange();
+await until(()=>$("pageInfo").textContent==="1–1 / 1");
+$("selectAll").checked=true;$("selectAll").onchange();
+await $("bulkCheck").onclick();
+await until(()=>$("bulkProgress").textContent.includes("check")||$("bulkProgress").textContent.includes("xong"));
+await until(()=>$("bulkProgress").textContent.includes("xong"));
 $("nextPage").onclick();await delay(60);
 await until(()=>$("pageInfo").textContent==="1–1 / 1");
 const fresh=Object.fromEntries(Object.keys(ids).map(id=>[id,new Element()]));

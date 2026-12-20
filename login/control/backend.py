@@ -7,6 +7,9 @@ from contextlib import suppress
 
 MAX_SLOTS = 20000
 PAGE_SIZE = 100
+BULK_LIMIT = 200
+BULK_WORKERS = 4
+MAX_LABEL = 24
 
 class Registry:
     def __init__(self, folder):
@@ -16,31 +19,74 @@ class Registry:
         self.db = sqlite3.connect(folder / "accounts.sqlite")
         self.db.row_factory = sqlite3.Row
         self.db.execute("""CREATE TABLE IF NOT EXISTS accounts(
-            slot INTEGER PRIMARY KEY, name TEXT, username TEXT, state TEXT, checked INTEGER)""")
+            slot INTEGER PRIMARY KEY, name TEXT, username TEXT, state TEXT, checked INTEGER,
+            alias TEXT NOT NULL DEFAULT '', label TEXT NOT NULL DEFAULT '')""")
+        columns = {row[1] for row in self.db.execute("PRAGMA table_info(accounts)")}
         with self.db:
+            for extra in ("alias", "label"):
+                if extra not in columns:
+                    self.db.execute(f"ALTER TABLE accounts ADD COLUMN {extra} TEXT NOT NULL DEFAULT ''")
             self.db.execute("UPDATE accounts SET state='saved' WHERE state='live'")
             for path in (folder.glob("slot-*.session") if migrate else []):
                 m = re.fullmatch(r"slot-([0-9]{1,5})\.session",path.name)
                 if m and 1 <= int(m[1]) <= MAX_SLOTS and path.is_file() and path.stat().st_size:
-                    self.db.execute("INSERT OR IGNORE INTO accounts VALUES(?, '', '', 'saved', 0)",(int(m[1]),))
+                    self.db.execute("INSERT OR IGNORE INTO accounts(slot,name,username,state,checked)"
+                                    " VALUES(?, '', '', 'saved', 0)",(int(m[1]),))
 
     def rows(self):
         return [dict(row) for row in self.db.execute("SELECT * FROM accounts ORDER BY slot")]
 
-    def page(self, query="", state="", offset=0, limit=PAGE_SIZE):
+    def page(self, query="", state="", label="", offset=0, limit=PAGE_SIZE):
         clauses, args = [], []
         if query:
             like = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-            clauses.append(r"(name LIKE ? ESCAPE '\' OR username LIKE ? ESCAPE '\' OR CAST(slot AS TEXT)=?)")
-            args += [like, like, query.lstrip("@#")]
+            clauses.append(r"(name LIKE ? ESCAPE '\' OR alias LIKE ? ESCAPE '\' OR username LIKE ? ESCAPE '\'"
+                           r" OR label LIKE ? ESCAPE '\' OR CAST(slot AS TEXT)=?)")
+            args += [like, like, like, like, query.lstrip("@#")]
         if state in ("live", "saved", "reauth", "unknown"):
             clauses.append("state=?")
             args.append(state)
+        if label:
+            clauses.append("label=?")
+            args.append(label)
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
         total = self.db.execute("SELECT COUNT(*) FROM accounts" + where, args).fetchone()[0]
         rows = [dict(row) for row in self.db.execute(
             "SELECT * FROM accounts" + where + " ORDER BY slot LIMIT ? OFFSET ?", args + [limit, offset])]
         return total, rows
+
+    def select(self, query="", state="", label=""):
+        clauses, args = [], []
+        if query:
+            like = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            clauses.append(r"(name LIKE ? ESCAPE '\' OR alias LIKE ? ESCAPE '\' OR username LIKE ? ESCAPE '\'"
+                           r" OR label LIKE ? ESCAPE '\' OR CAST(slot AS TEXT)=?)")
+            args += [like, like, like, like, query.lstrip("@#")]
+        if state in ("live", "saved", "reauth", "unknown"):
+            clauses.append("state=?")
+            args.append(state)
+        if label:
+            clauses.append("label=?")
+            args.append(label)
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        return [row[0] for row in self.db.execute(
+            "SELECT slot FROM accounts" + where + " ORDER BY slot LIMIT ?", args + [BULK_LIMIT])]
+
+    def labels(self):
+        return [row[0] for row in self.db.execute(
+            "SELECT label FROM accounts WHERE label<>'' GROUP BY label ORDER BY label")]
+
+    def describe(self, slots):
+        if not slots:
+            return {}
+        marks = ",".join("?" * len(slots))
+        return {row[0]: (row[1] or "", row[2] or "") for row in self.db.execute(
+            f"SELECT slot,alias,label FROM accounts WHERE slot IN ({marks})", list(slots))}
+
+    def annotate(self, slot, alias, label):
+        with self.db:
+            self.db.execute("UPDATE accounts SET alias=?, label=? WHERE slot=?",
+                            (alias, label, slot))
 
     def counts(self):
         counts = {"live": 0, "saved": 0, "reauth": 0, "unknown": 0}
@@ -58,7 +104,9 @@ class Registry:
     def save(self, slot, user):
         name = " ".join(filter(None,[user.first_name,user.last_name])).strip()[:80]
         with self.db:
-            self.db.execute("INSERT OR REPLACE INTO accounts VALUES (?,?,?,?,?)",
+            self.db.execute("INSERT INTO accounts(slot,name,username,state,checked) VALUES(?,?,?,?,?)"
+                            " ON CONFLICT(slot) DO UPDATE SET name=excluded.name,"
+                            " username=excluded.username, state=excluded.state, checked=excluded.checked",
                 (slot,name,(user.username or "")[:32],"live",int(time.time())))
 
     def state(self, slot, state):
@@ -122,6 +170,8 @@ class Backend:
         self.job=None
         self.prompt=None
         self.answer=None
+        self.bulk=None
+        self.bulk_task=None
         self.config=read_config(folder/"app.cfg")
         self.private={}
         self.db=self.registry.db
@@ -151,10 +201,10 @@ class Backend:
             self.db.execute("INSERT OR IGNORE INTO paused VALUES (?)" if value else
                             "DELETE FROM paused WHERE slot=?",(n,))
 
-    def snapshot(self, query="", state="", offset=0, limit=PAGE_SIZE):
+    def snapshot(self, query="", state="", label="", offset=0, limit=PAGE_SIZE):
         offset = max(0, min(int(offset), MAX_SLOTS))
         limit = max(1, min(int(limit), 500))
-        total, rows = self.registry.page(query.strip()[:60], state, offset, limit)
+        total, rows = self.registry.page(query.strip()[:60], state, label.strip()[:MAX_LABEL], offset, limit)
         paused = self.paused()
         for row in rows:
             n = row["slot"]
@@ -166,8 +216,99 @@ class Backend:
         counts = self.registry.counts()
         return {"accounts": rows, "note": self.notice, "configured": bool(self.config),
                 "total": total, "stored": sum(counts.values()), "offset": offset, "limit": limit,
-                "counts": counts, "max_slots": MAX_SLOTS,
+                "counts": counts, "max_slots": MAX_SLOTS, "bulk_limit": BULK_LIMIT,
+                "labels": self.registry.labels(),
+                "bulk": self.bulk_status(),
                 "login": self.job and {**self.job, "prompt": self.prompt}}
+
+    def bulk_status(self):
+        if not self.bulk:
+            return None
+        return {"op": self.bulk["op"], "total": len(self.bulk["slots"]),
+                "done": self.bulk["done"], "running": self.bulk["running"]}
+
+    def annotate(self, data):
+        slots = data.get("slots")
+        if not isinstance(slots, list) or not slots or len(slots) > BULK_LIMIT:
+            raise Problem(f"Chọn tối đa {BULK_LIMIT} tài khoản mỗi lần.")
+        if not all(isinstance(n, int) and 1 <= n <= MAX_SLOTS for n in slots):
+            raise Problem("Danh sách tài khoản không hợp lệ.")
+        alias, label = data.get("alias"), data.get("label")
+        if alias is not None and (not isinstance(alias, str) or len(alias.strip()) > 80):
+            raise Problem("Tên hiển thị tối đa 80 ký tự.")
+        if label is not None and (not isinstance(label, str) or len(label.strip()) > MAX_LABEL):
+            raise Problem(f"Nhãn tối đa {MAX_LABEL} ký tự.")
+        rows = self.registry.describe([n for n in slots if n in self.registry.slots()])
+        for n, (old_alias, old_label) in rows.items():
+            self.registry.annotate(
+                n,
+                old_alias if alias is None else alias.strip(),
+                old_label if label is None else label.strip())
+        self.notice = f"Đã cập nhật {len(rows)} tài khoản."
+        return len(rows)
+
+    def bulk_start(self, data):
+        op = data.get("op")
+        if op == "label":
+            return self.annotate(data)
+        if op not in ("check", "stop", "logout", "connect"):
+            raise Problem("Thao tác hàng loạt không hợp lệ.")
+        if self.bulk and self.bulk["running"]:
+            raise Problem("Đang chạy thao tác hàng loạt. Vui lòng chờ.")
+        if op == "logout" and data.get("confirm") is not True:
+            raise Problem("Hãy xác nhận đăng xuất hàng loạt.")
+        slots = data.get("slots")
+        if slots is None:
+            slots = self.registry.select(
+                str(data.get("query", ""))[:60], str(data.get("state", "")),
+                str(data.get("label", ""))[:MAX_LABEL])
+        if not isinstance(slots, list) or not slots:
+            raise Problem("Chưa chọn tài khoản nào.")
+        if len(slots) > BULK_LIMIT:
+            raise Problem(f"Chọn tối đa {BULK_LIMIT} tài khoản mỗi lần.")
+        if not all(isinstance(n, int) and 1 <= n <= MAX_SLOTS for n in slots):
+            raise Problem("Danh sách tài khoản không hợp lệ.")
+        known = self.registry.slots()
+        targets = sorted({n for n in slots if n in known})
+        if not targets:
+            raise Problem("Không có tài khoản phù hợp để chạy.")
+        self.bulk = {"op": op, "slots": targets, "done": 0, "running": True}
+        self.bulk_task = asyncio.create_task(self._bulk_run(op, targets))
+        self.notice = f"Đang chạy hàng loạt cho {len(targets)} tài khoản."
+        return len(targets)
+
+    async def _bulk_run(self, op, slots):
+        queue = list(slots)
+        def next_slot():
+            while queue:
+                n = queue.pop(0)
+                if n not in self.tasks and (op == "stop" or self.credentials(n)):
+                    return n
+            return None
+        async def worker():
+            while True:
+                n = next_slot()
+                if n is None:
+                    return
+                try:
+                    self.start("check" if op == "connect" else op, n)
+                    task = self.tasks.get(n)
+                    if task:
+                        with suppress(Exception, asyncio.CancelledError):
+                            await task
+                except Problem:
+                    pass
+                finally:
+                    if self.bulk:
+                        self.bulk["done"] += 1
+        try:
+            await asyncio.gather(*(worker() for _ in range(BULK_WORKERS)))
+        finally:
+            self.bulk_task = None
+            if self.bulk:
+                self.bulk["running"] = False
+                self.bulk["done"] = len(self.bulk["slots"])
+            self.notice = f"Đã hoàn tất thao tác hàng loạt cho {len(slots)} tài khoản."
 
     def configure(self,data):
         number, key = data.get("api_id"), data.get("api_hash")
@@ -393,6 +534,9 @@ class Backend:
             self.tasks.pop(n,None)
 
     async def close(self):
+        if self.bulk_task:
+            self.bulk_task.cancel()
+            await asyncio.gather(self.bulk_task, return_exceptions=True)
         pending=list(self.tasks.values())
         for t in pending:t.cancel()
         await asyncio.gather(*pending,return_exceptions=True)
