@@ -67,6 +67,8 @@ try{
  }
  await panel.locator("#tgPhone").click();
  await panel.locator('input[type="tel"]').waitFor({timeout:5000});
+ await panel.locator("#value").pressSequentially("84912345678");
+ assert.equal(await panel.locator("#value").inputValue(),"+84912345678");
  await panel.locator("#cancel").click();
  assert.equal(page.url(),origin+"/#manager");
  assert.equal(context.pages().length,1);

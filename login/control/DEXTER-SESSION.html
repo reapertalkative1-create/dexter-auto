@@ -280,9 +280,19 @@ $("apiHash").oninput=$("apiId").oninput=()=>{
 };
 $("apiForm").onsubmit=e=>{e.preventDefault();return saveApi()};
 for(const m of ["qr","phone"])$(m==="qr"?"tgQr":"tgPhone").onclick=()=>post("/login",{slot,method:m,request:requestId});
+function normalizePhone(value){
+ const trimmed=value.trim();
+ return trimmed&&!trimmed.startsWith("+")?"+"+trimmed:trimmed;
+}
+$("value").oninput=()=>{
+ if(data?.login?.phase!=="phone")return;
+ const phone=normalizePhone($("value").value);
+ if(phone!==$("value").value)$("value").value=phone;
+};
 $("answerForm").onsubmit=e=>{
  e.preventDefault();if(!data.login?.prompt)return;
- const value=$("value").value;$("value").value="";
+ let value=$("value").value;$("value").value="";
+ if(data.login.phase==="phone")value=normalizePhone(value);
  post("/answer",{id:activeId,nonce:data.login.prompt.nonce,value});
 };
 async function cancel(){if(busy)return;if(activeId)await post("/answer",{id:activeId,cancel:true});else{requestId=preferred="";closeLogin()}}
