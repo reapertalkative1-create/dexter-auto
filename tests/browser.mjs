@@ -41,6 +41,9 @@ try{
   throw Error("Dashboard could not attach the control frame");
  }
  assert.equal(page.url(),origin+"/#manager");
+ assert.equal(await panel.locator("#shutdown, #pair, #share, #pairCode").count(),0);
+ assert.equal(await panel.getByText("Đồng bộ trạng thái lên web").count(),0);
+ assert.equal(await panel.getByText("Dừng backend").count(),0);
  await page.locator('nav a[href="#settings"]').click();
  await panel.locator("#apiId").fill("1234");
  await panel.locator("#apiHash").fill("b".repeat(32));

@@ -47,12 +47,7 @@ dialog{max-height:min(92dvh,660px)}
 <section class="panel">
 <div class="tools"><input type="search" id="accountSearch" placeholder="Tìm tên hoặc @username" aria-label="Tìm tài khoản"><select id="accountFilter" aria-label="Lọc trạng thái"><option value="">Tất cả trạng thái</option><option value="live">Đang kết nối</option><option value="saved">Đã lưu</option><option value="reauth">Cần đăng nhập</option><option value="unknown">Chưa xác định</option></select><button id="reload">Làm mới</button></div>
 <div id="accounts"></div></section>
-<details><summary>Đồng bộ trạng thái lên web <span id="pairState" class="sub">Tùy chọn</span></summary>
-<div class="body"><p class="sub">Dùng mã từ Trung tâm vận hành nếu cần theo dõi CPU, RAM và kết nối. Đăng nhập Telegram trên máy này không cần ghép nối.</p>
-<input type="password" id="pairCode" autocomplete="off" placeholder="Mã kết nối một lần" aria-label="Mã kết nối">
-<label><input type="checkbox" id="share"> Chia sẻ tên, @username và trạng thái tài khoản với web đã ghép nối</label>
-<div><button id="pair">Kết nối</button></div><p class="sub" id="pairNote" role="status"></p></div></details>
-<footer class="bar"><span>Đóng tab vẫn giữ kết nối.</span><button class="ghost danger" id="shutdown">Dừng backend</button></footer>
+<footer class="bar"><span>Đóng tab vẫn giữ kết nối.</span></footer>
 </main>
 <dialog id="tgModal" aria-labelledby="title"><div class="bar"><h2 id="title">Đăng nhập Telegram</h2><button class="ghost" id="tgClose" aria-label="Đóng">×</button></div>
 <div class="body">
@@ -218,12 +213,6 @@ async function refresh(){
   settingsView();
   const signature=JSON.stringify(data.accounts);
   if(signature!==previous){previous=signature;render()}
-  const w=data.web;
-  $("pairState").textContent=w.paired?"Đã ghép nối":"Tùy chọn";
-  $("pairCode").hidden=w.paired;$("pair").textContent=w.paired?"Ngắt kết nối":"Kết nối";
-  if(w.paired)$("share").checked=w.share;
-  const m=w.metrics;
-  $("pairNote").textContent=w.message+(w.paired&&m.online?" CPU "+(m.cpu_percent??"—")+"% · RAM "+(m.ram_percent??"—")+"% · TCP "+(m.latency_ms??"—")+" ms":"");
   if(data.login)displayLogin(data.login);
   else if(activeId){closeLogin();requestId=preferred=""}
   else if(preferred==="settings"){
@@ -242,16 +231,8 @@ async function refresh(){
 async function post(path,body={},after=null){
  if(busy||stopped)return;busy=true;seq++;
  $("banner").hidden=true;$("error").textContent="";
- try{
-  await api(path,body);
-  if(path==="/shutdown"){
-   stopped=true;seq++;closeLogin();$("health").textContent="Đã dừng";$("health").className="status";
-   $("accounts").replaceChildren();$("count").textContent="Đã giữ lại các phiên trên máy.";
-   $("teleNote").textContent="Mở lại DEXTER.exe để chạy backend.";document.querySelectorAll("main button").forEach(b=>b.disabled=true);
-   try{localStorage.removeItem("dexter-control")}catch{}token="";report("stopped");return;
-  }
-  await refresh();if(after&&data)after();
- }catch(e){showError(e.message)}finally{busy=false}
+ try{await api(path,body);await refresh();if(after&&data)after()}
+ catch(e){showError(e.message)}finally{busy=false}
 }
 $("switchMode").onclick=()=>{const r=document.documentElement;r.dataset.theme=r.dataset.theme==="light"?"dark":"light"};
 $("accountSearch").oninput=$("accountFilter").onchange=render;
@@ -307,9 +288,6 @@ $("answerForm").onsubmit=e=>{
 async function cancel(){if(busy)return;if(activeId)await post("/answer",{id:activeId,cancel:true});else{requestId=preferred="";closeLogin()}}
 $("tgClose").onclick=$("cancel").onclick=cancel;
 modal.oncancel=e=>{e.preventDefault();cancel()};
-$("shutdown").onclick=async()=>{if(await confirmAction("Dừng backend và ngắt kết nối? Các phiên được giữ lại cho lần mở sau."))post("/shutdown",{confirm:true})};
-$("pair").onclick=()=>{if(data?.web.paired)post("/unlink",{},()=>{$("share").checked=false});else{const code=$("pairCode").value;$("pairCode").value="";post("/link",{code,share:$("share").checked})}};
-$("share").onchange=()=>{if(data?.web.paired)post("/share",{share:$("share").checked})};
 async function connect(){
  if(window===parent)return;
  if(grant){

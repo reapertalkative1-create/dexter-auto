@@ -20,6 +20,8 @@ class Element {
  getContext(){return {fillRect(){}}}
 }
 const ids=Object.fromEntries(Array.from(markup.matchAll(/ id="([^"]+)"/g),m=>[m[1],new Element()]));
+assert(!["shutdown","pair","share","pairCode","pairState","pairNote"].some(id=>id in ids));
+assert(!markup.includes("Đồng bộ trạng thái lên web")&&!markup.includes("Dừng backend"));
 const $=id=>ids[id];
 const storage=new Map();
 const source=markup.split(/<script nonce="[^"]+">/)[1].split("</script>")[0];
@@ -82,6 +84,4 @@ listener({source:parent,origin:"https://dexter-auto.finnhr.workers.dev",data:{ki
 await until(()=>fresh.configured.textContent.includes("Đã lưu"));
 assert(events.some(e=>e.state==="ready"));assert(fresh.settings.open&&fresh.apiForm.hidden&&!fresh.tgModal.open);
 assert.equal(writes,1);
-const stop=$("shutdown").onclick();$("yes").onclick();await stop;
-await until(()=>$("health").textContent==="Đã dừng");
-console.log("PASS: embedded web actions, one-time API autosave, edit cancellation, reuse, phone, OTP, 2FA, QR canvas, cancel, pause, resume, shutdown. Simulated DOM + Telegram, real HTTP backend.");
+console.log("PASS: embedded web actions, one-time API autosave, edit cancellation, reuse, phone, OTP, 2FA, QR canvas, cancel, pause, resume. Simulated DOM + Telegram, real HTTP backend.");
