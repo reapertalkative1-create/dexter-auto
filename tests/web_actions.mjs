@@ -19,7 +19,7 @@ const $=id=>ids[id];
 const storage=new Map();
 const source=markup.split(/<script nonce="[^"]+">/)[1].split("</script>")[0];
 let tick, writes=0;
-const ctx={setTimeout,clearTimeout,document:{getElementById:$,createElement:()=>new Element(),documentElement:new Element(),querySelectorAll:()=>[]},location:{hash:"#"+process.env.TEST_KEY,pathname:"/"},history:{replaceState(){}},sessionStorage:{setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},AbortSignal,setInterval(fn){tick=fn},fetch:(path,opts)=>{
+const ctx={setTimeout,clearTimeout,document:{getElementById:$,createElement:()=>new Element(),documentElement:new Element(),querySelectorAll:()=>[]},location:{hash:"#"+process.env.TEST_KEY+"/settings",pathname:"/"},history:{replaceState(){}},sessionStorage:{setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},AbortSignal,setInterval(fn){tick=fn},fetch:(path,opts)=>{
  if(path==="/configure")writes++;
  return fetch(origin+path,{...opts,headers:{...opts.headers,Origin:origin}});
 }};
@@ -66,6 +66,12 @@ await buttons[1].onclick();await until(()=>$("count").textContent.includes("0 đ
 const connect=$("accounts").children[0].children[3].children[0];
 assert.equal(connect.textContent,"Kết nối");
 await connect.onclick();await until(()=>$("count").textContent.includes("1 đang kết nối"));
+assert.equal(writes,1);
+const fresh=Object.fromEntries(Object.keys(ids).map(id=>[id,new Element()]));
+const next={...ctx,document:{...ctx.document,getElementById:id=>fresh[id]},setInterval(){}};
+runInNewContext(source,next);
+await until(()=>fresh.configured.textContent.includes("Đã lưu"));
+assert(fresh.settings.open&&fresh.apiForm.hidden&&!fresh.tgModal.open);
 assert.equal(writes,1);
 const stop=$("shutdown").onclick();$("yes").onclick();await stop;
 await until(()=>$("health").textContent==="Đã dừng");

@@ -201,6 +201,20 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(code,200);self.assertNotIn(self.ctrl.token.encode(),html)
         self.assertNotIn(b"tkinter",html);self.assertIn(b'id="tgPhone"',html)
         self.assertFalse(self.pages)
+    async def test_dashboard_opens_settings_without_access(self):
+        h={"origin":WEB_ORIGIN,"host":self.ctrl.host,"x-dexter-desktop":"1"}
+        await self.config()
+        self.assertEqual((await self.request("/desktop/settings",{},dict(h,origin="https://example.org")))[0],403)
+        self.assertEqual((await self.request("/desktop/settings",headers=h))[0],403)
+        self.assertEqual(await self.request("/desktop/settings",{},h),(202,{"phase":"running"}))
+        for _ in range(100):
+            if self.pages:break
+            await asyncio.sleep(.01)
+        self.assertEqual(self.pages,[self.ctrl.origin+"/#"+self.ctrl.token+"/settings"])
+        self.assertEqual((await self.request("/configure",{},h))[0],403)
+        self.assertEqual((await self.request("/accounts",headers=h))[0],403)
+        self.assertIsNone(self.b.job)
+
     async def test_remote_button_only_opens_local_web(self):
         rid="e"*32
         h={"origin":WEB_ORIGIN,"host":self.ctrl.host,"x-dexter-desktop":"1"}

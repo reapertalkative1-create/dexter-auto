@@ -206,6 +206,10 @@ async function refresh(){
   $("pairNote").textContent=w.message+(w.paired&&m.online?" CPU "+(m.cpu_percent??"—")+"% · RAM "+(m.ram_percent??"—")+"% · TCP "+(m.latency_ms??"—")+" ms":"");
   if(data.login)displayLogin(data.login);
   else if(activeId){closeLogin();requestId=preferred=""}
+  else if(preferred==="settings"){
+   preferred="";$("settings").open=true;
+   if(data.configured)$("editApi").focus();else focusApi();
+  }
   else if(preferred&&!modal.open){openLogin();preferred=""}
  }catch(e){
   if(stamp!==seq||stopped)return;

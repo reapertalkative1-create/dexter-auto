@@ -138,12 +138,19 @@ class Controller:
     def bridge(self,verb,path,h):
         # Existing Worker buttons can only open the local login chooser and poll a coarse phase.
         m=re.fullmatch(r"/desktop/(start/(qr|phone)|status)/([a-f0-9]{32})",path)
-        if not m or h.get("origin")!=WEB_ORIGIN: return 403,{},""
-        method="POST" if m[2] else "GET"
+        settings = path == "/desktop/settings"
+        if (not m and not settings) or h.get("origin")!=WEB_ORIGIN: return 403,{},""
+        method="POST" if settings or m[2] else "GET"
         cors=f"Access-Control-Allow-Origin: {WEB_ORIGIN}\r\nAccess-Control-Allow-Methods: {method}\r\nAccess-Control-Allow-Headers: X-Dexter-Desktop\r\nVary: Origin\r\n"
         if verb=="OPTIONS" and h.get("access-control-request-method")==method:
             return 204,{},cors+"Access-Control-Allow-Private-Network: true\r\n"
         if verb!=method or h.get("x-dexter-desktop")!="1":return 403,{},""
+        if settings:
+            # The web dashboard may open this view, but never read or write API settings.
+            if self.backend.job or time.monotonic()-self.last_open<2:
+                return 409,{"phase":"busy"},cors
+            self.launch("/settings")
+            return 202,{"phase":"running"},cors
         rid=m[3]
         if method=="POST":
             if self.backend.job or rid in self.requests or time.monotonic()-self.last_open<2:
