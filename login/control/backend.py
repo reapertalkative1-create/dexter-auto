@@ -17,6 +17,8 @@ IMPORT_LIMIT = 1000
 IMPORT_BATCH = 200
 IMPORT_REPORT = 500
 SESSION_MAGIC = b"SQLite format 3\x00"
+SESSION_SCHEMA = 7
+SESSION_COLUMNS = ("dc_id","server_address","port","auth_key","takeout_id")
 
 class Registry:
     def __init__(self, folder):
@@ -211,6 +213,51 @@ def write_session(path, data):
         tmp.unlink(missing_ok=True)
     with suppress(OSError):
         path.chmod(0o600)
+
+
+def downgrade_session(path):
+    """Rewrite a session file from a newer Telethon so this build can open it.
+
+    Telethon 1.4x schema 8 adds tmp_auth_key to sessions and bumps the version
+    table. Older Telethon reads that row as a 5-tuple and dies with ValueError,
+    so drop the extra column and the version back to what it expects. The auth
+    key itself is untouched; the file is rewritten beside itself and swapped in.
+    """
+    # Session files from this build are SQLite already; anything else is left alone.
+    try:
+        with open(path,"rb") as f:
+            if f.read(len(SESSION_MAGIC))!=SESSION_MAGIC:
+                return False
+    except OSError:
+        return False
+    try:
+        db = sqlite3.connect(str(path))
+    except sqlite3.Error:
+        return False
+    try:
+        columns=[row[1] for row in db.execute("PRAGMA table_info(sessions)")]
+        if not columns:
+            return False
+        version=db.execute("SELECT version FROM version").fetchone()
+        version=version[0] if version else SESSION_SCHEMA
+        if version==SESSION_SCHEMA and set(columns)==set(SESSION_COLUMNS):
+            return False
+        keep=", ".join(f'"{name}"' if name in columns else "NULL" for name in SESSION_COLUMNS)
+        with db:
+            db.execute("CREATE TABLE sessions_old(dc_id integer primary key, server_address text,"
+                       " port integer, auth_key blob, takeout_id integer)")
+            db.execute(f"INSERT INTO sessions_old SELECT {keep} FROM sessions")
+            db.execute("DROP TABLE sessions")
+            db.execute("ALTER TABLE sessions_old RENAME TO sessions")
+            db.execute("CREATE TABLE IF NOT EXISTS version (version integer primary key)")
+            db.execute("DELETE FROM version")
+            db.execute("INSERT INTO version VALUES (?)",(SESSION_SCHEMA,))
+        db.execute("VACUUM")
+        return True
+    except sqlite3.Error:
+        return False
+    finally:
+        db.close()
 
 
 def check_config(number, key):
@@ -709,9 +756,18 @@ class Backend:
                 raise Problem("Thiếu tệp phiên. Đăng nhập lại trên web.")
             c=self.clients.pop(n,None)
             if not c:
-                c=self.factory(str(path),*self.credentials(n),connection_retries=2,request_retries=1,
-                               flood_sleep_threshold=0,raise_last_call_error=True,
-                               device_model="DEXTER Backend")
+                args=(str(path),*self.credentials(n))
+                options=dict(connection_retries=2,request_retries=1,
+                             flood_sleep_threshold=0,raise_last_call_error=True,
+                             device_model="DEXTER Backend")
+                try:
+                    c=self.factory(*args,**options)
+                except ValueError:
+                    # A file written by a newer Telethon cannot be read by this build.
+                    # Rewrite it once and let the same client open it again.
+                    if op=="login" or not await asyncio.to_thread(downgrade_session,path):
+                        raise
+                    c=self.factory(*args,**options)
             if not c.is_connected():await asyncio.wait_for(c.connect(),20)
             if op=="login":
                 if not await asyncio.wait_for(c.is_user_authorized(),20):

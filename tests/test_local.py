@@ -13,6 +13,13 @@ class Fake:
     opened=[]
     def __init__(self,path,*creds,**opts):
         self.path=Path(path)
+        if self.path.is_file() and self.path.read_bytes().startswith(b"SQLite format 3"):
+            # Telethon 1.42 unpacks the sessions row as 5 values, exactly like the shipped build.
+            import sqlite3
+            db=sqlite3.connect(str(self.path))
+            try: columns=[row[1] for row in db.execute("PRAGMA table_info(sessions)")]
+            finally: db.close()
+            if len(columns)!=5: raise ValueError("too many values to unpack (expected 5)")
         self.path.touch()
         self.creds=creds
         self.opts=opts
@@ -255,6 +262,36 @@ class Local(unittest.IsolatedAsyncioTestCase):
         code,view=await self.request("/import",body)
         self.assertEqual(code,409)
         self.assertIn("200",view["error"])
+    async def test_newer_telethon_session_is_downgraded(self):
+        await self.config()
+        # Telethon schema 8 stores tmp_auth_key and a version of 8. This build reads
+        # a 5-tuple, so the file must be rewritten before the client is created.
+        import base64
+        import sqlite3
+        from telethon.crypto import AuthKey
+        from telethon.sessions import SQLiteSession
+        path=Path(tempfile.mkdtemp())/"v8.session"
+        s=SQLiteSession(str(path)); s.set_dc(2,"149.154.167.51",443); s.auth_key=AuthKey(bytes([7])*256); s.save(); s.close()
+        with sqlite3.connect(path) as db:
+            db.execute("ALTER TABLE sessions ADD COLUMN tmp_auth_key BLOB")
+            db.execute("UPDATE version SET version=8")
+            db.execute("UPDATE sessions SET tmp_auth_key=NULL")
+            db.commit()
+        code,view=await self.request("/import",{"files":[{"name":"v8.session",
+            "content":base64.b64encode(path.read_bytes()).decode()}],"first":True,"total":1})
+        self.assertEqual(code,202)
+        item=view["items"][0]
+        self.assertNotIn("error",item)
+        self.assertEqual(sorted(r["slot"] for r in self.b.snapshot()["accounts"]),[1])
+        stored=self.b.folder/f"slot-{item['slot']}.session"
+        db=sqlite3.connect(str(stored))
+        try:
+            columns=[row[1] for row in db.execute("PRAGMA table_info(sessions)")]
+            version=db.execute("SELECT version FROM version").fetchone()[0]
+        finally:
+            db.close()
+        self.assertEqual(columns,["dc_id","server_address","port","auth_key","takeout_id"])
+        self.assertEqual(version,7)
     async def test_import_total_is_capped_at_1000(self):
         await self.config()
         # A client that declares more than the per-run ceiling is clamped, never trusted.
