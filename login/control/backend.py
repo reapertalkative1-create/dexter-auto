@@ -1164,6 +1164,74 @@ class Backend:
         self.notice = f"Đã gán {len(slots)} tài khoản vào {len(pool)} proxy sống."
         return len(slots)
 
+    def proxy_plan(self, data):
+        """Pair session file names with proxies, without storing anything.
+
+        The import dialog shows this table before the user commits, so a wrong
+        pair can be fixed by hand. Nothing here writes to the pool: a plan that is
+        never used must leave no trace.
+        """
+        files = data.get("files")
+        if not isinstance(files, list) or not files:
+            raise Problem("Hãy chọn ít nhất một tệp phiên.")
+        if len(files) > IMPORT_LIMIT:
+            raise Problem(f"Mỗi lượt nhập tối đa {IMPORT_LIMIT} tệp.")
+        text = data.get("proxy_text")
+        rows, errors = parse_proxies(text) if isinstance(text, str) else ([], [])
+        known = {row["id"]: row for row in self.registry.proxy_rows()}
+        # Each parsed proxy becomes a candidate with the id it already has in the
+        # pool, or 0 when importing would create it.
+        candidates = []
+        for kind, host, port, user, secret, name in rows:
+            pid = 0
+            for row in known.values():
+                if (row["kind"], row["host"], int(row["port"]), row["user"]) == (
+                        kind, host, int(port), user):
+                    pid = row["id"]
+                    break
+            candidates.append({"id": pid, "name": name,
+                               "label": f"{kind}://{host}:{port}"})
+        named = [c for c in candidates if c["name"]]
+        unnamed = [c for c in candidates if not c["name"]]
+        by_name = {c["name"]: c for c in named}
+        claimed = {}
+        items = []
+        order = 0
+        for raw in files:
+            name = str(raw or "")[:120]
+            base = name.split("\\")[-1].split("/")[-1]
+            # Peel trailing extensions so "acc01.session" and "acc01.session.bak"
+            # both offer "acc01". A dotted username keeps working because the
+            # full name stays first in the list of candidates.
+            stems = [base]
+            while "." in stems[-1]:
+                stems.append(stems[-1].rsplit(".", 1)[0])
+            match, how, reason = None, "none", ""
+            for stem in stems:
+                for key in (stem, "@" + stem):
+                    found = by_name.get(key)
+                    if found:
+                        match, how = found, "name"
+                        break
+                if match:
+                    break
+            if match is None and not named and order < len(unnamed):
+                # A proxy.txt with no names at all pairs by position, which is the
+                # only thing it can promise. Later files stay blank.
+                match, how = unnamed[order], "order"
+            if match is not None:
+                if match["name"] and claimed.setdefault(match["name"], name) != name:
+                    how, reason = "duplicate", f"Hai tệp cùng khớp proxy {match['name']}."
+                order += 1
+            else:
+                reason = "Chưa có proxy khớp tên tệp."
+            items.append({"file": name, "name": stem,
+                          "proxy": match["label"] if match else None,
+                          "proxy_id": match["id"] if match else 0,
+                          "how": how, "reason": reason})
+        return {"items": items, "pool": {"read": len(rows), "named": len(named)},
+                "unreadable": [{"line": n, "reason": why} for n, why in errors[:50]]}
+
     async def probe(self, n):
         """Health check for one account, including its spam status.
 

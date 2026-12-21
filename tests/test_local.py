@@ -621,6 +621,43 @@ class Local(unittest.IsolatedAsyncioTestCase):
         # IPv6 sits in brackets so the port stays unambiguous.
         self.assertEqual(parse_proxy("[2001:db8::1]:1080")[:3],("socks5","2001:db8::1",1080))
 
+    async def test_plan_pairs_sessions_with_named_proxies(self):
+        # The pairing table has to show, before anything is imported, which proxy
+        # each session file will use. It only computes; nothing is stored.
+        await self.config()
+        code,res=await self.request("/proxy",{"do":"plan",
+            "files":["acc01.session","acc02.session","zzz.session"],
+            "proxy_text":"acc01|socks5://1.2.3.4:1080\nacc02|socks5://5.6.7.8:1080\n"})
+        self.assertEqual(code,202,res)
+        pairs={i["name"]:i for i in res["items"]}
+        self.assertEqual(pairs["acc01"]["how"],"name")
+        self.assertEqual(pairs["acc01"]["proxy"],"socks5://1.2.3.4:1080")
+        self.assertEqual(pairs["acc02"]["proxy"],"socks5://5.6.7.8:1080")
+        self.assertEqual(pairs["zzz"]["how"],"none")
+        self.assertIsNone(pairs["zzz"]["proxy"])
+        self.assertTrue(pairs["zzz"]["reason"])
+        # A plan never writes to the pool.
+        self.assertEqual(self.b.registry.proxy_count(),{})
+    async def test_plan_falls_back_to_order_when_no_names(self):
+        # A plain proxy.txt with no names still pairs by position, and says so.
+        await self.config()
+        code,res=await self.request("/proxy",{"do":"plan",
+            "files":["a.session","b.session","c.session"],
+            "proxy_text":"socks5://1.1.1.1:1080\nsocks5://2.2.2.2:1080\n"})
+        self.assertEqual(code,202,res)
+        self.assertEqual([i["how"] for i in res["items"]],["order","order","none"])
+        self.assertEqual(res["items"][1]["proxy"],"socks5://2.2.2.2:1080")
+    async def test_plan_warns_when_two_files_want_one_proxy(self):
+        # Two files that resolve to the same name would fight over one proxy;
+        # the table must say so instead of quietly binding one of them.
+        await self.config()
+        code,res=await self.request("/proxy",{"do":"plan",
+            "files":["acc01.session","acc01.session.bak"],
+            "proxy_text":"acc01|socks5://1.2.3.4:1080\n"})
+        self.assertEqual(code,202,res)
+        self.assertEqual(res["items"][0]["how"],"name")
+        self.assertEqual(res["items"][1]["how"],"duplicate")
+        self.assertIn("acc01",res["items"][1]["reason"])
     async def test_proxy_import_check_and_current_selection(self):
         import backend as mod
         seen=[]
