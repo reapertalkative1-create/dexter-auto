@@ -21,8 +21,8 @@ const {strict: assert} = require("node:assert");
 const origin = "https://dexter-auto.finnhr.workers.dev";
 const browser = await chromium.launch({channel: "chrome", headless: true});
 try {
- // Wider than the 1340px reading column on purpose: the manager page must fill
- // the window instead of sitting in a centred column.
+ // Wide on purpose: every page must fill the window instead of sitting in a
+ // centred reading column.
  const context = await browser.newContext({viewport: {width: 1500, height: 950}});
  const page = await context.newPage();
  const session = await context.newCDPSession(page);
@@ -59,8 +59,8 @@ try {
  assert.equal(new Set(stateX).size, 1, "status column not aligned: " + stateX.join(","));
  assert.equal(new Set(actionsX).size, 1, "buttons column not aligned: " + actionsX.join(","));
  assert.ok(stack.every(d => Math.abs(d) < 8), "status stacked under the name: " + stack.join(","));
- // The manager page is a workspace: it must fill the window, not sit centred in
- // the 1340px reading column the other pages keep.
+ // Every page is a workspace: it must fill the window, not sit centred in a
+ // reading column. Check the frame and the panel, then each sidebar page's main.
  const frame = await page.locator("#desktopFrame").boundingBox();
  const viewport = page.viewportSize();
  assert.ok(frame.width > viewport.width * 0.66,
@@ -68,9 +68,19 @@ try {
  const list = await panel.locator("section.panel").first().boundingBox();
  assert.ok(list.width > frame.width * 0.9,
    "account panel narrower than its frame: " + Math.round(list.width) + " of " + Math.round(frame.width));
+ const pageWidths = {};
+ for (const name of ["overview", "manager", "forward", "terminal", "support", "settings"]) {
+  await page.evaluate(p => { location.hash = "#" + p; }, name);
+  const main = page.locator("main");
+  await main.waitFor({timeout: 10000});
+  const box = await main.boundingBox();
+  pageWidths[name] = Math.round(box.width);
+  assert.ok(box.width > viewport.width * 0.7,
+    name + " page still narrowed: " + Math.round(box.width) + " of " + viewport.width);
+ }
  console.log("PASS layout: " + n + " rows, status x=" + stateX[0] + ", buttons x=" + actionsX[0]
    + ", frame " + Math.round(frame.width) + "/" + viewport.width
-   + ", panel " + Math.round(list.width));
+   + ", panel " + Math.round(list.width) + ", pages " + JSON.stringify(pageWidths));
 } finally {
  await browser.close();
 }
