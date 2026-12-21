@@ -223,6 +223,7 @@ class Controller:
             elif action=="check":reply={"ok":True,"queued":self.backend.proxy_check_start()}
             elif action=="stop":self.backend.proxy_stop()
             elif action=="assign":reply={"ok":True,"assigned":self.backend.proxy_assign(data)}
+            elif action=="mode":reply={"ok":True,"mode":self.backend.proxy_set_mode(data.get("value"))}
             else:reply={"ok":True,**self.backend.proxy_list()}
         elif m:
             if m[1]=="forget":

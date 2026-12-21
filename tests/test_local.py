@@ -681,7 +681,10 @@ class Local(unittest.IsolatedAsyncioTestCase):
         # Once every proxy is taken, a fourth account shares instead of failing.
         self.assertIsNotNone(self.b.proxy_pick(4))
 
-    async def test_dead_proxy_falls_back_to_direct(self):
+    async def test_dead_proxy_pool_warns_then_uses_home_network(self):
+        # "Proxy (nếu có)": a dead pool must not lock the account out, but the
+        # warning names the proxy so the pool can be fixed. "Mạng nhà" is how a
+        # user forbids proxies entirely.
         async def no_proxy(row):
             raise OSError("connection refused")
         original=self.b.proxy_connect
@@ -692,17 +695,48 @@ class Local(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.b.registry.proxy_count(),{"":2})
             self.assertIsNone(await self.b.proxy_for_run(1))
             self.assertEqual(self.b.registry.proxy_count(),{"dead":2})
+            self.assertIn("không kết nối được",self.b.notice)
             # A direct login still works: the account is not locked out.
             await self.config()
             await self.post("/login",{"method":"qr"})
             job=await self.phase("qr")
             self.assertGreater(len(job["prompt"]["matrix"]),25)
             self.assertNotIn("proxy",Fake.opened[-1].opts)
-            self.assertIn("không kết nối được",self.b.snapshot()["note"])
             Fake.opened[-1].wait.set()
             await self.finish()
         finally:
             self.b.proxy_connect=original
+
+    async def test_home_network_mode_never_uses_a_proxy(self):
+        proxy={"proxy_type":"socks5","addr":"1.2.3.4","port":1080,
+               "username":"u","password":"p","rdns":True}
+        async def good(row):
+            return proxy
+        original=self.b.proxy_connect
+        self.b.proxy_connect=good
+        try:
+            await self.request("/proxy",{"do":"import","text":"socks5://1.2.3.4:1080\n"})
+            await self.request("/proxy",{"do":"mode","value":"direct"})
+            self.assertIsNone(await self.b.proxy_for_run(1))
+            self.assertEqual(self.b.snapshot()["proxy"]["mode"],"direct")
+            await self.config()
+            await self.post("/login",{"method":"qr"})
+            await self.phase("qr")
+            self.assertNotIn("proxy",Fake.opened[-1].opts)
+            Fake.opened[-1].wait.set()
+            await self.finish()
+        finally:
+            self.b.proxy_connect=original
+
+    async def test_proxy_mode_survives_restart(self):
+        await self.request("/proxy",{"do":"mode","value":"direct"})
+        await self.ctrl.close()
+        await self.start()
+        self.assertEqual(self.b.proxy_mode(),"direct")
+        await self.request("/proxy",{"do":"mode","value":"shared"})
+        self.assertEqual(self.b.proxy_mode(),"shared")
+        with self.assertRaises(Problem):
+            self.b.proxy_set_mode("elsewhere")
 
     async def test_proxy_is_used_before_login(self):
         proxy={"proxy_type":"socks5","addr":"1.2.3.4","port":1080,

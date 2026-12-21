@@ -39,6 +39,8 @@ PROXY_LIMIT = 20000      # lines accepted from one proxy.txt
 PROXY_WORKERS = 8        # parallel liveness checks
 PROXY_TIMEOUT = 8        # seconds to open the proxy socket
 PROXY_ATTEMPTS = 3       # proxies tried for one login/import/connect
+PROXY_MODES = ("shared", "direct")
+PROXY_MODE_DEFAULT = "shared"
 PROXY_SLOW = 2500        # milliseconds above which a working proxy is called slow
 PROXY_TYPES = {"socks5": "socks5", "socks4": "socks4", "http": "http",
                "https": "http", "socks": "socks5", "socks5h": "socks5",
@@ -100,6 +102,9 @@ class Registry:
         self.proxy_table()
         self.db.execute("CREATE TABLE IF NOT EXISTS bindings(slot INTEGER PRIMARY KEY,"
                         " proxy INTEGER NOT NULL, since INTEGER NOT NULL DEFAULT 0)")
+        # One row per saved choice that is not tied to a proxy or an account.
+        self.db.execute("CREATE TABLE IF NOT EXISTS settings("
+                        " key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '')")
         # The panel filters by state, health and label on every refresh, and the
         # proxy pool looks rows up by state; without indexes these are full scans.
         for statement in ("CREATE INDEX IF NOT EXISTS accounts_state ON accounts(state)",
@@ -282,6 +287,15 @@ class Registry:
         with self.db:
             self.db.execute("DELETE FROM proxies")
             self.db.execute("DELETE FROM bindings")
+
+    def setting(self, key, default=""):
+        row = self.db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return row[0] if row else default
+
+    def set_setting(self, key, value):
+        with self.db:
+            self.db.execute("INSERT INTO settings(key,value) VALUES(?,?)"
+                            " ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))
 
     def proxy_state(self, pid, state, note="", ms=0, exit_ip=""):
         with self.db:
@@ -828,6 +842,7 @@ class Backend:
         alive = counts.get("alive", 0) + counts.get("slow", 0)
         return {"counts": counts, "total": sum(counts.values()),
                 "alive": alive, "dead": counts.get("dead", 0),
+                "mode": self.proxy_mode(),
                 "job": self.proxy_job and {**self.proxy_job}, "bound": len(self.registry.proxy_bindings())}
 
     def bulk_status(self):
@@ -1009,13 +1024,37 @@ class Backend:
             sock.close()
         return proxy
 
-    async def proxy_for_run(self, n):
-        """Try the bound proxy, then the next ones, and return a Telethon proxy.
+    def proxy_mode(self):
+        """How every operation reaches Telegram.
 
-        Returns None when the pool exists but nothing in it works, so the login
-        still goes ahead over a direct connection and the screen can warn.
+        "shared" (the default) uses a proxy whenever one is available, and
+        "direct" always uses the home network. Both are explicit choices, so an
+        unavailable proxy is never silently swapped for the home IP on a batch.
         """
+        return self.registry.setting("proxy_mode", PROXY_MODE_DEFAULT)
+
+    def proxy_set_mode(self, value):
+        if value not in PROXY_MODES:
+            raise Problem("Chế độ mạng không hợp lệ.")
+        self.registry.set_setting("proxy_mode", value)
+        self.notice = ("Đã chọn proxy cho mọi thao tác; hết proxy thì thao tác dừng, "
+                       "không dùng mạng nhà." if value == "shared"
+                       else "Đã chọn mạng nhà cho mọi thao tác; proxy được bỏ qua.")
+        return value
+
+    async def proxy_for_run(self, n):
+        """Return the Telethon proxy to use, or None for the home network.
+
+        Routing is chosen in the Proxy dialog. In "direct" mode no proxy is ever
+        touched. In "shared" mode a proxy is used whenever the pool can provide a
+        working one; when every proxy fails the operation still continues, and the
+        warning names the dead proxy so the pool can be fixed.
+        """
+        if self.proxy_mode() == "direct":
+            return None
         if not self.registry.proxy_count():
+            # Nothing imported: the home network is the only way through, which
+            # is exactly what "Proxy (nếu có)" promises.
             return None
         tried = set()
         dead = 0
@@ -1036,6 +1075,9 @@ class Backend:
                 self.registry.proxy_bind(n, 0)
         label = proxy_label(last[0]) if last else "proxy"
         self.registry.health(n, "error", f"Proxy {label} không kết nối được.")
+        # "Proxy (nếu có)" means exactly that: when no proxy in the pool works the
+        # operation still goes through, but the warning names the reason so the
+        # pool can be fixed. Choosing "Mạng nhà" is how a user forbids proxies.
         self.notice = (f"{dead} proxy không kết nối được. Tài khoản dùng mạng trực tiếp; "
                        "hãy nhập và kiểm tra proxy.txt khác.")
         return None

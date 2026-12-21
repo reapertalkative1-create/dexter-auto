@@ -153,6 +153,8 @@ dialog{max-height:min(92dvh,660px)}
 <div class="body">
 <label><span>Tệp proxy.txt</span><input id="proxyFile" type="file" accept=".txt,text/plain"></label>
 <p class="sub">Mỗi dòng một proxy: <b>socks5://user:pass@host:port</b>, <b>socks5://host:port</b> hoặc <b>host:port:user:pass</b>. Mật khẩu được mã hoá trên máy này và không hiện lại trên màn hình.</p>
+<label><span>Mạng dùng cho mọi thao tác</span><select id="proxyMode"><option value="shared">Proxy (nếu có)</option><option value="direct">Mạng nhà</option></select></label>
+<p class="sub" id="proxyModeNote"></p>
 <div class="bar"><button class="primary" id="proxyImport" type="button" disabled>Nhập proxy</button><button id="proxyCheck" type="button" disabled>Kiểm tra proxy</button><button id="proxyStop" type="button" hidden>Dừng kiểm tra</button><button id="proxyAssign" type="button" disabled>Gán cho tài khoản đang chọn</button><button id="proxyClear" type="button" class="danger">Xoá tất cả proxy</button></div>
 <p id="proxyNote" role="status"></p>
 <div class="meter" id="proxyProgress" hidden><span id="proxyBar"></span></div>
@@ -533,6 +535,10 @@ function drawProxy(){
  $("proxyStop").hidden=!running;
  $("proxyAssign").disabled=!selection.size||!(pool.alive||0)||busy;
  $("proxyClear").disabled=busy||!pool.total;
+ $("proxyMode").value=pool.mode||"shared";
+ $("proxyModeNote").textContent=pool.mode==="direct"
+  ?"Đăng nhập, nhập phiên và kiểm tra đều dùng mạng nhà; proxy được bỏ qua."
+  :"Đăng nhập, nhập phiên và kiểm tra đều đi qua proxy khi có proxy làm việc; hết proxy thì báo rõ và dùng mạng nhà.";
  $("proxyProgress").hidden=!job;
  $("proxyBar").style.width=job&&job.total?Math.round(100*job.done/job.total)+"%":"0";
  $("proxySummary").textContent=job?(running?("Đang kiểm tra "+job.done+" / "+job.total+" proxy…"):("Đã kiểm tra "+job.total+" proxy"))
@@ -565,6 +571,16 @@ async function proxyRefresh(){
 }
 $("proxyPool").onclick=proxyOpen;
 $("proxyClose").onclick=()=>$("proxyModal").close();
+$("proxyMode").onchange=async()=>{
+ const value=$("proxyMode").value;
+ try{
+  const res=await api("/proxy",{do:"mode",value});
+  data={...(data||{}),proxy:{...(data?.proxy||{}),mode:res.mode}};
+  $("proxyModeNote").textContent=res.mode==="direct"
+   ?"Đăng nhập, nhập phiên và kiểm tra đều dùng mạng nhà; proxy được bỏ qua."
+   :"Đăng nhập, nhập phiên và kiểm tra đều đi qua proxy khi có proxy làm việc; hết proxy thì báo rõ và dùng mạng nhà.";
+ }catch(err){$("proxyNote").textContent=err.message;drawProxy()}
+};
 $("proxyFile").onchange=()=>{$("proxyImport").disabled=!($("proxyFile").files||[]).length;};
 $("proxyImport").onclick=async()=>{
  const file=($("proxyFile").files||[])[0];
