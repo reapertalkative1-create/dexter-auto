@@ -45,7 +45,10 @@ try{
  assert.equal(await panel.getByText("Đồng bộ trạng thái lên web").count(),0);
  assert.equal(await panel.getByText("Dừng backend").count(),0);
  await panel.locator("#prevPage").waitFor({timeout:6000});
- assert.equal(await panel.locator(".dash .tile[data-filter]").count(),4);
+ assert.equal(await panel.locator(".dash .tile[data-filter]").count(),5);
+ // The proxy tile only appears once a login actually failed because of a proxy,
+ // so an untouched install must not show an empty warning.
+ assert.equal(await panel.locator("#tileProxy").isHidden(),true);
  assert.equal(await panel.locator(".dash .tile[data-clear]").count(),1);
  assert.equal(await panel.locator("#tileTotal").getAttribute("aria-pressed"),"true");
  await panel.locator("#tileLive").click();

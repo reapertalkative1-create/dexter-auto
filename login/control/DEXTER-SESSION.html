@@ -108,9 +108,10 @@ dialog{max-height:min(92dvh,660px)}
 <button type="button" class="tile ok" id="tileLive" data-filter="live" aria-pressed="false" title="Chỉ xem tài khoản đang kết nối"><b id="dashLive">0</b><span>Đang kết nối</span><small>sẵn sàng</small></button>
 <button type="button" class="tile" id="tileSaved" data-filter="saved" aria-pressed="false" title="Chỉ xem tài khoản đã lưu"><b id="dashSaved">0</b><span>Đã lưu</span><small>chưa mở</small></button>
 <button type="button" class="tile warn" id="tileAttention" data-filter="attention" aria-pressed="false" title="Chỉ xem tài khoản cần đăng nhập lại"><b id="dashAttention">0</b><span>Cần chú ý</span><small id="dashAttentionNote">cần đăng nhập</small></button>
+<button type="button" class="tile warn" id="tileProxy" data-filter="proxy" aria-pressed="false" title="Tài khoản không đăng nhập được vì proxy. Bấm để chỉ xem các tài khoản này."><b id="dashProxy">0</b><span>Lỗi proxy</span><small id="dashProxyNote">không đăng nhập được</small></button>
 <button type="button" class="tile" id="tileSelected" data-clear="1" aria-pressed="false" title="Bỏ chọn tất cả tài khoản đang chọn"><b id="dashSelected">0</b><span>Đang chọn</span><small id="dashLabels">0 nhãn</small></button>
 </div>
-<div class="tools"><input type="search" id="accountSearch" placeholder="Tìm tên, nhãn hoặc @username" aria-label="Tìm tài khoản"><select id="accountFilter" aria-label="Lọc trạng thái"><option value="">Tất cả trạng thái</option><option value="live">Đang kết nối</option><option value="saved">Đã lưu</option><option value="attention">Cần chú ý</option><option value="reauth">Cần đăng nhập</option><option value="unknown">Chưa xác định</option><option value="ok">Sạch (SpamBot báo OK)</option><option value="spam">Spam / bị giới hạn gửi</option><option value="dead">Die · thu hồi · khoá</option></select><select id="labelFilter" aria-label="Lọc theo nhãn"><option value="">Tất cả nhãn</option></select><button id="reload">Làm mới</button></div>
+<div class="tools"><input type="search" id="accountSearch" placeholder="Tìm tên, nhãn hoặc @username" aria-label="Tìm tài khoản"><select id="accountFilter" aria-label="Lọc trạng thái"><option value="">Tất cả trạng thái</option><option value="live">Đang kết nối</option><option value="saved">Đã lưu</option><option value="attention">Cần chú ý</option><option value="reauth">Cần đăng nhập</option><option value="unknown">Chưa xác định</option><option value="ok">Sạch (SpamBot báo OK)</option><option value="spam">Spam / bị giới hạn gửi</option><option value="dead">Die · thu hồi · khoá</option><option value="proxy">Lỗi proxy</option></select><select id="labelFilter" aria-label="Lọc theo nhãn"><option value="">Tất cả nhãn</option></select><button id="reload">Làm mới</button></div>
 <div id="bulkBar" class="tools bulk" hidden>
 <div class="line">
 <label class="check"><input type="checkbox" id="selectAll"> Chọn trang này</label>
@@ -197,7 +198,7 @@ window.addEventListener("message",e=>{
 let data=null,slot=0,screen="",busy=false,polling=false,previous="",activeId="",stopped=false,qrEnd=0,seq=0,offset=0;
 const pageSize=100;
 const states={live:"Đang kết nối",saved:"Đã lưu",reauth:"Cần đăng nhập",unknown:"Chưa xác định"};
-const healths={ok:["Sạch","ok"],limited:["Chờ giới hạn","warn"],spam:["Spam","bad"],restricted:["Bị hạn chế","warn"],banned:["Bị khoá","bad"],deleted:["Đã xoá","bad"],revoked:["Thu hồi","bad"],missing:["Thiếu tệp","bad"],error:["Lỗi kiểm tra","warn"],unknown:["Chưa rõ","warn"]};
+const healths={ok:["Sạch","ok"],limited:["Chờ giới hạn","warn"],spam:["Spam","bad"],restricted:["Bị hạn chế","warn"],banned:["Bị khoá","bad"],deleted:["Đã xoá","bad"],revoked:["Thu hồi","bad"],missing:["Thiếu tệp","bad"],error:["Lỗi kiểm tra","warn"],proxy:["Lỗi proxy","bad"],unknown:["Chưa rõ","warn"]};
 function healthLine(r,now){
  const info=healths[r.health];
  if(!info)return null;
@@ -335,6 +336,9 @@ function render(){
  $("dashLive").textContent=live;
  $("dashSaved").textContent=data.counts?.saved||0;
  $("dashAttention").textContent=(data.counts?.reauth||0)+(data.counts?.unknown||0);
+ $("dashProxy").textContent=hc.proxy||0;
+ $("tileProxy").hidden=!(hc.proxy||0);
+ $("dashProxyNote").textContent=hc.proxy?"không đăng nhập được":"không có lỗi";
  $("dashPage").textContent=data.total?`trang ${Math.floor(data.offset/data.limit)+1}`:"trống";
  syncTiles();
  const labels=data.labels||[],current=$("labelFilter").value;

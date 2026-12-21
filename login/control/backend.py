@@ -26,7 +26,9 @@ SESSION_MAGIC = b"SQLite format 3\x00"
 SESSION_SCHEMA = 7
 HEALTH_DEAD = ("revoked", "banned", "deleted", "missing")
 HEALTH_SPAM = ("spam", "restricted", "limited")
-HEALTH_ALL = ("ok",) + HEALTH_DEAD + HEALTH_SPAM + ("unknown", "error")
+# "proxy" is kept apart from "error": a proxy failure is the user's to fix in the
+# Proxy dialog, so the panel can count it and offer a button that filters to it.
+HEALTH_ALL = ("ok",) + HEALTH_DEAD + HEALTH_SPAM + ("unknown", "error", "proxy")
 PROBE_TIMEOUT = 60
 PROBE_ATTEMPTS = 2
 HEALTH_WORKERS = 3
@@ -133,6 +135,8 @@ class Registry:
             clauses.append("health IN ('revoked','banned','deleted','missing')")
         elif state == "ok":
             clauses.append("health='ok'")
+        elif state == "proxy":
+            clauses.append("health='proxy'")
         elif state in ("live", "saved", "reauth", "unknown"):
             clauses.append("state=?")
             args.append(state)
@@ -160,6 +164,8 @@ class Registry:
             clauses.append("health IN ('revoked','banned','deleted','missing')")
         elif state == "ok":
             clauses.append("health='ok'")
+        elif state == "proxy":
+            clauses.append("health='proxy'")
         elif state in ("live", "saved", "reauth", "unknown"):
             clauses.append("state=?")
             args.append(state)
@@ -1074,7 +1080,7 @@ class Backend:
                 self.registry.proxy_state(row["id"], "dead", _proxy_reason(exc))
                 self.registry.proxy_bind(n, 0)
         label = proxy_label(last[0]) if last else "proxy"
-        self.registry.health(n, "error", f"Proxy {label} không kết nối được.")
+        self.registry.health(n, "proxy", f"Proxy {label} không kết nối được.")
         # "Proxy (nếu có)" means exactly that: when no proxy in the pool works the
         # operation still goes through, but the warning names the reason so the
         # pool can be fixed. Choosing "Mạng nhà" is how a user forbids proxies.

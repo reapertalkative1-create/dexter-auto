@@ -693,9 +693,18 @@ class Local(unittest.IsolatedAsyncioTestCase):
             await self.request("/proxy",{"do":"import","text":"socks5://1.2.3.4:1080\n5.6.7.8:8080\n"})
             await self.request("/proxy",{"do":"list"})
             self.assertEqual(self.b.registry.proxy_count(),{"":2})
+            # Slot 1 must exist for a health note to land somewhere.
+            self.b.registry.save(1,SimpleNamespace(first_name="Một",last_name="",username="mot"))
             self.assertIsNone(await self.b.proxy_for_run(1))
             self.assertEqual(self.b.registry.proxy_count(),{"dead":2})
             self.assertIn("không kết nối được",self.b.notice)
+            # The failure is a proxy failure, kept apart from generic check
+            # errors so the panel can count it and filter straight to it.
+            page=self.b.snapshot()
+            self.assertEqual(page["health_counts"].get("proxy"),1)
+            self.assertEqual(page["health_counts"].get("error"),0)
+            filtered=await self.request("/accounts?state=proxy&limit=100")
+            self.assertEqual([r["slot"] for r in filtered[1]["accounts"]],[1])
             # A direct login still works: the account is not locked out.
             await self.config()
             await self.post("/login",{"method":"qr"})
