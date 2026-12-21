@@ -25,7 +25,10 @@ IMPORT_REPORT = 500
 SESSION_MAGIC = b"SQLite format 3\x00"
 SESSION_SCHEMA = 7
 HEALTH_DEAD = ("revoked", "banned", "deleted", "missing")
-HEALTH_SPAM = ("spam", "restricted", "limited")
+# "blocked" is a temporary hold Telegram puts on an account ("Your account was
+# blocked for violations..."). It sits with the spam limits rather than the dead
+# group, because the account still exists and can come back.
+HEALTH_SPAM = ("spam", "restricted", "limited", "blocked")
 # "proxy" is kept apart from "error": a proxy failure is the user's to fix in the
 # Proxy dialog, so the panel can count it and offer a button that filters to it.
 HEALTH_ALL = ("ok",) + HEALTH_DEAD + HEALTH_SPAM + ("unknown", "error", "proxy")
@@ -133,13 +136,15 @@ class Registry:
         if state == "attention":
             clauses.append("(state IN ('reauth','unknown') OR health IN ('revoked','banned','deleted','missing'))")
         elif state == "spam":
-            clauses.append("health IN ('spam','restricted','limited')")
+            clauses.append("health IN ('spam','restricted','limited','blocked')")
         elif state == "dead":
             clauses.append("health IN ('revoked','banned','deleted','missing')")
         elif state == "ok":
             clauses.append("health='ok'")
         elif state == "proxy":
             clauses.append("health='proxy'")
+        elif state == "blocked":
+            clauses.append("health='blocked'")
         elif state in ("live", "saved", "reauth", "unknown"):
             clauses.append("state=?")
             args.append(state)
@@ -162,13 +167,15 @@ class Registry:
         if state == "attention":
             clauses.append("(state IN ('reauth','unknown') OR health IN ('revoked','banned','deleted','missing'))")
         elif state == "spam":
-            clauses.append("health IN ('spam','restricted','limited')")
+            clauses.append("health IN ('spam','restricted','limited','blocked')")
         elif state == "dead":
             clauses.append("health IN ('revoked','banned','deleted','missing')")
         elif state == "ok":
             clauses.append("health='ok'")
         elif state == "proxy":
             clauses.append("health='proxy'")
+        elif state == "blocked":
+            clauses.append("health='blocked'")
         elif state in ("live", "saved", "reauth", "unknown"):
             clauses.append("state=?")
             args.append(state)
@@ -727,22 +734,24 @@ def _probe_text(exc):
 
 
 def _read_spambot(text):
-    """Map a @SpamBot answer to a verdict plus the reason it gave.
+    """Map a @SpamBot answer to a verdict plus a short Vietnamese reason.
 
     A clean account gets "Good news, no limits are currently applied to your
-    account. You're free as a bird!" while a limited one gets a notice such as
-    "I'm very sorry that you had to contact me. Unfortunately, some Telegram
-    features are unavailable for your account right now." The reason is kept in
-    Vietnamese-style text only for the clean case; otherwise the bot's own words
-    are stored, because it names the limit and the date it ends.
+    account. You're free as a bird!". A limited one gets a notice such as
+    "Unfortunately, some Telegram features are unavailable...". A blocked one
+    gets "Your account was blocked for violations of the Telegram Terms of
+    Service". The panel shows one short line per verdict, never the bot's whole
+    English paragraph, so the reason is written here instead of copied.
     """
     flat = " ".join(text.split())
     low = flat.lower()
     if any(marker in low for marker in SPAMBOT_CLEAN):
         return "ok", "", 0
+    if "blocked for violations" in low or "terms of service" in low:
+        return "blocked", "Tạm khoá do vi phạm điều khoản Telegram.", 0
     if "unfortunately" in low or "limited" in low or "restriction" in low:
-        return "spam", flat[:150], 0
-    return "unknown", flat[:150], 0
+        return "limited", "Tạm khoá: bị hạn chế gửi tin.", 0
+    return "unknown", "Chưa rõ: @SpamBot trả lời khác thường.", 0
 
 
 def judge_probe(error=None, wait=None, restricted=None, unregistered=None, banned=None):
@@ -830,8 +839,12 @@ class Backend:
             row["configured"] = bool(self.credentials(n))
             if row["state"] == "live" and (n not in self.clients or not self.clients[n].is_connected()):
                 row["state"] = "unknown"
-            # A FloodWait verdict expires on its own once the wait is over.
-            if row.get("health") == "limited" and row.get("health_until", 0) <= now:
+            # A FloodWait verdict expires on its own once the wait is over. A
+            # verdict with no end date (for example a @SpamBot reply that says the
+            # account is limited but names no date) must stay visible instead of
+            # being wiped on the next refresh.
+            if (row.get("health") == "limited" and row.get("health_until", 0)
+                    and row["health_until"] <= now):
                 row["health"] = "unknown"
                 row["health_note"] = ""
                 row["health_until"] = 0

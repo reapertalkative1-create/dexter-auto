@@ -853,8 +853,8 @@ class Local(unittest.IsolatedAsyncioTestCase):
             await self.post("/bulk",{"op":"health","slots":[1]})
             await self.finish()
             row=self.b.snapshot()["accounts"][0]
-            self.assertEqual(row["health"],"spam")
-            self.assertIn("unfortunately",row["health_note"].lower())
+            self.assertEqual(row["health"],"limited")
+            self.assertEqual(row["health_note"],"Tạm khoá: bị hạn chế gửi tin.")
             # The clean answer puts it back to ok and clears the reason.
             Fake.spambot_reply=original
             await self.post("/bulk",{"op":"health","slots":[1]})
@@ -862,6 +862,31 @@ class Local(unittest.IsolatedAsyncioTestCase):
             row=self.b.snapshot()["accounts"][0]
             self.assertEqual(row["health"],"ok")
             self.assertEqual(row["health_note"],"")
+        finally:
+            Fake.spambot_reply=original
+    async def test_blocked_account_is_a_short_temporary_hold(self):
+        # Telegram answers "Your account was blocked for violations of the
+        # Telegram Terms of Service based on user reports..." — the panel must
+        # show a short temporary-hold label, not that whole English paragraph.
+        await self.config()
+        import base64
+        (self.home/"telegram/slot-1.session").write_bytes(base64.b64decode(session_b64(1)))
+        with self.b.db:
+            self.b.db.execute("INSERT INTO accounts(slot,name,username,state,checked) VALUES(?,?,?,?,?)",
+                              (1,"Acc 1","user1","saved",0))
+        original=Fake.spambot_reply
+        try:
+            Fake.spambot_reply=("Your account was blocked for violations of the Telegram Terms of "
+                                "Service based on user reports confirmed by our moderators.")
+            await self.post("/bulk",{"op":"health","slots":[1]})
+            await self.finish()
+            row=self.b.snapshot()["accounts"][0]
+            self.assertEqual(row["health"],"blocked")
+            self.assertEqual(row["health_note"],"Tạm khoá do vi phạm điều khoản Telegram.")
+            self.assertEqual(self.b.snapshot()["health_counts"]["blocked"],1)
+            # The temporary hold is listed with the spam limits, not the dead ones.
+            self.assertEqual([r["slot"] for r in self.b.snapshot(state="spam")["accounts"]],[1])
+            self.assertEqual(self.b.snapshot(state="dead")["accounts"],[])
         finally:
             Fake.spambot_reply=original
     async def test_spam_check_asks_several_accounts_at_once(self):
