@@ -100,7 +100,11 @@ section.panel{container-type:inline-size}
 .dash .tile.ok b{color:var(--ok)}.dash .tile.warn b{color:var(--warn)}
 .dash .tile small{font-size:11px;color:var(--sub)}
 .dash button.tile{appearance:none;border-style:solid;padding:9px 12px}
-body{background:transparent}main{padding:0 1px;max-width:none}.top{padding:0 3px;min-height:36px}
+body{background:transparent}main{padding:0 2px;max-width:none}.top{padding:0 3px;min-height:36px}
+/* Default desktop density. The panel is mostly read one row per account, so the
+   type is a step up from the 15px default now that the frame is wider. */
+:root{font-size:16px}.tools select,.tools input{font-size:15px}.row small{font-size:13px}
+.dash .tile b{font-size:21px}.dash .tile small{font-size:12px}
 header{background:transparent;border:0}.hero{margin:14px 0}.hero h1{font-size:21px;letter-spacing:0}
 #settings{margin-top:8px}.hero button{max-width:100%}
 html[data-view=settings] .hero,html[data-view=settings] section.panel{display:none}
