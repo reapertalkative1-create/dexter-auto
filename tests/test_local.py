@@ -300,10 +300,28 @@ class Local(unittest.IsolatedAsyncioTestCase):
         await self.config()
         await self.request("/proxy",{"do":"import","text":"acc01|socks5://1.2.3.4:1080\n"})
         code,res=await self.request("/import",{"first":True,"total":1,"files":[
-            {"name":"acc01.session","content":"bm90IGEgc2Vzc2lvbg==","proxy":"1.2.3.4"}]})
+            {"name":"acc01.session","content":"bm90IGEgc2Vzc2lvbg==",
+             "proxy":"socks5://1.2.3.4:1080"}]})
         self.assertEqual(code,202,res)
         self.assertEqual(res["failed"],1)
         self.assertEqual(self.b.registry.proxy_bindings(),{})
+    async def test_import_resolves_the_pairing_index(self):
+        # The panel sends the candidate index and the proxy text, never a
+        # decrypted password: the server resolves the index itself.
+        from backend import proxy_tuple
+        async def reachable(row):
+            return proxy_tuple(row)
+        self.b.proxy_connect=reachable
+        await self.config()
+        text="acc01|socks5://1.2.3.4:1080\nacc02|socks5://5.6.7.8:1080\n"
+        before=len(Fake.opened)
+        await self.post("/import",{"first":True,"total":1,"files":[
+            {"name":"acc02.session","content":session_b64(12),
+             "pick":1,"proxy_text":text}]})
+        await self.finish()
+        used=[c.opts.get("proxy") for c in Fake.opened[before:] if c.opts.get("proxy")]
+        self.assertTrue(used,[c.opts for c in Fake.opened[before:]])
+        self.assertEqual(used[0]["addr"],"5.6.7.8")
     async def test_import_session_file(self):
         await self.config()
         self.assertEqual((await self.request("/import",{"name":"bad.session","content":"bm90IGEgc2Vzc2lvbg=="}))[0],409)
@@ -652,6 +670,26 @@ class Local(unittest.IsolatedAsyncioTestCase):
         # IPv6 sits in brackets so the port stays unambiguous.
         self.assertEqual(parse_proxy("[2001:db8::1]:1080")[:3],("socks5","2001:db8::1",1080))
 
+    async def test_account_row_names_its_proxy(self):
+        # A saved account has to say which proxy it will use, otherwise the
+        # pairing is invisible after the import dialog closes.
+        await self.config()
+        await self.request("/proxy",{"do":"import","text":"socks5://1.2.3.4:1080\n"})
+        self.b.db.execute("INSERT INTO accounts(slot,name,state) VALUES(1,'Saved','saved')")
+        self.b.db.commit()
+        pid=self.b.registry.proxy_rows()[0]["id"]
+        self.b.registry.proxy_bind(1,pid)
+        row=self.b.snapshot()["accounts"][0]
+        self.assertEqual(row["proxy"],"socks5://1.2.3.4:1080")
+    async def test_unbound_account_reports_no_proxy(self):
+        # The panel prints "Mạng nhà" for an empty label, so an empty string is
+        # the contract; it must not be None or a missing key.
+        await self.config()
+        self.b.db.execute("INSERT INTO accounts(slot,name,state) VALUES(1,'Saved','saved')")
+        self.b.db.commit()
+        row=self.b.snapshot()["accounts"][0]
+        self.assertIn("proxy",row)
+        self.assertEqual(row["proxy"],"")
     async def test_plan_pairs_sessions_with_named_proxies(self):
         # The pairing table has to show, before anything is imported, which proxy
         # each session file will use. It only computes; nothing is stored.

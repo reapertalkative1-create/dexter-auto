@@ -84,6 +84,36 @@ assert(!$("proxyModal").open);
 assert(!$("importModal").open);
 $("importSession").onclick();
 assert($("importModal").open&&!$("importForm").hidden);
+// The pairing table: a picked proxy.txt becomes a per-file choice before the
+// import starts, and a hand-picked row is labelled so a later preview keeps it.
+for(const id of ["proxyPairFile","pairTable","pairGo","pairSplit","pairClear","pairHint"])
+ assert(id in ids,"missing "+id);
+// The shipped markup marks the table hidden and both buttons disabled, so the
+// simulation starts from that same state.
+$("pairTable").hidden=true;
+$("pairSplit").disabled=true;
+$("pairClear").disabled=true;
+assert($("pairTable").hidden,"no table before a preview");
+$("importFile").files=[{name:"acc01.session",size:512}];
+$("proxyPairFile").value="acc01|socks5://1.2.3.4:1080\nacc02|socks5://5.6.7.8:1080\n";
+await $("pairGo").onclick();
+await until(()=>!$("pairTable").hidden&&$("pairTable").children.length===1);
+assert.equal($("pairTable").children[0].dataset.how,"name");
+assert.equal($("pairTable").children[0].dataset.file,"acc01.session","row names the file");
+// Chia đều fills a blank row; bỏ ghép clears the whole table again.
+$("pairSplit").onclick();
+await until(()=>$("pairTable").children.length===1);
+// A hand-picked proxy must be marked as a manual choice, and clearing the
+// select must go back to "no proxy" instead of keeping the old one.
+const row0=$("pairTable").children[0];
+const pick0=row0.children[1];
+pick0.value="";pick0.onchange();
+assert.equal(row0.dataset.how,"none","cleared select drops the proxy");
+pick0.value="0";pick0.onchange();
+assert.equal(row0.dataset.how,"manual","hand-picked row is manual");
+$("pairClear").onclick();
+assert($("pairTable").hidden,"cleared table hides again");
+$("importFile").files=[];
 $("importResults").hidden=true;
 $("importClose").onclick();
 assert(!$("importModal").open);

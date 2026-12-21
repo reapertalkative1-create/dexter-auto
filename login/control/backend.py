@@ -849,11 +849,16 @@ class Backend:
         total, rows = self.registry.page(query.strip()[:60], state, label.strip()[:MAX_LABEL], offset, limit)
         paused = self.paused()
         now = int(time.time())
+        # One label map per snapshot: the page asks for up to a page of rows and
+        # the pool holds hundreds, so this must not be rebuilt per row.
+        bindings = self.registry.proxy_bindings()
+        labels = {row["id"]: proxy_label(row) for row in self.registry.proxy_rows()}
         for row in rows:
             n = row["slot"]
             row["paused"] = n in paused
             row["pending"] = n in self.tasks
             row["configured"] = bool(self.credentials(n))
+            row["proxy"] = labels.get(bindings.get(n, 0), "")
             if row["state"] == "live" and (n not in self.clients or not self.clients[n].is_connected()):
                 row["state"] = "unknown"
             # A FloodWait verdict expires on its own once the wait is over. A
@@ -1230,6 +1235,8 @@ class Backend:
                           "proxy_id": match["id"] if match else 0,
                           "how": how, "reason": reason})
         return {"items": items, "pool": {"read": len(rows), "named": len(named)},
+                "options": [{"id": c["id"], "label": c["label"], "name": c["name"]}
+                            for c in candidates],
                 "unreadable": [{"line": n, "reason": why} for n, why in errors[:50]]}
 
     async def probe(self, n):
@@ -1634,22 +1641,35 @@ class Backend:
                 "ok":good,"failed":bad}
 
     def _proxy_from_item(self, item):
-        """Resolve the proxy a file was paired with: an id, or a raw proxy line.
+        """Resolve the proxy a file was paired with: an id, a raw line, or a pick.
 
-        The pairing table sends the proxy line itself, because the user may not
-        have imported the pool yet. A line that is not in the pool is added first
-        so the session can bind to a real row.
+        The pairing table sends the candidate index plus the proxy text it was
+        built from, because the user may not have imported the pool yet and the
+        password must not travel back to the panel. A line that is not in the
+        pool is added first so the session can bind to a real row.
         """
         pid = item.get("proxy_id")
         if type(pid) is int and pid > 0:
             return pid
         line = item.get("proxy")
+        pick = item.get("pick")
+        if type(pick) is int and pick >= 0 and isinstance(item.get("proxy_text"), str):
+            # Same order the plan used, so index 1 is the second usable line.
+            rows, _ = parse_proxies(item["proxy_text"])
+            line = None
+            if pick < len(rows):
+                kind, host, port, user, secret, name = rows[pick]
+                line = f"{kind}://{host}:{port}"
+                return self._proxy_ensure(kind, host, port, user, secret, name)
         if not isinstance(line, str) or not line.strip():
             return 0
         rows, _ = parse_proxies(line)
         if not rows:
             return 0
-        kind, host, port, user, secret, name = rows[0]
+        return self._proxy_ensure(*rows[0])
+
+    def _proxy_ensure(self, kind, host, port, user, secret, name):
+        """Return the id of this proxy, adding it to the pool when it is new."""
         for row in self.registry.proxy_rows():
             if (row["kind"], row["host"], int(row["port"]), row["user"]) == (
                     kind, host, int(port), user):

@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="vi" data-theme="dark">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -173,6 +173,13 @@ dialog{max-height:min(92dvh,660px)}
 <form id="importForm">
 <label><span>Tệp phiên (chọn được nhiều tệp)</span><input id="importFile" type="file" accept=".session,.txt" multiple required></label>
 <p class="sub">Chọn một hoặc nhiều tệp <b>.session</b> của DEXTER hoặc Telethon, tối đa 1000 tệp mỗi lượt. Tệp nào lỗi vẫn hiện trong danh sách kèm lý do; các tệp còn lại vẫn được nhập. Tài khoản vẫn đăng nhập bình thường trên điện thoại.</p>
+<div class="pair">
+<label><span>Proxy.txt cho từng phiên (không bắt buộc)</span><input id="proxyPairFile" type="file" accept=".txt,text/plain"></label>
+<p class="sub">Mỗi dòng có thể ghi tên trước địa chỉ: <b>acc01|socks5://host:port</b>. Tên trùng tên tệp phiên thì phiên đó đi đúng proxy ấy ngay lần đăng nhập đầu tiên. Không ghi tên thì ghép theo thứ tự.</p>
+<div class="bar"><button id="pairGo" type="button">Xem trước cặp</button><button id="pairSplit" type="button" disabled>Chia đều</button><button id="pairClear" type="button" disabled>Bỏ ghép tất cả</button></div>
+<p class="sub" id="pairHint" role="status"></p>
+<div id="pairTable" hidden></div>
+</div>
 <div class="bar"><button class="primary" id="importGo">Nhập và đăng nhập</button><button id="importStop" type="button" hidden>Dừng nhập</button></div>
 </form>
 <p id="importError" role="alert"></p>
@@ -383,6 +390,9 @@ function render(){
   const pick=add("input");pick.type="checkbox";pick.checked=selection.has(r.slot);pick.setAttribute("aria-label","Chọn "+name);
   pick.onchange=()=>{if(pick.checked)selection.add(r.slot);else selection.delete(r.slot);updateSelectionUi()};
   info.append(add("strong",name),add("small",(r.username?"@"+r.username+" · ":"")+("#"+r.slot)));
+  // Which path this account takes: its own proxy, or the home network. Only
+  // shown once the account has API credentials; otherwise nothing will run.
+  if(r.configured)info.append(add("small",r.proxy?"Proxy "+r.proxy:"Mạng nhà"));
   if(r.alias&&r.name)info.append(add("small","Tên Telegram: "+r.name));
   if(r.label){const tag=add("span",r.label,"tag");tag.title="Nhãn "+r.label;info.append(tag)}
   state.append(add("span",r.pending?"Đang xử lý…":r.paused?"Đã tạm dừng":!r.configured?"Cần cấu hình API":states[r.state],"status "+r.state));
@@ -683,7 +693,114 @@ $("importClose").onclick=()=>$("importModal").close();
 $("importFile").onchange=()=>{
  const n=($("importFile").files||[]).length;
  $("importError").textContent=n>importMax?("Mỗi lượt nhập tối đa "+importMax+" tệp. Bạn đang chọn "+n+" tệp."):"";
+ // A new file selection invalidates the pairing table built for the old one.
+ if(pairRows.length)pairReset("Chọn lại tệp để xem cặp.");
 };
+// --- session and proxy pairing ---------------------------------------
+// The table exists to show a wrong pair before it is used, so it is built from
+// the backend's own matcher and any hand-picked row is kept as it is.
+let pairRows=[],pairOptions=[];
+function pairReset(note){
+ pairRows=[];pairOptions=[];
+ $("pairTable").replaceChildren();
+ $("pairTable").hidden=true;
+ $("pairSplit").disabled=$("pairClear").disabled=true;
+ if(note!==undefined)$("pairHint").textContent=note;
+}
+// A row's select holds the candidate index, not the proxy itself: the proxy
+// text (and any password in it) stays on the server, and the import request
+// only carries the index plus the text the user picked.
+function pairRow(item,index){
+ const line=add("div","","pair-line");line.dataset.how=item.how;
+ line.dataset.file=item.file||("");
+ line.append(add("b",item.file||("Tệp "+index)));
+ const pick=document.createElement("select");
+ pick.setAttribute("aria-label","Proxy cho "+item.file);
+ const blank=add("option","— để trống —");blank.value="";
+ pick.append(blank);
+ for(const [at,opt] of pairOptions.entries()){
+  const o=add("option",opt.label+(opt.name?" ("+opt.name+")":""));o.value=String(at);
+  pick.append(o);
+ }
+ pick.value=item.pick>=0?String(item.pick):"";
+ pick.onchange=()=>{
+  // A hand-picked row is no longer the machine's guess, and says so.
+  const at=pick.value===""?-1:Number(pick.value);
+  pairRows[index]={...item,pick:at,proxy:at>=0?pairOptions[at].label:null,
+   how:at>=0?"manual":"none",
+   reason:at>=0?"Chọn tay.":"Để trống, dùng proxy tự động."};
+  line.dataset.how=pairRows[index].how;
+  label.textContent=pairRows[index].reason;
+  pairSummary();
+ };
+ line.append(pick);
+ const label=add("small",item.reason||pairHowText(item.how),"");
+ line.append(label);
+ return line;
+}
+function pairHowText(how){
+ return {name:"Khớp tên tệp.",order:"Ghép theo thứ tự.",manual:"Chọn tay.",
+  duplicate:"Trùng tên, hãy chọn tay.",username:"Ghép theo @username.",
+  none:"Chưa có proxy."}[how]||"";
+}
+function pairSummary(){
+ const held=pairRows.filter(r=>r.proxy).length;
+ $("pairHint").textContent=pairRows.length
+  ?(pairRows.length+" tệp, "+held+" đã có proxy, "+(pairRows.length-held)+" để trống.")
+  :"";
+ $("pairSplit").disabled=!pairRows.some(r=>!r.proxy)||!pairOptions.length;
+ $("pairClear").disabled=!pairRows.length;
+}
+function pairDraw(){
+ const table=$("pairTable");
+ table.replaceChildren();
+ for(const [i,item] of pairRows.entries())table.append(pairRow(item,i));
+ table.hidden=!pairRows.length;
+ pairSummary();
+}
+$("pairGo").onclick=async()=>{
+ const picked=[...($("importFile").files||[])];
+ if(!picked.length){$("pairHint").textContent="Chọn tệp phiên trước rồi xem cặp.";return}
+ $("pairHint").textContent="Đang ghép cặp…";
+ const text=await pairText();
+ try{
+  const res=await api("/proxy",{do:"plan",files:picked.map(f=>f.name),proxy_text:text},60000);
+  pairOptions=res.options||[];
+  // The backend hands back a label; find which candidate it belongs to so the
+  // select starts on the machine's guess instead of a blank field.
+  pairRows=(res.items||[]).map(it=>({...it,
+   pick:it.proxy?pairOptions.findIndex(o=>o.label===it.proxy):-1}));
+  pairDraw();
+  const held=pairRows.filter(r=>r.proxy).length;
+  $("pairHint").textContent=pairRows.length?(pairRows.length+" tệp, "+held+" đã có proxy, "+
+   (pairRows.length-held)+" để trống."):"Không có gì để ghép.";
+ }catch(err){$("pairHint").textContent=err.message}
+};
+$("pairSplit").onclick=()=>{
+ if(!pairRows.some(r=>!r.proxy)||!pairOptions.length)return;
+ let at=0;
+ for(const item of pairRows){
+  if(item.proxy)continue;
+  const spot=at++ % pairOptions.length;
+  item.pick=spot;item.proxy=pairOptions[spot].label;
+  item.how="manual";item.reason="Chia đều.";
+ }
+ pairDraw();
+};
+$("pairClear").onclick=()=>pairReset("Đã bỏ ghép. Mọi phiên dùng proxy tự động.");
+async function pairText(){
+ const file=($("proxyPairFile").files||[])[0];
+ if(file)return await file.text();
+ return $("proxyPairFile").value||"";
+}
+// The proxy a file is imported with: the picked candidate, resolved on the
+// server against the text the user supplied. Only the index and the text
+// travel, never a decrypted password.
+function pairFor(name,text){
+ const row=pairRows.find(r=>r.file===name);
+ return row&&row.pick>=0?{pick:row.pick,proxy_text:text}:{};
+}
+
 let importRun=null;
 function importBusy(on){$("importStop").hidden=!on;$("importGo").disabled=on;$("importClose").disabled=on}
 function importText(bytes){
@@ -720,12 +837,16 @@ $("importForm").onsubmit=async e=>{
  $("importStop").disabled=false;$("importStop").textContent="Dừng";
  importBusy(true);
  let failed=false,done=0;
+ // The proxy text is read once; each file only carries the index it was paired
+ // with, so a 1000-file selection does not repeat the whole pool.
+ const pairPool=pairRows.length?await pairText():"";
  try{
   for(let i=0;i<run.files.length&&!run.stopped;i+=importChunk){
    const part=[];
    // Encode one chunk at a time: a 1000-file selection never sits in memory as base64.
    for(const file of run.files.slice(i,i+importChunk))
-    part.push({name:file.name,content:importText(new Uint8Array(await file.arrayBuffer()))});
+    part.push({name:file.name,content:importText(new Uint8Array(await file.arrayBuffer())),
+     ...pairFor(file.name,pairPool)});
    const more=i+part.length<run.files.length;
    const res=await api("/import",{files:part,first:i===0,total:run.files.length,more},600000);
    for(const it of res.items||[])run.items.push(it);
