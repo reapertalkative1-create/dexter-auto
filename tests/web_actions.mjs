@@ -105,10 +105,20 @@ assert.equal(storage.size,1);
 assert.equal($("value").value,"");assert.equal($("apiHash").value,"");
 $("teleLogin").onclick();await $("tgQr").onclick();await until(()=>$("qrImage").width>80);
 await $("cancel").onclick();await until(()=>!$("tgModal").open);
-const buttons=$("accounts").children[0].children[4].children;
-assert.equal(buttons[1].textContent,"Tạm dừng");
-await buttons[1].onclick();await until(()=>$("count").textContent.includes("0 đang kết nối"));
-const connect=$("accounts").children[0].children[4].children[0];
+// Each row now shows one primary action plus a ⋯ menu, so the secondary
+// actions are found inside that menu instead of at a fixed position.
+const rowActions=()=>$("accounts").children[0].children[4];
+const menuOf=()=>rowActions().children[rowActions().children.length-1].children[1].children;
+const rowButton=async text=>{
+ const menu=menuOf();
+ const hit=[...menu].find(b=>b.textContent===text);
+ assert(hit,{message:"Thiếu nút "+text+" trong menu dòng"});
+ return hit;
+};
+assert.equal(rowActions().children[0].textContent,"Kiểm tra");
+const pause=await rowButton("Tạm dừng");
+await pause.onclick();await until(()=>$("count").textContent.includes("0 đang kết nối"));
+const connect=rowActions().children[0];
 assert.equal(connect.textContent,"Kết nối");
 await connect.onclick();await until(()=>$("count").textContent.includes("1 đang kết nối"));
 assert.equal(writes,1);
@@ -158,7 +168,7 @@ assert($("teleNote").textContent.includes("kiểm tra sức khoẻ"));
 await until(()=>$("bulkProgress").textContent.includes("xong"));
 $("nextPage").onclick();await delay(60);
 await until(()=>$("pageInfo").textContent==="1–1 / 1");
-const rowButtons=()=>$("accounts").children[0]?.children[4]?.children||[];
+const rowButtons=()=>menuOf();
 assert.equal(rowButtons().filter(b=>b.textContent==="Xoá").length,1);
 const forget=rowButtons().find(b=>b.textContent==="Xoá");
 const confirming=(async()=>{for(let i=0;i<80&&!$("ask").open;i++)await delay(15);

@@ -58,12 +58,22 @@ main,.top{max-width:1090px;margin:auto;padding:0 26px}header{background:var(--ba
 .row>input[type=checkbox]{margin-top:2px}
 .row:has(>input[type=checkbox]:checked){box-shadow:inset 3px 0 0 var(--tone);background:color-mix(in srgb,var(--tint) 45%,var(--card))}
 .row .actions button{min-height:31px;padding:4px 10px;font-size:12.5px;border-radius:7px}
+.row .actions{position:relative;flex-wrap:nowrap;gap:4px}
+.row .actions button:first-child{min-width:92px}
+details.more{position:relative}
+details.more>summary{list-style:none;cursor:pointer;display:grid;place-items:center;min-width:31px;min-height:31px;padding:4px 8px;font-size:15px;line-height:1;border:1px solid var(--line);border-radius:7px;background:var(--control)}
+details.more>summary::-webkit-details-marker{display:none}
+details.more>summary:hover{border-color:var(--tone);color:var(--tone)}
+details.more[open]>summary{border-color:var(--tone);color:var(--tone);background:var(--tint)}
+.row details.more .menu{position:absolute;right:0;top:calc(100% + 5px);z-index:5;display:grid;gap:2px;min-width:132px;padding:4px;border:1px solid var(--line);border-radius:9px;background:var(--card);box-shadow:0 10px 26px #0003}
+.row details.more .menu button{border:0;border-radius:6px;background:none;text-align:left;justify-content:flex-start}
+.row details.more .menu button:hover:not(:disabled){background:var(--tint)}
 .tag{display:inline-block;margin-top:5px;padding:2px 8px;border-radius:999px;background:var(--tint);color:var(--tone);font-size:11px}
 section.panel{container-type:inline-size}
 @container (min-width:560px){.bulk{flex-direction:row;flex-wrap:wrap;align-items:center;row-gap:8px}.bulk>.line{width:auto}.bulk>.line~.line{margin-left:auto}.bulk-ops{flex:0 1 auto;grid-template-columns:repeat(4,auto);justify-content:flex-end}.bulk-ops button{padding-inline:12px}}
 @media(max-width:650px){.tools select{flex:1 1 150px}.bulk .line{gap:6px}.bulk .check{flex:0 1 auto}.bulk button.ghost{flex:1 1 auto;text-align:left}.bulk-ops{grid-template-columns:repeat(2,minmax(0,1fr))}.bulk .progress{flex-basis:100%}.row{padding:12px 13px}.row .actions{gap:6px}.row .actions button{flex:1 1 40%}}
 @media(max-width:650px){.apiInputs{grid-template-columns:1fr}#apiForm input{font-size:16px}}
-.dash{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));padding:12px 14px;border-bottom:1px solid var(--line)}
+.dash{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));padding:10px 14px;border-bottom:1px solid var(--line)}
 .dash .tile{display:grid;gap:1px;padding:9px 12px;border:1px solid var(--line);border-radius:9px;background:var(--card);font-size:12px;color:var(--sub);text-align:left;font-family:inherit;cursor:pointer;transition:border-color .15s,background .15s,box-shadow .15s}
 .dash .tile:hover{border-color:var(--tone);background:var(--control)}
 .dash .tile:focus-visible{outline:2px solid var(--tone);outline-offset:2px}
@@ -119,7 +129,7 @@ dialog{max-height:min(92dvh,660px)}
 <span class="chip" id="selectCount" role="status">0 đã chọn</span>
 <span class="sub progress" id="bulkProgress" role="status"></span>
 </div>
-<div class="line ops">
+<div class="line ops" id="bulkOps" hidden>
 <div class="bulk-ops">
 <button id="bulkCheck" type="button">Kiểm tra</button>
 <button id="bulkHealth" type="button" title="Đọc tài khoản rồi hỏi @SpamBot về tình trạng hạn chế. Mỗi tài khoản gửi 1 tin /start cho @SpamBot.">Check spam (@SpamBot)</button>
@@ -302,7 +312,7 @@ function selectedRows(){return (data?.accounts||[]).filter(r=>selection.has(r.sl
 function updateSelectionUi(){
  const n=selection.size;
  $("selectCount").textContent=n+" đã chọn";
- $("bulkBar").hidden=!(data?.accounts?.length);
+ $("bulkOps").hidden=!n;
  for(const id of ["bulkCheck","bulkHealth","bulkConnect","bulkPause","bulkForget"])$(id).disabled=!n||busy||!!data?.bulk?.running;
  $("aliasForm").hidden=!(aliasOpen&&n);
  const first=selectedRows()[0];
@@ -359,26 +369,41 @@ function render(){
   const badge=healthLine(r,Math.floor(Date.now()/1000));
   if(badge)state.append(badge);
   if(r.health_note&&r.health&&r.health!=="ok")state.append(add("small",r.health_note));
-  function action(text,op){
-   const forget=op==="forget",b=add("button",text,forget?"danger":"");b.disabled=r.pending;
+  function action(text,op,cls){
+   const forget=op==="forget",b=add("button",text,cls===undefined?(forget?"danger":""):cls);b.disabled=r.pending;
    b.onclick=async()=>{
     if(!forget&&(op==="login"||!r.configured)){openLogin(r.slot);return}
     if(forget&&!await confirmAction("Xoá "+name+" khỏi DEXTER? Tài khoản và tệp phiên trên máy sẽ bị xoá. Telegram trên điện thoại vẫn đăng nhập bình thường."))return;
     await post("/"+op+"/"+r.slot,forget?{confirm:true}:{});
    };buttons.append(b)
   }
-  function editName(){
-   const b=add("button","Đổi tên","ghost");b.disabled=r.pending;
-   b.onclick=()=>{selection.clear();selection.add(r.slot);aliasOpen=true;render()};buttons.append(b)
+  // One primary action on the row, everything else behind a small menu: a page
+  // of a hundred accounts used to draw five buttons each and read as a wall.
+  if(!r.configured)action("Cấu hình","login","primary");
+  else if(r.state==="reauth"||!r.checked)action("Đăng nhập","login","primary");
+  else action(r.state==="live"?"Kiểm tra":"Kết nối","check","primary");
+  const more=document.createElement("details");more.className="more";
+  const handle=document.createElement("summary");
+  handle.textContent="⋯";handle.title="Thao tác khác";handle.setAttribute("aria-label","Thao tác khác cho "+name);
+  const menu=add("div","","menu");
+  // A paused account shows "Kết nối" as its primary action, which is also how it
+  // resumes, so the menu only offers pausing a live session.
+  if(r.state==="live"&&r.configured){
+   const pause=add("button","Tạm dừng");
+   pause.disabled=r.pending;
+   pause.onclick=()=>post("/stop/"+r.slot,{});
+   menu.append(pause);
   }
-  if(!r.configured)action("Cấu hình","login");
-  else{
-   if(r.state==="reauth"||!r.checked)action("Đăng nhập","login");
-   if(r.state!=="reauth")action(r.state==="live"?"Kiểm tra":"Kết nối","check");
-   if(r.state==="live")action("Tạm dừng","stop");
-  }
-  action("Xoá","forget");
-  editName();
+  const rename=add("button","Đổi tên");rename.disabled=r.pending;
+  rename.onclick=()=>{selection.clear();selection.add(r.slot);aliasOpen=true;render()};
+  menu.append(rename);
+  const remove=add("button","Xoá","danger");remove.disabled=r.pending;
+  remove.onclick=async()=>{
+   if(!await confirmAction("Xoá "+name+" khỏi DEXTER? Tài khoản và tệp phiên trên máy sẽ bị xoá. Telegram trên điện thoại vẫn đăng nhập bình thường."))return;
+   await post("/forget/"+r.slot,{confirm:true});
+  };
+  menu.append(remove);
+  more.append(handle,menu);buttons.append(more);
   row.append(pick,add("div",name[0].toUpperCase(),"avatar"),info,state,buttons);$("accounts").append(row);
  }
  pager();
