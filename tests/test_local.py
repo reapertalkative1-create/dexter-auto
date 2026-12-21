@@ -610,9 +610,11 @@ class Local(unittest.IsolatedAsyncioTestCase):
                                   "ftp://11.0.0.1:21\n")
         self.assertEqual([r[:3] for r in rows],[("socks5","1.2.3.4",1080),("socks5","5.6.7.8",8080),
                                                 ("socks5","9.9.9.9",3128),("http","10.0.0.1",80)])
-        self.assertEqual(rows[0][3:],("bob","pw"))
-        self.assertEqual(rows[2][3:],("ann","secret"))
-        self.assertEqual(rows[1][3:],("",""))
+        # Each row now ends with the optional name a line may carry; these lines
+        # have none, so it is empty.
+        self.assertEqual(rows[0][3:],("bob","pw",""))
+        self.assertEqual(rows[2][3:],("ann","secret",""))
+        self.assertEqual(rows[1][3:],("","",""))
         self.assertEqual(len(errors),2)
         self.assertIsNone(parse_proxy(""))
         self.assertIsNone(parse_proxy("1.2.3.4:70000"))
@@ -913,6 +915,30 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(r["health"]=="ok" for r in rows),[r["health"] for r in rows])
         # Serial checking would peak at one; a batch of twenty must overlap.
         self.assertGreaterEqual(Fake.peak,10)
+    async def test_named_proxy_lines_keep_their_name(self):
+        # A proxy.txt may label each line with a name so a session file can be
+        # paired with it: "acc01|socks5://host:port". The name is split off
+        # before the URL, never out of the middle of a password.
+        from backend import parse_proxies
+        rows,errors=parse_proxies(
+            "acc01|socks5://1.2.3.4:1080\n"
+            "@user02|socks5://me:pa:ss@5.6.7.8:1080\n"
+            "socks5://9.9.9.9:1080\n")
+        self.assertEqual(errors,[])
+        self.assertEqual([r[5] for r in rows],["acc01","@user02",""])
+        self.assertEqual(rows[1][4],"pa:ss")
+        self.assertEqual(rows[1][1],"5.6.7.8")
+        self.assertEqual(rows[0][1],"1.2.3.4")
+    async def test_proxy_names_survive_import(self):
+        # The name has to reach the pool, otherwise a pairing table could never
+        # find the proxy it just showed the user.
+        await self.config()
+        code,res=await self.request("/proxy",{"do":"import","text":"acc01|socks5://1.2.3.4:1080\n"})
+        self.assertEqual(code,202,res)
+        self.assertEqual(res["added"],1)
+        rows={r["name"]:r for r in self.b.registry.proxy_rows()}
+        self.assertIn("acc01",rows)
+        self.assertEqual(rows["acc01"]["host"],"1.2.3.4")
     async def test_old_private_config(self):
         await self.ctrl.close()
         folder=self.home/"telegram"

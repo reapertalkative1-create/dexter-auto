@@ -274,7 +274,7 @@ class Registry:
             exit_ip TEXT NOT NULL DEFAULT '', checked INTEGER NOT NULL DEFAULT 0,
             UNIQUE(kind, host, port, user, secret))""")
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(proxies)")}
-        for extra in ("state", "note", "exit_ip"):
+        for extra in ("state", "note", "exit_ip", "name"):
             if extra not in columns:
                 self.db.execute(f"ALTER TABLE proxies ADD COLUMN {extra} TEXT NOT NULL DEFAULT ''")
         for extra in ("ms", "checked"):
@@ -285,10 +285,12 @@ class Registry:
         """Insert parsed proxies, skipping exact duplicates. Returns new rows count."""
         added = 0
         with self.db:
-            for kind, host, port, user, secret in rows:
+            for item in rows:
+                kind, host, port, user, secret = item[:5]
+                name = item[5] if len(item) > 5 else ""
                 cur = self.db.execute(
-                    "INSERT OR IGNORE INTO proxies(kind,host,port,user,secret) VALUES(?,?,?,?,?)",
-                    (kind, host, port, user, secret))
+                    "INSERT OR IGNORE INTO proxies(kind,host,port,user,secret,name)"
+                    " VALUES(?,?,?,?,?,?)", (kind, host, port, user, secret, name))
                 added += cur.rowcount if cur.rowcount > 0 else 0
         return added
 
@@ -577,22 +579,37 @@ def parse_proxy(line):
 
 
 def parse_proxies(text):
-    """Parse a whole proxy.txt. Returns (rows, errors) where errors are (line, reason)."""
+    """Parse a whole proxy.txt. Returns (rows, errors) where errors are (line, reason).
+
+    A line may carry a name before the address, "acc01|socks5://host:port", so a
+    session file can be paired with its own proxy. The name is cut off at the
+    first "|", which never appears inside a proxy URL, so a password keeps its
+    punctuation.
+    """
     if not isinstance(text, str):
         return [], []
     rows, errors, seen = [], [], set()
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")[:PROXY_LIMIT]
     for number, line in enumerate(lines, 1):
-        if not line.strip() or line.strip().startswith("#"):
+        label = line.strip()
+        if not label or label.startswith("#"):
             continue
-        row = parse_proxy(line)
+        name = ""
+        head, bar, rest = label.partition("|")
+        if bar and head and "://" not in head and not head.startswith("/"):
+            name, label = head.strip()[:40], rest.strip()
+            if not label:
+                errors.append((number, "Dòng proxy chỉ có tên, thiếu địa chỉ."))
+                continue
+        row = parse_proxy(label)
         if not row:
             errors.append((number, "Không đọc được địa chỉ proxy."))
             continue
-        if row in seen:
+        key = row[:4]
+        if key in seen:
             continue
-        seen.add(row)
-        rows.append(row)
+        seen.add(key)
+        rows.append(row + (name,))
     if len(errors) > 200:
         errors = errors[:200]
     return rows, errors
@@ -907,8 +924,8 @@ class Backend:
             raise Problem("Tệp proxy không có dòng nào đọc được.")
         if data.get("replace") is True:
             self.registry.proxy_clear()
-        added = self.registry.proxy_add([(kind, host, port, user, _proxy_hide(pw))
-                                        for kind, host, port, user, pw in rows])
+        added = self.registry.proxy_add([(kind, host, port, user, _proxy_hide(pw), name)
+                                        for kind, host, port, user, pw, name in rows])
         self.notice = (f"Đã thêm {added} proxy mới, bỏ qua {len(rows) - added} proxy trùng."
                        if added else "Không có proxy mới.")
         return {"added": added, "read": len(rows), "duplicate": len(rows) - added,
