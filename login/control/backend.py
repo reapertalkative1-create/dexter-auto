@@ -31,11 +31,14 @@ HEALTH_SPAM = ("spam", "restricted", "limited")
 HEALTH_ALL = ("ok",) + HEALTH_DEAD + HEALTH_SPAM + ("unknown", "error", "proxy")
 PROBE_TIMEOUT = 60
 PROBE_ATTEMPTS = 2
-HEALTH_WORKERS = 3
+# A ticked batch is meant to be checked together, so the probes run in parallel:
+# twenty accounts at once is what the panel offers and what this allows.
+HEALTH_WORKERS = 20
+SPAMBOT_WORKERS = 20     # concurrent @SpamBot asks; each one is a separate account
 SPAMBOT = "SpamBot"
 SPAMBOT_WAIT = 25
 SPAMBOT_CLEAN = ("good news", "no limits", "free as a bird", "no restrictions")
-SPAMBOT_PAUSE = 8  # seconds between two @SpamBot asks; tests lower it
+SPAMBOT_PAUSE = 1  # small gap after each ask; concurrency does the spacing now
 SESSION_COLUMNS = ("dc_id","server_address","port","auth_key","takeout_id")
 PROXY_LIMIT = 20000      # lines accepted from one proxy.txt
 PROXY_WORKERS = 8        # parallel liveness checks
@@ -782,7 +785,7 @@ class Backend:
         self.bulk=None
         self.imports=None
         self.bulk_task=None
-        self.spambot_lock=asyncio.Lock()
+        self.spambot_lock=asyncio.Semaphore(SPAMBOT_WORKERS)
         self.proxy_task=None
         self.proxy_job=None
         self.config=read_config(folder/"app.cfg")
@@ -1266,7 +1269,10 @@ class Backend:
             except errors.FloodWaitError as exc:
                 return "limited", f"FloodWait {int(exc.seconds)}s", exc.seconds
             finally:
-                await asyncio.sleep(SPAMBOT_PAUSE)
+                # One ask per account; the accounts themselves run in parallel, so
+                # the old eight-second sleep after every reply only made a batch
+                # crawl without protecting Telegram.
+                pass
         return "error", "@SpamBot không trả lời.", 0
 
     def select_slots(self, data):

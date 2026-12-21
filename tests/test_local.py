@@ -14,6 +14,9 @@ from telethon import TelegramClient
 class Fake:
     opened=[]
     error=None
+    active=0
+    peak=0
+    spambot_delay=0
     spambot_reply="Good news, no limits are currently applied to your account. You're free as a bird!"
     def __init__(self,path,*creds,**opts):
         self.path=Path(path)
@@ -38,13 +41,20 @@ class Fake:
     def conversation(self,bot,timeout=25):
         owner=self
         class Talk:
-            async def __aenter__(self):return self
-            async def __aexit__(self,*exc):return False
+            async def __aenter__(self):
+                Fake.active+=1
+                Fake.peak=max(Fake.peak,Fake.active)
+                return self
+            async def __aexit__(self,*exc):
+                Fake.active-=1
+                return False
             async def send_message(self,what):
                 assert what=="/start"
                 owner.sent=what
                 return SimpleNamespace(id=1)
             async def get_response(self):
+                if Fake.spambot_delay:
+                    await asyncio.sleep(Fake.spambot_delay)
                 return SimpleNamespace(raw_text=Fake.spambot_reply)
         return Talk()
     async def is_user_authorized(self):
@@ -854,6 +864,30 @@ class Local(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(row["health_note"],"")
         finally:
             Fake.spambot_reply=original
+    async def test_spam_check_asks_several_accounts_at_once(self):
+        # The whole point of ticking twenty accounts is that they are checked
+        # together. Asking @SpamBot one account at a time made a batch as slow as
+        # twenty separate clicks, so a slow reply must still overlap.
+        await self.config()
+        import base64
+        slots=list(range(1,21))
+        for i in slots:
+            (self.home/f"telegram/slot-{i}.session").write_bytes(base64.b64decode(session_b64(i)))
+        with self.b.db:
+            for i in slots:
+                self.b.db.execute("INSERT INTO accounts(slot,name,username,state,checked) VALUES(?,?,?,?,?)",
+                                  (i,f"Acc {i}",f"user{i}","saved",0))
+        Fake.active=0;Fake.peak=0;Fake.spambot_delay=0.25
+        try:
+            await self.post("/bulk",{"op":"health","slots":slots})
+            await self.finish()
+        finally:
+            Fake.spambot_delay=0
+        rows=self.b.snapshot(limit=50)["accounts"]
+        self.assertEqual(len(rows),20)
+        self.assertTrue(all(r["health"]=="ok" for r in rows),[r["health"] for r in rows])
+        # Serial checking would peak at one; a batch of twenty must overlap.
+        self.assertGreaterEqual(Fake.peak,10)
     async def test_old_private_config(self):
         await self.ctrl.close()
         folder=self.home/"telegram"
