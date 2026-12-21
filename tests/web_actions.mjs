@@ -25,6 +25,11 @@ const ids=Object.fromEntries(Array.from(markup.matchAll(/ id="([^"]+)"/g),m=>[m[
 assert(!["shutdown","pair","share","pairCode","pairState","pairNote"].some(id=>id in ids));
 assert(!markup.includes("Đồng bộ trạng thái lên web")&&!markup.includes("Dừng backend"));
 const $=id=>ids[id];
+// The real page ships the selection bar hidden and lets the controller reveal
+// it, so the simulation has to start from the same state or a missing line
+// would slip through unnoticed.
+$("bulkBar").hidden=true;
+$("bulkOps").hidden=true;
 const storage=new Map();
 const source=markup.split(/<script nonce="[^"]+">/)[1].split("</script>")[0];
 let tick=async()=>{},writes=0,listener;
@@ -147,7 +152,12 @@ $("accountFilter").value="reauth";$("accountFilter").onchange();
 await until(()=>$("pageInfo").textContent==="");
 $("accountFilter").value="";$("accountFilter").onchange();
 await until(()=>$("pageInfo").textContent==="1–1 / 1");
+// Ticking is the way into the bulk actions: the bar itself must be visible as
+// soon as a page has accounts, even before anything is selected.
+assert.equal($("bulkBar").hidden,false);
+assert.equal($("bulkOps").hidden,true);
 $("selectAll").checked=true;$("selectAll").onchange();
+assert.equal($("bulkOps").hidden,false);
 assert.equal($("selectCount").textContent,"1 đã chọn");
 $("aliasInput").value="Nick QA";$("labelInput").value="team-A";
 await $("aliasSave").onclick();

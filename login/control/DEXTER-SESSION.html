@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="vi" data-theme="dark">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -312,6 +312,9 @@ function selectedRows(){return (data?.accounts||[]).filter(r=>selection.has(r.sl
 function updateSelectionUi(){
  const n=selection.size;
  $("selectCount").textContent=n+" đã chọn";
+ // The bar has to be shown whenever there are accounts to tick; the operations
+ // below it stay hidden until at least one account is selected.
+ $("bulkBar").hidden=!(data?.accounts?.length);
  $("bulkOps").hidden=!n;
  for(const id of ["bulkCheck","bulkHealth","bulkConnect","bulkPause","bulkForget"])$(id).disabled=!n||busy||!!data?.bulk?.running;
  $("aliasForm").hidden=!(aliasOpen&&n);
