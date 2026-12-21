@@ -57,6 +57,24 @@ main,.top{max-width:1090px;margin:auto;padding:0 26px}header{background:var(--ba
 .alias button{min-height:36px;padding:5px 12px;font-size:13px}
 .row>input[type=checkbox]{margin-top:2px}
 .row:has(>input[type=checkbox]:checked){box-shadow:inset 3px 0 0 var(--tone);background:color-mix(in srgb,var(--tint) 45%,var(--card))}
+/* Every row is a grid with fixed tracks, so the name, the status and the
+   buttons line up from one account to the next instead of each starting where
+   the flexible name column happens to end. A narrow panel stacks them again. */
+.row{display:grid;align-items:start;column-gap:12px;row-gap:6px}
+.row>input[type=checkbox]{grid-column:1;grid-row:1}
+.row>.avatar{grid-column:2;grid-row:1}
+.row>.info{grid-column:3;grid-row:1}
+.row>.state{grid-column:3;grid-row:2;min-width:0}
+.row>.actions{grid-column:3;grid-row:3}
+.row>.state small{white-space:normal;overflow-wrap:anywhere}
+@container (min-width:560px){
+ /* align-items:start keeps the first line of the name, the status and the
+   buttons on one level. Centring shifted a row's status up whenever its reason
+   wrapped onto a second line, so the columns looked ragged again. */
+ .row{grid-template-columns:16px 38px minmax(0,1fr) 186px auto;align-items:start}
+ .row>.state{grid-column:4;grid-row:1}
+ .row>.actions{grid-column:5;grid-row:1}
+}
 .row .actions button{min-height:31px;padding:4px 10px;font-size:12.5px;border-radius:7px}
 .row .actions{position:relative;flex-wrap:nowrap;gap:4px}
 .row .actions button:first-child{min-width:92px}
@@ -367,10 +385,12 @@ function render(){
   info.append(add("strong",name),add("small",(r.username?"@"+r.username+" · ":"")+("#"+r.slot)));
   if(r.alias&&r.name)info.append(add("small","Tên Telegram: "+r.name));
   if(r.label){const tag=add("span",r.label,"tag");tag.title="Nhãn "+r.label;info.append(tag)}
-  state.append(add("span",r.pending?"Đang xử lý…":r.paused?"Đã tạm dừng":!r.configured?"Cần cấu hình API":states[r.state],"status "+r.state),
-     add("small",r.checked?new Date(r.checked*1000).toLocaleString("vi-VN"):"Chưa kiểm tra"));
+  state.append(add("span",r.pending?"Đang xử lý…":r.paused?"Đã tạm dừng":!r.configured?"Cần cấu hình API":states[r.state],"status "+r.state));
+  // The badge sits on the same line as the state, then the timestamp and the
+  // reason stack underneath, so every row keeps the same shape.
   const badge=healthLine(r,Math.floor(Date.now()/1000));
   if(badge)state.append(badge);
+  state.append(add("small",r.checked?new Date(r.checked*1000).toLocaleString("vi-VN"):"Chưa kiểm tra"));
   if(r.health_note&&r.health&&r.health!=="ok")state.append(add("small",r.health_note));
   function action(text,op,cls){
    const forget=op==="forget",b=add("button",text,cls===undefined?(forget?"danger":""):cls);b.disabled=r.pending;

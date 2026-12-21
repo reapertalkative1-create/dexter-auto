@@ -72,6 +72,23 @@ try{
  assert.equal(await panel.locator("#nextPage").isDisabled(),true);
  assert.equal(await panel.locator("#selectAll").count(),1);
  assert.equal(await panel.locator("#labelFilter").count(),1);
+ // Every row must share the same columns: the status and the buttons used to
+ // start wherever the flexible name ended, so consecutive accounts never lined
+ // up. The status must also sit on the same line as the name, not stacked under
+ // it. Measure the boxes instead of trusting the stylesheet. This install has
+ // no accounts, so the check only runs when rows are actually present.
+ const rows=panel.locator("#accounts .row");
+ if(await rows.count()){
+  const edges=[],drop=[];
+  for(let i=0;i<await rows.count();i++){
+   const s=await rows.nth(i).locator(".state").boundingBox();
+   const n=await rows.nth(i).locator(".info").boundingBox();
+   edges.push(Math.round(s.x));
+   drop.push(Math.round(s.y-n.y));
+  }
+  assert.equal(new Set(edges).size,1,"status column is not aligned: "+edges.join(","));
+  assert.ok(drop.every(d=>Math.abs(d)<8),"status is stacked under the name: "+drop.join(","));
+ }
  assert.equal(await panel.locator("#bulkCheck, #bulkHealth, #bulkConnect, #bulkPause, #bulkForget").count(),5);
  assert.equal(await panel.locator("#bulkLogout").count(),0);
  assert.equal(await panel.locator("#bulkForget.danger").count(),1);

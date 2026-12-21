@@ -1,0 +1,111 @@
+"""Real-Chrome layout check for the account list.
+
+The panel must draw the status column and the buttons in fixed columns: before
+this check they started wherever the flexible name column happened to end, so
+consecutive accounts never lined up and the status dropped under the name.
+
+Accounts are seeded in a temporary Controller, so nothing here touches the real
+data folder, and CI's unittest discovery ignores this file because it does not
+start with "test".
+"""
+import asyncio, os, tempfile, subprocess, shutil
+from pathlib import Path
+from test_local import Controller, Fake, dashboard_url, session_b64
+
+CHECK = r"""
+const {createRequire} = await import("node:module");
+const require = createRequire(process.env.PW_PATH + "/node_modules/");
+const {chromium} = require("playwright-core");
+const {handle} = await import(process.env.WORKER_URL);
+const {strict: assert} = require("node:assert");
+const origin = "https://dexter-auto.finnhr.workers.dev";
+const browser = await chromium.launch({channel: "chrome", headless: true});
+try {
+ const context = await browser.newContext({viewport: {width: 1180, height: 900}});
+ const page = await context.newPage();
+ const session = await context.newCDPSession(page);
+ const {targetInfo: {browserContextId}} = await session.send("Target.getTargetInfo");
+ for (const name of ["loopback-network", "local-network-access", "local-network"]) {
+  try {
+   await session.send("Browser.setPermission",
+     {permission: {name}, setting: "granted", origin, browserContextId});
+  } catch (e) {}
+ }
+ await context.route(origin + "/**", async route => {
+  const u = new URL(route.request().url());
+  const r = await handle(new Request(u), {});
+  await route.fulfill({status: r.status, headers: Object.fromEntries(r.headers), body: await r.text()});
+ });
+ await page.goto(origin + "/#attach/" + process.env.KEY);
+ const panel = page.frameLocator("#desktopFrame");
+ await panel.locator("#accounts .row").first().waitFor({timeout: 20000});
+ const rows = panel.locator("#accounts .row");
+ const n = await rows.count();
+ assert.ok(n >= 3, "not enough seeded rows: " + n);
+ const stateX = [], actionsX = [], stack = [];
+ for (let i = 0; i < n; i++) {
+  const s = await rows.nth(i).locator(".state").boundingBox();
+  const a = await rows.nth(i).locator(".actions").boundingBox();
+  // Compare the first line of each column, not the box: a row with a reason
+  // line is taller and its centred box would look offset even when it is not.
+  const status = await rows.nth(i).locator(".state .status").boundingBox();
+  const name = await rows.nth(i).locator(".info strong").first().boundingBox();
+  stateX.push(Math.round(s.x));
+  actionsX.push(Math.round(a.x));
+  stack.push(Math.round(status.y - name.y));
+ }
+ assert.equal(new Set(stateX).size, 1, "status column not aligned: " + stateX.join(","));
+ assert.equal(new Set(actionsX).size, 1, "buttons column not aligned: " + actionsX.join(","));
+ assert.ok(stack.every(d => Math.abs(d) < 8), "status stacked under the name: " + stack.join(","));
+ console.log("PASS layout: " + n + " rows, status x=" + stateX[0] + ", buttons x=" + actionsX[0]);
+} finally {
+ await browser.close();
+}
+"""
+
+
+def seed(c):
+    """Give the panel a few accounts with the states it has to draw."""
+    import base64
+    b = c.backend
+    for i in range(1, 7):
+        (b.folder / f"slot-{i}.session").write_bytes(base64.b64decode(session_b64(i)))
+    with b.db:
+        for i in range(1, 7):
+            b.db.execute(
+                "INSERT INTO accounts(slot,name,username,state,checked) VALUES(?,?,?,?,?)",
+                (i, f"Tai khoan {i}", f"user{i}", "saved", 1797843132))
+    for i, verdict, note in ((1, "ok", ""), (2, "ok", ""),
+                             (3, "blocked", "Tạm khoá do vi phạm điều khoản Telegram."),
+                             (4, "blocked", "Tạm khoá do vi phạm điều khoản Telegram."),
+                             (5, "limited", "Tạm khoá: bị hạn chế gửi tin."),
+                             (6, "limited", "Tạm khoá: bị hạn chế gửi tin.")):
+        b.registry.health(i, verdict, note, 0)
+    # Without credentials the panel writes "Cần cấu hình API" over the state and
+    # hides the health badge, so seed the config the other tests use.
+    from backend import check_config
+    b.config = check_config("1234", "b" * 32)
+
+
+async def main():
+    with tempfile.TemporaryDirectory() as temp:
+        subprocess.run([shutil.which("npm.cmd") or "npm", "install", "--prefix", temp,
+                        "--ignore-scripts", "--no-audit", "--no-fund", "--no-save",
+                        "playwright-core@1.51.1"], check=True, timeout=180)
+        c = Controller(Path(temp) / "home")
+        await c.open(True, Fake)
+        try:
+            seed(c)
+            env = dict(os.environ, PW_PATH=temp,
+                       WORKER_URL=Path(__file__).resolve().parent.parent.joinpath(
+                           "cloudflare", "worker.mjs").as_uri(),
+                       KEY=dashboard_url(c.authority).split("#attach/")[1])
+            child = await asyncio.create_subprocess_exec(
+                "node", "--input-type=module", "-e", CHECK, env=env)
+            if await asyncio.wait_for(child.wait(), 180):
+                raise SystemExit(1)
+        finally:
+            await c.close()
+
+
+asyncio.run(main())
