@@ -273,6 +273,37 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.b.snapshot()["total"],0)
         self.assertEqual((await self.request("/forget/1",{"confirm":True}))[1],{"ok":True})
         self.assertEqual(self.b.next_free(),1)
+    async def test_imported_session_uses_its_own_proxy_first(self):
+        # The whole point of pairing: the very first connection of a freshly
+        # imported session must already leave through its own proxy, not the
+        # home network. Fake records what every client was handed. Opening the
+        # proxy socket for real is stubbed out, since no proxy listens here.
+        from backend import proxy_tuple
+        async def reachable(row):
+            return proxy_tuple(row)
+        self.b.proxy_connect=reachable
+        await self.config()
+        await self.request("/proxy",{"do":"import","text":"acc01|socks5://1.2.3.4:1080\n"})
+        before=len(Fake.opened)
+        await self.post("/import",{"first":True,"total":1,"files":[
+            {"name":"acc01.session","content":session_b64(11),
+             "proxy":"socks5://1.2.3.4:1080"}]})
+        await self.finish()
+        used=[c.opts.get("proxy") for c in Fake.opened[before:] if c.opts.get("proxy")]
+        self.assertTrue(used,[(c.opts) for c in Fake.opened[before:]])
+        self.assertEqual(used[0]["addr"],"1.2.3.4")
+        self.assertEqual(self.b.registry.proxy_for(1),1)
+    async def test_failed_import_does_not_keep_a_binding(self):
+        # A proxy bound for a file that then fails must not stay on the slot, or
+        # the next account to take that slot would inherit a strand proxy. A bad
+        # file is reported per row, so the request itself still succeeds.
+        await self.config()
+        await self.request("/proxy",{"do":"import","text":"acc01|socks5://1.2.3.4:1080\n"})
+        code,res=await self.request("/import",{"first":True,"total":1,"files":[
+            {"name":"acc01.session","content":"bm90IGEgc2Vzc2lvbg==","proxy":"1.2.3.4"}]})
+        self.assertEqual(code,202,res)
+        self.assertEqual(res["failed"],1)
+        self.assertEqual(self.b.registry.proxy_bindings(),{})
     async def test_import_session_file(self):
         await self.config()
         self.assertEqual((await self.request("/import",{"name":"bad.session","content":"bm90IGEgc2Vzc2lvbg=="}))[0],409)

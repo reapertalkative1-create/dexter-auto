@@ -1633,6 +1633,34 @@ class Backend:
                 "done":self.imports["done"],"total":self.imports["total"],
                 "ok":good,"failed":bad}
 
+    def _proxy_from_item(self, item):
+        """Resolve the proxy a file was paired with: an id, or a raw proxy line.
+
+        The pairing table sends the proxy line itself, because the user may not
+        have imported the pool yet. A line that is not in the pool is added first
+        so the session can bind to a real row.
+        """
+        pid = item.get("proxy_id")
+        if type(pid) is int and pid > 0:
+            return pid
+        line = item.get("proxy")
+        if not isinstance(line, str) or not line.strip():
+            return 0
+        rows, _ = parse_proxies(line)
+        if not rows:
+            return 0
+        kind, host, port, user, secret, name = rows[0]
+        for row in self.registry.proxy_rows():
+            if (row["kind"], row["host"], int(row["port"]), row["user"]) == (
+                    kind, host, int(port), user):
+                return row["id"]
+        self.registry.proxy_add([(kind, host, port, user, _proxy_hide(secret), name)])
+        for row in self.registry.proxy_rows():
+            if (row["kind"], row["host"], int(row["port"]), row["user"]) == (
+                    kind, host, int(port), user):
+                return row["id"]
+        return 0
+
     async def import_session(self,data):
         # SQLite lives on the event loop thread, so only the file work moves to a worker.
         raw,_=await asyncio.to_thread(unpack_session,data.get("name"),data.get("content"))
@@ -1649,10 +1677,17 @@ class Backend:
         if not self.credentials(n):
             raise Problem("Nhập API ID và API Hash trong Cài đặt → API Telegram.")
         await asyncio.to_thread(write_session,self.folder/f"slot-{n}.session",raw)
+        # Bind the paired proxy before the session is opened: run() already asks
+        # proxy_for_run(n), so a binding made here is the one the first login uses.
+        paired=self._proxy_from_item(data)
+        if paired:
+            self.registry.proxy_bind(n,paired)
         try:
             self.start("import",n)
         except Problem:
             self._wipe(self.folder/f"slot-{n}.session")
+            if paired:
+                self.registry.proxy_bind(n,0)
             raise
         # The row exists only after start(), so pin the fingerprint afterwards.
         if key_id:
