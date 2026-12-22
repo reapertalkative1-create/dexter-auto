@@ -94,6 +94,7 @@ class Registry:
             with suppress(Exception):
                 self.db.execute(pragma)
         self._slots = None
+        self._memo = {}
         self.db.execute("""CREATE TABLE IF NOT EXISTS accounts(
             slot INTEGER PRIMARY KEY, name TEXT, username TEXT, state TEXT, checked INTEGER,
             alias TEXT NOT NULL DEFAULT '', label TEXT NOT NULL DEFAULT '')""")
@@ -143,6 +144,23 @@ class Registry:
             with suppress(Exception):
                 self.db.execute(statement)
         self.db.commit()
+
+    def _cached(self, name, build):
+        """One list per write, not one list per panel poll.
+
+        The panel refreshes every second and rebuilds the label list, the proxy
+        rows, the bindings and the counts each time. At tens of thousands of
+        accounts that costs more than the page of rows the user is looking at.
+        db.total_changes rises on every INSERT/UPDATE/DELETE, so a cache entry
+        can never outlive the write that should refresh it.
+        """
+        stamp = self.db.total_changes
+        hit = self._memo.get(name)
+        if hit is not None and hit[0] == stamp:
+            return hit[1]
+        value = build()
+        self._memo[name] = (stamp, value)
+        return value
 
     def rows(self):
         return [dict(row) for row in self.db.execute("SELECT * FROM accounts ORDER BY slot")]
@@ -208,8 +226,8 @@ class Registry:
             "SELECT slot FROM accounts" + where + " ORDER BY slot LIMIT ?", args + [BULK_LIMIT])]
 
     def labels(self):
-        return [row[0] for row in self.db.execute(
-            "SELECT label FROM accounts WHERE label<>'' GROUP BY label ORDER BY label")]
+        return self._cached("labels", lambda: [row[0] for row in self.db.execute(
+            "SELECT label FROM accounts WHERE label<>'' GROUP BY label ORDER BY label")])
 
     def describe(self, slots):
         if not slots:
@@ -224,10 +242,12 @@ class Registry:
                             (alias, label, slot))
 
     def counts(self):
-        counts = {"live": 0, "saved": 0, "reauth": 0, "unknown": 0}
-        for state, number in self.db.execute("SELECT state, COUNT(*) FROM accounts GROUP BY state"):
-            counts[state] = number
-        return counts
+        def build():
+            counts = {"live": 0, "saved": 0, "reauth": 0, "unknown": 0}
+            for state, number in self.db.execute("SELECT state, COUNT(*) FROM accounts GROUP BY state"):
+                counts[state] = number
+            return counts
+        return self._cached("counts", build)
 
     def slots(self):
         """Every stored slot, memoised until the database is written.
@@ -288,10 +308,12 @@ class Registry:
                             " WHERE slot=?",(slot,))
 
     def health_summary(self):
-        counts = {name: 0 for name in HEALTH_ALL}
-        for health, number in self.db.execute("SELECT health, COUNT(*) FROM accounts GROUP BY health"):
-            counts[health if health in counts else "unknown"] += number
-        return counts
+        def build():
+            counts = {name: 0 for name in HEALTH_ALL}
+            for health, number in self.db.execute("SELECT health, COUNT(*) FROM accounts GROUP BY health"):
+                counts[health if health in counts else "unknown"] += number
+            return counts
+        return self._cached("health_summary", build)
 
     def remove(self, slot):
         with self.db:
@@ -331,11 +353,12 @@ class Registry:
         return added
 
     def proxy_rows(self):
-        return [dict(row) for row in self.db.execute("SELECT * FROM proxies ORDER BY id")]
+        return self._cached("proxy_rows", lambda: [dict(row) for row in self.db.execute(
+            "SELECT * FROM proxies ORDER BY id")])
 
     def proxy_count(self):
-        return {state: n for state, n in self.db.execute(
-            "SELECT state, COUNT(*) FROM proxies GROUP BY state")}
+        return self._cached("proxy_count", lambda: {state: n for state, n in self.db.execute(
+            "SELECT state, COUNT(*) FROM proxies GROUP BY state")})
 
     def proxy_clear(self):
         with self.db:
@@ -387,10 +410,12 @@ class Registry:
                 self.db.execute("DELETE FROM bindings WHERE slot=?", (slot,))
 
     def proxy_in_use(self):
-        return {row[0] for row in self.db.execute("SELECT proxy FROM bindings")}
+        return set(self._cached("proxy_in_use", lambda: {row[0] for row in self.db.execute(
+            "SELECT proxy FROM bindings")}))
 
     def proxy_bindings(self):
-        return {row[0]: row[1] for row in self.db.execute("SELECT slot, proxy FROM bindings")}
+        return self._cached("proxy_bindings", lambda: {row[0]: row[1] for row in self.db.execute(
+            "SELECT slot, proxy FROM bindings")})
 
     def proxy_release_all(self):
         with self.db:
