@@ -36,9 +36,9 @@ HEALTH_SPAM = ("spam", "restricted", "limited", "blocked")
 HEALTH_ALL = ("ok",) + HEALTH_DEAD + HEALTH_SPAM + ("unknown", "error", "proxy")
 PROBE_TIMEOUT = 60
 PROBE_ATTEMPTS = 2
-# A ticked batch is meant to be checked together, so the probes run in parallel:
-# twenty accounts at once is what the panel offers and what this allows.
-HEALTH_WORKERS = 20
+# Verdicts are collected and written this many at a time. One commit per
+# account made a ticked batch wait for the disk instead of for Telegram.
+HEALTH_BATCH = 200
 SPAMBOT_WORKERS = 20     # concurrent @SpamBot asks; each one is a separate account
 SPAMBOT = "SpamBot"
 SPAMBOT_WAIT = 25
@@ -262,10 +262,25 @@ class Registry:
             self.db.execute("UPDATE accounts SET state=? WHERE slot=?",(state,slot))
 
     def health(self, slot, health, note="", until=0):
+        self.health_many([(slot, health, note, until, "")])
+
+    def health_many(self, items):
+        """Save several verdicts, and any state changes that come with them, at once.
+
+        items are (slot, health, note, until, state); an empty state leaves the
+        account's state alone. A ticked batch of tens of thousands of accounts
+        would otherwise cost one commit each.
+        """
+        now = int(time.time())
         with self.db:
-            self.db.execute("UPDATE accounts SET health=?, health_note=?, health_at=?, health_until=?"
-                            " WHERE slot=?",(health,note[:160],int(time.time()),
-                                             int(time.time())+int(until or 0) if until else 0,slot))
+            self.db.executemany(
+                "UPDATE accounts SET health=?, health_note=?, health_at=?, health_until=?"
+                " WHERE slot=?",
+                [(health, note[:160], now, now + int(until or 0) if until else 0, slot)
+                 for slot, health, note, until, state in items])
+            self.db.executemany("UPDATE accounts SET state=? WHERE slot=?",
+                                [(state, slot) for slot, health, note, until, state in items
+                                 if state])
 
     def health_clear(self, slot):
         with self.db:
@@ -1530,20 +1545,30 @@ class Backend:
                             for c in candidates],
                 "unreadable": [{"line": n, "reason": why} for n, why in errors[:50]]}
 
-    async def probe(self, n):
+    async def probe(self, n, sink=None):
         """Health check for one account, including its spam status.
 
         Connects with a private copy of the session file (so a running account is
         never disturbed or locked), reads the account, then asks @SpamBot whether
         Telegram has limited it. The only thing sent is one /start to @SpamBot.
+
+        sink, when given, collects the verdict instead of saving it: a ticked
+        batch saves two hundred of them in one transaction.
         """
+        def save(health, note, until, state=""):
+            if sink is None:
+                self.registry.health(n, health, note, until)
+                if state:
+                    self.registry.state(n, state)
+            else:
+                sink.append((n, health, note, until, state))
         path = self.folder / f"slot-{n}.session"
         if not path.is_file() or not path.stat().st_size:
-            self.registry.health(n, "missing", "Thiếu tệp phiên.", 0)
+            save("missing", "Thiếu tệp phiên.", 0, "reauth")
             return "missing"
         creds = self.credentials(n)
         if not creds:
-            self.registry.health(n, "unknown", "Cần cấu hình API ID/Hash.", 0)
+            save("unknown", "Cần cấu hình API ID/Hash.", 0)
             return "unknown"
         try:
             verdict, note, until = await self._probe_once(n, path, creds, PROBE_ATTEMPTS)
@@ -1561,9 +1586,7 @@ class Backend:
         except Exception as exc:
             # A blank verdict looks like the check never ran. Always name the reason.
             verdict, note, until = "error", f"{type(exc).__name__}: {_probe_text(exc)}", 0
-        if verdict in HEALTH_DEAD:
-            self.registry.state(n, "reauth")
-        self.registry.health(n, verdict, note, until)
+        save(verdict, note, until, "reauth" if verdict in HEALTH_DEAD else "")
         return verdict
 
     async def _probe_once(self, n, path, creds, attempts):
@@ -1716,10 +1739,15 @@ class Backend:
         return len(targets)
 
     async def _bulk_run(self, op, slots):
-        queue = list(slots)
+        queue = deque(slots)
+        pending = []
+        def save():
+            if pending:
+                self.registry.health_many(pending)
+                pending.clear()
         def next_slot():
             while queue:
-                n = queue.pop(0)
+                n = queue.popleft()
                 if n not in self.tasks and (op in ("stop", "health") or self.credentials(n)):
                     return n
             return None
@@ -1730,7 +1758,9 @@ class Backend:
                     return
                 try:
                     if op == "health":
-                        await self.probe(n)
+                        await self.probe(n, pending)
+                        if len(pending) >= HEALTH_BATCH:
+                            save()
                         continue
                     self.start("check" if op == "connect" else op, n)
                     task = self.tasks.get(n)
@@ -1747,9 +1777,13 @@ class Backend:
                 finally:
                     if self.bulk:
                         self.bulk["done"] += 1
+        width = self.worker("health") if op == "health" else self.worker("bulk")
         try:
-            await asyncio.gather(*(worker() for _ in range(HEALTH_WORKERS if op == "health" else BULK_WORKERS)))
+            await asyncio.gather(*(worker() for _ in range(max(1, width))))
         finally:
+            # Verdicts already reached are kept, even when the run is stopped.
+            with suppress(Exception):
+                save()
             self.bulk_task = None
             if self.bulk:
                 self.bulk["running"] = False
