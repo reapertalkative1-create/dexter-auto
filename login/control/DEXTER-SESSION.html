@@ -371,6 +371,8 @@ html[data-view=forward] #forwardPage{display:grid;gap:10px;padding:10px 12px}
 <form id="importForm">
 <label><span>Tệp phiên (chọn được nhiều tệp)</span><input id="importFile" type="file" accept=".session,.txt" multiple required></label>
 <p class="sub">Chọn một hoặc nhiều tệp <b>.session</b> của DEXTER hoặc Telethon, tối đa 1000 tệp mỗi lượt. Tệp nào lỗi vẫn hiện trong danh sách kèm lý do; các tệp còn lại vẫn được nhập. Tài khoản vẫn đăng nhập bình thường trên điện thoại.</p>
+<label class="check"><input id="importClose" type="checkbox" checked><span>Kiểm tra xong thì tắt kết nối</span></label>
+<p class="sub">Mỗi tệp được đăng nhập thử, ghi kết quả sống hoặc bị hạn chế vào cột sức khoẻ, rồi tắt ngay. Tài khoản chỉ mở lại khi bạn chạy forward.</p>
 <div class="pair">
 <label><span>Proxy.txt cho từng phiên (không bắt buộc)</span><input id="proxyPairFile" type="file" accept=".txt,text/plain"></label>
 <p class="sub">Mỗi dòng có thể ghi tên trước địa chỉ: <b>acc01|socks5://host:port</b>. Tên trùng tên tệp phiên thì phiên đó đi đúng proxy ấy ngay lần đăng nhập đầu tiên. Không ghi tên thì ghép theo thứ tự.</p>
@@ -754,6 +756,8 @@ $("aliasCancel").onclick=()=>{aliasOpen=false;$("aliasNote").textContent="";rend
 $("teleLogin").onclick=()=>openLogin();
 function openImport(){
  $("importFile").value="";$("importError").textContent="";
+ // The box starts ticked; only a choice the user actually saved overrides it.
+ if(data)$("importClose").checked=data.import_close_set?!!data.import_close:true;
  $("importForm").hidden=false;
  drawImportResults();
  if(!$("importModal").open)$("importModal").showModal();
@@ -1048,7 +1052,8 @@ $("importForm").onsubmit=async e=>{
     part.push({name:file.name,content:importText(new Uint8Array(await file.arrayBuffer())),
      ...pairFor(file.name,pairPool)});
    const more=i+part.length<run.files.length;
-   const res=await api("/import",{files:part,first:i===0,total:run.files.length,more},600000);
+   const res=await api("/import",{files:part,first:i===0,total:run.files.length,more,
+    close:$("importClose").checked},600000);
    for(const it of res.items||[])run.items.push(it);
    done=res.done;
    localImport={running:res.running,total:res.total+rejected.length,done:res.done+rejected.length,

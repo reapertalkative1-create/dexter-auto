@@ -302,6 +302,10 @@ class Registry:
                                 [(state, slot) for slot, health, note, until, state in items
                                  if state])
 
+    def health_note(self, slot):
+        row = self.db.execute("SELECT health_note FROM accounts WHERE slot=?", (slot,)).fetchone()
+        return (row[0] if row else "") or ""
+
     def health_clear(self, slot):
         with self.db:
             self.db.execute("UPDATE accounts SET health='', health_note='', health_at=0, health_until=0"
@@ -1074,6 +1078,18 @@ class Backend:
         self.prompt=None
         self.answer=None
         self.bulk=None
+        self.last_result={}
+        # After a health check an imported account is closed unless the user
+        # asked to keep the accounts running. The panel sends the choice with
+        # every chunk, and it is remembered in the settings table.
+        stored=self.registry.setting("import_close","")
+        # Whether the user ever made a choice. The panel starts with the box
+        # ticked, but a stored "keep running" must survive a restart.
+        self.import_close_set=stored in ("0","1")
+        self.import_close=stored=="1"
+        # One entry per file that arrived with an explicit choice. A file with
+        # no entry (a session dropped in by hand) follows the current setting.
+        self.import_choice={}
         self.imports=None
         self.bulk_task=None
         self.spambot_lock=asyncio.Semaphore(SPAMBOT_WORKERS)
@@ -1203,6 +1219,8 @@ class Backend:
                 "max_slots": MAX_SLOTS, "bulk_limit": BULK_LIMIT,
                 "labels": self.registry.labels(),
                 "imports": self.imports,
+                "import_close": self.import_close,
+                "import_close_set": self.import_close_set,
                 "bulk": self.bulk_status(),
                 "forward": self.forward_status(),
                 "proxy": self.proxy_snapshot(),
@@ -1570,7 +1588,7 @@ class Backend:
                             for c in candidates],
                 "unreadable": [{"line": n, "reason": why} for n, why in errors[:50]]}
 
-    async def probe(self, n, sink=None):
+    async def probe(self, n, sink=None, client=None):
         """Health check for one account, including its spam status.
 
         Connects with a private copy of the session file (so a running account is
@@ -1579,6 +1597,10 @@ class Backend:
 
         sink, when given, collects the verdict instead of saving it: a ticked
         batch saves two hundred of them in one transaction.
+
+        client, when given, is an already connected client for this account
+        (right after an import). Reusing it means the check costs no second
+        connection, which is what lets an import close at once.
         """
         def save(health, note, until, state=""):
             if sink is None:
@@ -1595,8 +1617,9 @@ class Backend:
         if not creds:
             save("unknown", "Cần cấu hình API ID/Hash.", 0)
             return "unknown"
+        extra = {"reuse": client} if client is not None else {}
         try:
-            verdict, note, until = await self._probe_once(n, path, creds, PROBE_ATTEMPTS)
+            verdict, note, until = await self._probe_once(n, path, creds, PROBE_ATTEMPTS, **extra)
         except errors.FloodWaitError as exc:
             verdict, note, until = "limited", f"FloodWait {int(exc.seconds)}s", exc.seconds
         except errors.PeerFloodError as exc:
@@ -1614,7 +1637,7 @@ class Backend:
         save(verdict, note, until, "reauth" if verdict in HEALTH_DEAD else "")
         return verdict
 
-    async def _probe_once(self, n, path, creds, attempts):
+    async def _probe_once(self, n, path, creds, attempts, reuse=None):
         """One probe: read the account, then ask @SpamBot about it.
 
         @SpamBot is the only reliable source for a silent spam block: a limited
@@ -1624,20 +1647,26 @@ class Backend:
         scratch = Path(tempfile.mkdtemp(prefix="dexter-probe-"))
         copy = scratch / "probe.session"
         c = None
+        owned = reuse is None
         verdict, note, until = "error", "", 0
         try:
-            copy.write_bytes(path.read_bytes())
-            await asyncio.to_thread(downgrade_session, copy)
-            options = dict(connection_retries=2, request_retries=1, flood_sleep_threshold=0,
-                           raise_last_call_error=True, device_model="DEXTER Backend")
-            try:
-                proxy = await self.proxy_for_run(n)
-                if proxy:
-                    options["proxy"] = proxy
-                c = self.factory(str(copy), *creds, **options)
-            except ValueError as exc:
-                return "error", _probe_text(exc), 0
-            await asyncio.wait_for(c.connect(), PROBE_TIMEOUT)
+            if not owned:
+                # An import has just opened this account; probing it through a
+                # second connection would double the cost of every file.
+                c = reuse
+            else:
+                copy.write_bytes(path.read_bytes())
+                await asyncio.to_thread(downgrade_session, copy)
+                options = dict(connection_retries=2, request_retries=1, flood_sleep_threshold=0,
+                               raise_last_call_error=True, device_model="DEXTER Backend")
+                try:
+                    proxy = await self.proxy_for_run(n)
+                    if proxy:
+                        options["proxy"] = proxy
+                    c = self.factory(str(copy), *creds, **options)
+                except ValueError as exc:
+                    return "error", _probe_text(exc), 0
+                await asyncio.wait_for(c.connect(), PROBE_TIMEOUT)
             if not await asyncio.wait_for(c.is_user_authorized(), PROBE_TIMEOUT):
                 verdict, note = "revoked", "Phiên đã bị thu hồi."
             else:
@@ -1673,7 +1702,8 @@ class Backend:
         except OSError as exc:
             verdict, note = "error", f"Mạng: {_probe_text(exc)}"
         finally:
-            if c is not None:
+            # A borrowed client belongs to the caller, who closes it.
+            if c is not None and owned:
                 with suppress(Exception):
                     await asyncio.wait_for(c.disconnect(), 8)
             self._wipe(copy)
@@ -1681,7 +1711,7 @@ class Backend:
                 scratch.rmdir()
         if verdict == "error" and attempts > 1:
             await asyncio.sleep(3)
-            return await self._probe_once(n, path, creds, attempts - 1)
+            return await self._probe_once(n, path, creds, attempts - 1, reuse=reuse)
         return verdict, note, until
 
     async def _ask_spambot(self, c, user):
@@ -2291,6 +2321,22 @@ class Backend:
         slot = self.registry.keyed().get(key_id, 0)
         return slot if slot and slot not in self.tasks else 0
 
+    def check_import_close(self, value):
+        """Remember whether an imported account is closed after its health check.
+
+        The panel sends this with every chunk; the setting outlives a restart so
+        a stored choice does not flip back on the next launch.
+        """
+        if value is None:
+            return self.import_close
+        if type(value) is not bool:
+            raise Problem("Lựa chọn đóng kết nối sau khi nhập không hợp lệ.")
+        self.import_close_set = True
+        if value != self.import_close:
+            self.import_close = value
+            self.registry.set_setting("import_close", "1" if value else "0")
+        return value
+
     def import_done(self):
         if self.imports and not self.imports["running"]:
             self.imports["items"]=self.imports["items"][:IMPORT_REPORT]
@@ -2320,6 +2366,8 @@ class Backend:
             raise Problem(f"Mỗi lần gửi tối đa {IMPORT_BATCH} tệp.")
         if len(batch)>IMPORT_LIMIT:
             raise Problem(f"Mỗi lượt nhập tối đa {IMPORT_LIMIT} tệp.")
+        if "close" in data:
+            self.check_import_close(data.get("close"))
         first=data.get("first") is True or not self.imports
         if first:
             if self.imports and self.imports["running"]:
@@ -2354,17 +2402,25 @@ class Backend:
                 self._import_record({"name":name,"error":"Không đọc được tệp phiên này."})
                 results.append({"name":name,"error":"Không đọc được tệp phiên này."})
                 continue
+            self.last_result.pop(n,None)
             with suppress(Exception):
                 task=self.tasks.get(n)
                 if task:
                     await asyncio.wait_for(asyncio.shield(task),120)
+            # release() may already have dropped the finished task, so the
+            # outcome is kept on the backend until this file is accounted for.
+            outcome=self.last_result.pop(n,{})
             self.imports["done"]+=1
-            if n in self.clients:
+            # An imported account is closed after its health check, so a client
+            # in self.clients cannot be the sign of success any more. run()
+            # reports its own outcome instead.
+            if outcome.get("ok"):
                 self.imports["ok"]+=1
                 self._import_record({"name":name,"slot":n})
                 results.append({"name":name,"slot":n})
             else:
-                reason=self.notice.split(" · ",1)[-1] or "Không đăng nhập được bằng tệp này."
+                reason=(outcome.get("message") or self.notice.split(" · ",1)[-1]
+                        or "Không đăng nhập được bằng tệp này.")
                 self.imports["failed"]+=1
                 self._import_record({"name":name,"error":reason})
                 results.append({"name":name,"error":reason})
@@ -2379,7 +2435,7 @@ class Backend:
         # Always return every file in this chunk, failed ones included, so the panel lists them.
         return {"items":results,"running":self.imports["running"],
                 "done":self.imports["done"],"total":self.imports["total"],
-                "ok":good,"failed":bad}
+                "ok":good,"failed":bad,"close":self.import_close}
 
     def _proxy_from_item(self, item):
         """Resolve the proxy a file was paired with: an id, a raw line, or a pick.
@@ -2430,6 +2486,8 @@ class Backend:
         key_id=await asyncio.to_thread(session_key_id,raw)
         if self.job:
             raise Problem("Đã có một lượt đăng nhập. Hoàn tất hoặc hủy để tiếp tục.")
+        if "close" in data:
+            self.check_import_close(data.get("close"))
         # A re-imported account refreshes its own row instead of taking a new slot.
         n=self.reuse(key_id)
         if not n:
@@ -2438,6 +2496,9 @@ class Backend:
         if not self.credentials(n):
             raise Problem("Nhập API ID và API Hash trong Cài đặt → API Telegram.")
         await asyncio.to_thread(write_session,self.folder/f"slot-{n}.session",raw)
+        # run() reads this entry, not the shared flag: one chunk may arrive
+        # after the user changed the choice for the next one.
+        self.import_choice[n]=self.import_close
         # Bind the paired proxy before the session is opened: run() already asks
         # proxy_for_run(n), so a binding made here is the one the first login uses.
         paired=self._proxy_from_item(data)
@@ -2645,12 +2706,33 @@ class Backend:
                                      "Tài khoản đã bị xoá." if user and user.deleted else "Phiên đã bị thu hồi.")
                 raise Problem("Phiên không còn hiệu lực. Hãy đăng nhập lại.")
             self.registry.save(n,user)
-            self.registry.health_clear(n)
             self.pause(n,False)
-            self.clients[n]=c
-            success=True
-            if op=="import":message="Đã nhập tệp phiên. Phiên được lưu trên backend."
-            elif op!="restore":message="Đã kết nối Telegram. Phiên được lưu trên backend."
+            if op=="import":
+                close_after = self.import_choice.pop(n, self.import_close)
+                if close_after:
+                    # An import files an account for later use, it does not run
+                    # it. The health check reuses this very connection, then the
+                    # socket is closed: a stored account holds nothing open
+                    # until a forward run asks for it.
+                    verdict=await self.probe(n,client=c)
+                    with suppress(Exception):
+                        await asyncio.wait_for(c.disconnect(),8)
+                    note=self.registry.health_note(n)
+                    if verdict in HEALTH_DEAD:
+                        raise Problem(note or "Phiên không còn hiệu lực. Hãy đăng nhập lại.")
+                    self.registry.state(n,"saved")
+                    success=True
+                    message=("Đã nhập tệp phiên. Tài khoản khoẻ, đã tắt kết nối." if verdict=="ok"
+                             else f"Đã nhập tệp phiên. {note or 'Chưa kiểm tra được sức khoẻ.'} Đã tắt kết nối.")
+                else:
+                    self.registry.health_clear(n)
+                    self.clients[n]=c
+                    success=True
+                    message="Đã nhập tệp phiên. Phiên được lưu trên backend."
+            else:
+                self.clients[n]=c
+                success=True
+                if op!="restore":message="Đã kết nối Telegram. Phiên được lưu trên backend."
         except asyncio.CancelledError:
             cancelled=True
             message="Đã hủy thao tác."
@@ -2674,13 +2756,15 @@ class Backend:
         except errors.PhoneMigrateError as exc:
             message=f"Telegram chuyển số này sang máy chủ DC {exc.new_dc} nhưng chưa kết nối được. Hãy thử lại sau ít phút."
         except errors.NetworkMigrateError:message="Telegram yêu cầu chuyển máy chủ. Hãy thử lại sau ít phút."
+        except (errors.UnauthorizedError,errors.SessionRevokedError,errors.SessionExpiredError,errors.AuthKeyUnregisteredError) as exc:
+            # These are RPCError subclasses, so this branch must come first: a
+            # revoked session is a health verdict, not a generic Telegram error.
+            self.registry.state(n,"reauth")
+            self.registry.health(n,"revoked","Phiên đã bị thu hồi. Đăng nhập lại tài khoản này.")
+            message="Phiên đã hết hiệu lực. Hãy đăng nhập lại."
         except errors.RPCError as exc:
             name=type(exc).__name__
             message=(f"Telegram từ chối: {name}. Hãy thử lại sau ít phút.")
-        except (errors.UnauthorizedError,errors.SessionRevokedError,errors.SessionExpiredError,errors.AuthKeyUnregisteredError) as exc:
-            self.registry.state(n,"reauth")
-            self.registry.health(n,"revoked",type(exc).__name__)
-            message="Phiên đã hết hiệu lực. Hãy đăng nhập lại."
         except asyncio.TimeoutError:message="Hết thời gian chờ. Vui lòng thử lại."
         except sqlite3.Error:message="Không truy cập được tệp phiên. Hãy đóng bản DEXTER cũ."
         except Exception as exc:message=f"Chưa thể kết nối ({type(exc).__name__}). Kiểm tra mạng hoặc cấu hình."
@@ -2698,6 +2782,7 @@ class Backend:
                         for suffix in ("","-journal","-wal","-shm"):
                             with suppress(OSError):Path(str(path)+suffix).unlink(missing_ok=True)
                 with self.db:self.db.execute("UPDATE accounts SET state='unknown' WHERE slot=? AND state='live'",(n,))
+            self.import_choice.pop(n,None)
             if imported and not success:
                 if cancelled:
                     # The user aborted: nothing was saved, so leave no trace of the file.
@@ -2717,6 +2802,9 @@ class Backend:
                         break
             if message:self.notice=f"Phiên {n:02d} · {message}"
             self.tasks.pop(n,None)
+        outcome = {"slot": n, "ok": success, "message": message}
+        self.last_result[n] = outcome
+        return outcome
 
     async def close(self):
         if self.proxy_task:
