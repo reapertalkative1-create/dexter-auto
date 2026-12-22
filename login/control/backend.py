@@ -69,6 +69,14 @@ PROXY_TYPES = {"socks5": "socks5", "socks4": "socks4", "http": "http",
 # The last element says whether the connection must be wrapped in TLS.
 PROXY_ECHO = (("1.1.1.1", 443, "cloudflare.com", "/cdn-cgi/trace", True),
               ("93.184.216.34", 80, "example.com", "/", False))
+# Worker counts live in the global app.cfg as extra tokens (`workers.proxy=250`),
+# so a run can be tuned after measuring without a rebuild. A value above the
+# built-in limit is treated as a typo and falls back to the default: a queue
+# that is too wide hits Windows' ephemeral port ceiling and trips Telegram's
+# rate limits faster than it finishes work.
+WORKER_KEYS = ("proxy", "health", "bulk", "spambot", "import")
+WORKER_DEFAULTS = {"proxy": 400, "health": 60, "bulk": 200, "spambot": 40, "import": 50}
+WORKER_LIMITS = {"proxy": 800, "health": 200, "bulk": 500, "spambot": 100, "import": 200}
 
 class Registry:
     def __init__(self, folder):
@@ -522,10 +530,58 @@ def check_config(number, key):
 
 def read_config(path):
     try:
-        number,key=protect(path.read_bytes(),False).decode("ascii").split()
+        # Only the first two tokens are the credentials; anything after them is
+        # configuration this build also understands (see read_workers).
+        number,key=protect(path.read_bytes(),False).decode("ascii").split()[:2]
         return check_config(number,key)
     except (OSError, ValueError, Problem):
         return None
+
+
+def read_workers(path):
+    """Worker counts appended to app.cfg, ignoring anything this build cannot use.
+
+    Never raises: a damaged or absent file simply means "use the defaults", which
+    is also what an older app.cfg without tokens means.
+    """
+    try:
+        tokens = protect(path.read_bytes(), False).decode("ascii").split()[2:]
+    except (OSError, UnicodeDecodeError):
+        return {}
+    found = {}
+    for token in tokens:
+        name, sep, value = token.partition("=")
+        if not sep or not name.startswith("workers."):
+            continue
+        name = name[len("workers."):]
+        if name not in WORKER_KEYS:
+            continue
+        try:
+            found[name] = int(value)
+        except ValueError:
+            continue
+    return found
+
+
+def resolve_workers(raw):
+    """Fill in the defaults and drop values that would be a typo, never a request."""
+    counts = {}
+    for name in WORKER_KEYS:
+        value = raw.get(name)
+        if not isinstance(value, int) or value <= 0 or value > WORKER_LIMITS[name]:
+            counts[name] = WORKER_DEFAULTS[name]
+        else:
+            counts[name] = value
+    return counts
+
+
+def write_config(path, cfg, workers):
+    """Save the credentials without losing the worker tokens already in the file."""
+    text = f"{cfg[0]} {cfg[1]}"
+    for name in WORKER_KEYS:
+        if name in workers:
+            text += f" workers.{name}={int(workers[name])}"
+    atomic(path, text.encode("ascii"))
 
 
 def parse_proxy(line):
@@ -979,6 +1035,7 @@ class Backend:
         self.forward_slot=0
         self.forward_reason=""
         self.config=read_config(folder/"app.cfg")
+        self.workers=resolve_workers(read_workers(folder/"app.cfg"))
         self.private={}
         self.db=self.registry.db
         with self.db:
@@ -997,10 +1054,14 @@ class Backend:
         if not self.config and len(set(self.private.values()))==1:
             # All prior saved API settings are identical. Use them for new sessions too.
             self.config=next(iter(self.private.values()))
-            atomic(self.folder/"app.cfg",f"{self.config[0]} {self.config[1]}".encode("ascii"))
+            write_config(self.folder/"app.cfg", self.config, self.workers)
 
     def private_path(self,n):
         return self.folder/f"config-{n}"/"app.cfg"
+
+    def worker(self,name):
+        """How many workers this queue may run; always a usable number."""
+        return self.workers.get(name) or WORKER_DEFAULTS.get(name, 1)
 
     def credentials(self,n):
         return self.private.get(n) or self.config
@@ -2125,8 +2186,9 @@ class Backend:
             raise Problem("API đã được lưu. Chọn Thay đổi API trong Cài đặt để cập nhật.")
         if self.job or self.tasks:
             raise Problem("Hãy đợi thao tác đang chạy hoàn tất rồi lưu lại.")
-        atomic(self.folder/"app.cfg",f"{cfg[0]} {cfg[1]}".encode("ascii"))
+        write_config(self.folder/"app.cfg", cfg, read_workers(self.folder/"app.cfg"))
         self.config=cfg
+        self.workers=resolve_workers(read_workers(self.folder/"app.cfg"))
         self.notice="Đã lưu API trên backend."
 
     def next_free(self, known=None):
