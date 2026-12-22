@@ -11,6 +11,7 @@ import sqlite3
 import ssl
 import tempfile
 import time
+from collections import deque
 from contextlib import suppress
 
 MAX_SLOTS = 50000
@@ -56,7 +57,7 @@ FORWARD_RETRY_WAIT = 30  # seconds to wait before that one retry
 FORWARD_STATE = ("idle", "ready", "running", "paused", "done")
 SESSION_COLUMNS = ("dc_id","server_address","port","auth_key","takeout_id")
 PROXY_LIMIT = 20000      # lines accepted from one proxy.txt
-PROXY_WORKERS = 8        # parallel liveness checks
+PROXY_BATCH = 200        # check results written per transaction
 PROXY_TIMEOUT = 8        # seconds to open the proxy socket
 PROXY_ATTEMPTS = 3       # proxies tried for one login/import/connect
 PROXY_MODES = ("shared", "direct")
@@ -336,10 +337,20 @@ class Registry:
                             " ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))
 
     def proxy_state(self, pid, state, note="", ms=0, exit_ip=""):
+        self.proxy_state_many([(pid, state, note, ms, exit_ip)])
+
+    def proxy_state_many(self, items):
+        """Save several check results in one transaction.
+
+        A full shelf of proxies is checked thousands at a time, and one commit
+        per proxy made the queue spend most of its time waiting for the disk.
+        """
+        now = int(time.time())
         with self.db:
-            self.db.execute("UPDATE proxies SET state=?, note=?, ms=?, exit_ip=?, checked=?"
-                            " WHERE id=?", (state, note[:120], int(ms or 0), exit_ip[:64],
-                                            int(time.time()), pid))
+            self.db.executemany(
+                "UPDATE proxies SET state=?, note=?, ms=?, exit_ip=?, checked=? WHERE id=?",
+                [(state, note[:120], int(ms or 0), exit_ip[:64], now, pid)
+                 for pid, state, note, ms, exit_ip in items])
 
     def proxy_for(self, slot):
         """The proxy bound to one account, or None."""
@@ -1236,18 +1247,12 @@ class Backend:
         try:
             ms, exit_ip = await _proxy_live(row, password)
         except ValueError as exc:
-            if self.proxy_job is not None:
-                self.registry.proxy_state(pid, "dead", str(exc)[:120])
-            return "dead"
+            return pid, "dead", str(exc)[:120], 0, ""
         except Exception as exc:
-            if self.proxy_job is not None:
-                self.registry.proxy_state(pid, "dead", _proxy_reason(exc))
-            return "dead"
+            return pid, "dead", _proxy_reason(exc), 0, ""
         finally:
             password = None
-        if self.proxy_job is not None:
-            self.registry.proxy_state(pid, "slow" if ms > PROXY_SLOW else "alive", "", ms, exit_ip)
-        return "slow" if ms > PROXY_SLOW else "alive"
+        return (pid, "slow" if ms > PROXY_SLOW else "alive", "", ms, exit_ip)
 
     def proxy_check_start(self):
         if self.proxy_job and self.proxy_job["running"]:
@@ -1268,25 +1273,35 @@ class Backend:
         self.notice = "Đã dừng kiểm tra proxy."
 
     async def _proxy_run(self, rows):
-        queue = list(rows)
-        def head():
-            return queue.pop(0) if queue else None
+        queue = deque(rows)
+        pending = []
+        def save():
+            if pending:
+                self.registry.proxy_state_many(pending)
+                pending.clear()
         async def worker():
             while True:
-                row = head()
-                if row is None or not self.proxy_job or not self.proxy_job["running"]:
+                if not queue or not self.proxy_job or not self.proxy_job["running"]:
                     return
-                verdict = await self._proxy_check(row["id"], row)
-                if self.proxy_job is None:
+                row = queue.popleft()
+                result = await self._proxy_check(row["id"], row)
+                if result is None or self.proxy_job is None:
                     return
+                pending.append(result)
                 self.proxy_job["done"] += 1
-                if verdict in ("alive", "slow"):
+                if result[1] in ("alive", "slow"):
                     self.proxy_job["alive"] += 1
-                elif verdict == "dead":
+                else:
                     self.proxy_job["dead"] += 1
+                if len(pending) >= PROXY_BATCH:
+                    save()
         try:
-            await asyncio.gather(*(worker() for _ in range(PROXY_WORKERS)))
+            await asyncio.gather(*(worker() for _ in range(max(1, self.worker("proxy")))))
         finally:
+            # Whatever the workers already checked is kept, even on a stop, and a
+            # failed write must not leave the job looking like it is still running.
+            with suppress(Exception):
+                save()
             self.proxy_task = None
             if self.proxy_job:
                 self.proxy_job["running"] = False
