@@ -43,7 +43,7 @@ class Workers(unittest.TestCase):
         self.put(f"12345 {KEY} workers.proxy=abc workers.bulk=0"
                  " workers.health=99999 workers.spambot=-4")
         self.assertEqual(resolve_workers(read_workers(self.path)),
-                         {"proxy": 400, "health": 60, "bulk": 200, "spambot": 40, "import": 50})
+                         {"proxy": 800, "health": 60, "bulk": 200, "spambot": 40, "import": 50})
 
     def test_unknown_worker_key_is_ignored(self):
         self.put(f"12345 {KEY} workers.nope=9 workers.import=7")
@@ -62,7 +62,7 @@ class Workers(unittest.TestCase):
 
     def test_limits_are_enforced(self):
         self.assertEqual(backend.WORKER_KEYS, ("proxy", "health", "bulk", "spambot", "import"))
-        self.assertEqual(resolve_workers({"proxy": 5000})["proxy"], 400)
+        self.assertEqual(resolve_workers({"proxy": 5000})["proxy"], 800)
         self.assertEqual(resolve_workers({"proxy": 800})["proxy"], 800)
         self.assertEqual(resolve_workers({"import": 200})["import"], 200)
 

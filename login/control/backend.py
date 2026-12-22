@@ -64,6 +64,9 @@ PROXY_ATTEMPTS = 3       # proxies tried for one login/import/connect
 PROXY_MODES = ("shared", "direct")
 PROXY_MODE_DEFAULT = "shared"
 PROXY_SLOW = 2500        # milliseconds above which a working proxy is called slow
+# The trust store is parsed once per process, not once per proxy: building it
+# takes ~76 ms and a sweep checks tens of thousands of proxies.
+_TLS_CONTEXT = None
 PROXY_TYPES = {"socks5": "socks5", "socks4": "socks4", "http": "http",
                "https": "http", "socks": "socks5", "socks5h": "socks5",
                "socks4a": "socks4"}
@@ -77,7 +80,7 @@ PROXY_ECHO = (("1.1.1.1", 443, "cloudflare.com", "/cdn-cgi/trace", True),
 # that is too wide hits Windows' ephemeral port ceiling and trips Telegram's
 # rate limits faster than it finishes work.
 WORKER_KEYS = ("proxy", "health", "bulk", "spambot", "import")
-WORKER_DEFAULTS = {"proxy": 400, "health": 60, "bulk": 200, "spambot": 40, "import": 50}
+WORKER_DEFAULTS = {"proxy": 800, "health": 60, "bulk": 200, "spambot": 40, "import": 50}
 WORKER_LIMITS = {"proxy": 800, "health": 200, "bulk": 500, "spambot": 100, "import": 200}
 
 class Registry:
@@ -229,6 +232,32 @@ class Registry:
     def labels(self):
         return self._cached("labels", lambda: [row[0] for row in self.db.execute(
             "SELECT label FROM accounts WHERE label<>'' GROUP BY label ORDER BY label")])
+
+    def saved_files(self):
+        """The slots whose session file exists on disk.
+
+        `forward_saved` used to ask `is_file()` once per account on every panel
+        poll, and each of those was its own `stat`: at fifty thousand accounts
+        that is fifty thousand syscalls per second. One directory read answers
+        the same question. `os.scandir` returns entries whose type and size were
+        already filled in by the scan itself, so the loop makes no syscall per
+        account and the cost barely moves as the shelf grows.
+        """
+        found = set()
+        try:
+            with os.scandir(self.folder) as listing:
+                for entry in listing:
+                    name = entry.name
+                    if not name.startswith("slot-") or not name.endswith(".session"):
+                        continue
+                    digits = name[5:-8]
+                    if not digits.isdigit() or len(digits) > 5:
+                        continue
+                    if entry.is_file() and entry.stat().st_size:
+                        found.add(int(digits))
+        except OSError:
+            return set()
+        return found
 
     def describe(self, slots):
         if not slots:
@@ -787,6 +816,20 @@ def _read_http(sock):
     return head
 
 
+def _tls_context():
+    """The trust store, parsed once and reused by every proxy check.
+
+    `ssl.create_default_context()` reads and parses the whole system trust store.
+    That measured 76 ms here, so a sweep of fifteen thousand proxies spent
+    nineteen minutes rebuilding an identical object. Nothing about it is
+    per-proxy: the endpoints are fixed, so one context serves the process.
+    """
+    global _TLS_CONTEXT
+    if _TLS_CONTEXT is None:
+        _TLS_CONTEXT = ssl.create_default_context()
+    return _TLS_CONTEXT
+
+
 def _proxy_https(sock, name, path, timeout):
     """Speak TLS+HTTP over an already-connected proxy socket (blocking call).
 
@@ -795,7 +838,7 @@ def _proxy_https(sock, name, path, timeout):
     worker thread.
     """
     sock.settimeout(timeout)
-    context = ssl.create_default_context()
+    context = _tls_context()
     tls = context.wrap_socket(sock, server_hostname=name)
     try:
         tls.settimeout(timeout)
@@ -1199,7 +1242,12 @@ class Backend:
                             " WHERE round=? AND key=?",
                             (state, note[:120], int(time.time()), round_no, key))
 
-    def snapshot(self, query="", state="", label="", offset=0, limit=PAGE_SIZE):
+    def snapshot(self, query="", state="", label="", offset=0, limit=PAGE_SIZE,
+                 view=""):
+        # `view` is the tab the panel is showing. Only the forward tab needs the
+        # account picker, and building it walks every account and session file;
+        # the account list and the settings must not pay that on every poll.
+        forward_tab = view == "forward"
         offset = max(0, min(int(offset), MAX_SLOTS))
         limit = max(1, min(int(limit), 500))
         total, rows = self.registry.page(query.strip()[:60], state, label.strip()[:MAX_LABEL], offset, limit)
@@ -1238,7 +1286,7 @@ class Backend:
                 "import_close": self.import_close,
                 "import_close_set": self.import_close_set,
                 "bulk": self.bulk_status(),
-                "forward": self.forward_status(),
+                "forward": self.forward_status(saved=forward_tab),
                 "proxy": self.proxy_snapshot(),
                 "login": self.job and {**self.job, "prompt": self.prompt}}
 
@@ -1933,7 +1981,8 @@ class Backend:
             self.forward["round"] = round_no
         return round_no
 
-    def forward_status(self):
+    def forward_status(self, saved=True):
+        """Queue counters plus, when asked, the accounts the picker may offer."""
         restore = self.forward_restore()
         state = self.forward or {}
         rows = self.forward_rows(state.get("round") or restore["round"])
@@ -1945,11 +1994,12 @@ class Backend:
                 "pending": sum(1 for r in rows if r["state"] == "pending"),
                 "total": len(rows), "next_in": state.get("next_in", 0),
                 "reason": state.get("reason", ""), "items": rows,
-                "saved": self.forward_saved()}
+                "saved": self.forward_saved() if saved else []}
 
     def forward_saved(self):
         """Accounts the panel may offer: a usable session file plus API credentials."""
         slots = self.registry.slots()
+        files = self.registry.saved_files()
         bindings = self.registry.proxy_bindings()
         labels = {row["id"]: proxy_label(row) for row in self.registry.proxy_rows()}
         items = []
@@ -1959,7 +2009,7 @@ class Backend:
                 continue
             if row.get("state") == "reauth" or row.get("health") in HEALTH_DEAD:
                 continue
-            if not (self.folder / f"slot-{n}.session").is_file():
+            if n not in files:
                 continue
             items.append({"slot": n, "name": row["name"], "alias": row.get("alias") or "",
                           "username": row["username"],

@@ -424,7 +424,7 @@ function setView(view){
  document.documentElement.dataset.view=settings?"settings":forward?"forward":"manager";
  if(settings)$("settings").open=true;
  else if(data?.configured&&!editing)$("settings").open=false;
- if(forward)drawForward();
+ if(forward){drawForward();if(!stopped&&token)refresh()}
 }
 window.addEventListener("message",e=>{
  if(e.source!==parent||e.origin!==dashboard||e.data?.kind!=="dexter-view")return;
@@ -652,7 +652,10 @@ function pager(){
 }
 function listQuery(){
  const q=$("accountSearch").value.trim(),state=$("accountFilter").value,label=$("labelFilter").value;
- return "?offset="+offset+"&limit="+pageSize+"&q="+encodeURIComponent(q)+"&state="+encodeURIComponent(state)+"&label="+encodeURIComponent(label);
+ // The picker list costs a walk over every account and session file, so it is
+ // asked for only while the forward tab is the one on screen.
+ const view=document.documentElement.dataset.view==="forward"?"&view=forward":"";
+ return "?offset="+offset+"&limit="+pageSize+"&q="+encodeURIComponent(q)+"&state="+encodeURIComponent(state)+"&label="+encodeURIComponent(label)+view;
 }
 async function refresh(){
  if(stopped||!token)return;
@@ -1209,6 +1212,9 @@ function forwardChanged(f){
 }
 function drawForward(){
  if(!data||!data.forward)return;
+ // Off the forward tab the poll carries no picker list; leave what is drawn
+ // alone and let setView's refresh fill it when the tab opens.
+ if(document.documentElement.dataset.view!=="forward"&&!(data.forward.saved||[]).length)return;
  const f=data.forward,running=!!f.running,saved=f.saved||[],items=f.items||[];
  const total=f.total||0,pending=f.pending||0,done=f.done||0;
  const skipped=items.filter(r=>r.state==="skipped").length;

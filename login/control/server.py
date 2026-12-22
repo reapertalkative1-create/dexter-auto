@@ -192,7 +192,8 @@ class Controller:
             def one(k,d=""):return (q.get(k) or [d])[0]
             try:offset=int(one("offset","0"));limit=int(one("limit",str(PAGE_SIZE)))
             except ValueError:raise ValueError()
-            return 200,{**self.backend.snapshot(one("q"),one("state"),one("label"),offset,limit),"web":self.monitor.snapshot()},""
+            return 200,{**self.backend.snapshot(one("q"),one("state"),one("label"),offset,limit,
+                                                 one("view")),"web":self.monitor.snapshot()},""
         if verb!="POST" or h.get("origin")!=self.origin or h.get("content-type","").split(";")[0]!="application/json":
             return 403,{},""
         data=json.loads(body)
