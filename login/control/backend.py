@@ -877,22 +877,6 @@ def _forward_transient(exc):
     return isinstance(exc, errors.ServerError)
 
 
-def _entity_ref(key):
-    """A queue key turned into something Telethon can resolve.
-
-    "username:<name>" resolves by public name, which also works for a chat the
-    account never opened. "id:<n>" is a channel id, which Telethon accepts as a
-    positive integer for the usual /c/ links. Invite links are not entities:
-    they are redeemed by request, so they return None and the run handles them.
-    """
-    kind, _, value = key.partition(":")
-    if kind == "username":
-        return value
-    if kind == "id" and value.isdigit():
-        return int(value)
-    return None
-
-
 def _post_error(exc):
     """A short Vietnamese reason for one failed send."""
     text = _probe_text(exc).lower()
@@ -904,7 +888,9 @@ def _post_error(exc):
         return "Nhóm riêng tư hoặc đã rời nhóm."
     if isinstance(exc, errors.UserNotParticipantError):
         return "Tài khoản chưa tham gia nhóm."
-    if isinstance(exc, errors.UsernameNotOccupiedError):
+    if isinstance(exc, errors.UsernameNotOccupiedError) or (
+            isinstance(exc, ValueError) and ("could not find the input entity" in text
+                                             or "cannot find any entity" in text)):
         return "Không tìm thấy nhóm theo link này."
     if isinstance(exc, errors.ChannelInvalidError):
         return "Link nhóm không hợp lệ."
@@ -1781,16 +1767,22 @@ class Backend:
                 "saved": self.forward_saved()}
 
     def forward_saved(self):
-        """Accounts the panel may offer: a session file plus API credentials."""
+        """Accounts the panel may offer: a usable session file plus API credentials."""
         slots = self.registry.slots()
+        bindings = self.registry.proxy_bindings()
+        labels = {row["id"]: proxy_label(row) for row in self.registry.proxy_rows()}
         items = []
         for row in self.registry.rows():
             n = row["slot"]
             if n not in slots or not self.credentials(n):
                 continue
+            if row.get("state") == "reauth" or row.get("health") in HEALTH_DEAD:
+                continue
             if not (self.folder / f"slot-{n}.session").is_file():
                 continue
-            items.append({"slot": n, "name": row["name"], "username": row["username"]})
+            items.append({"slot": n, "name": row["name"], "alias": row.get("alias") or "",
+                          "username": row["username"],
+                          "proxy": labels.get(bindings.get(n, 0), "")})
         return items
 
     def forward_start(self, data):
@@ -2006,8 +1998,18 @@ class Backend:
         the chat is taken from whatever entity Telegram returned.
         """
         kind, _, value = key.partition(":")
-        if kind != "invite":
-            return await client.get_entity(_entity_ref(key))
+        if kind == "username":
+            return await client.get_entity(value)
+        if kind == "id":
+            # t.me/c/<id> carries no username and no access hash. The group must
+            # be one the account has already joined, so look it up in its chat
+            # list instead of asking Telethon to resolve a bare number.
+            target = int(value)
+            async for dialog in client.iter_dialogs():
+                entity = getattr(dialog, "entity", None)
+                if getattr(entity, "id", None) == target:
+                    return entity
+            raise ForwardSkip("Không tìm thấy nhóm trong danh sách đã tham gia.")
         from telethon.tl.functions.messages import CheckChatInviteRequest
         from telethon.tl.functions.channels import JoinChannelRequest
         invite = f"https://t.me/+{value}"

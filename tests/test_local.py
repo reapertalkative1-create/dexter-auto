@@ -89,11 +89,12 @@ class ForwardFake(Fake):
     attempts=[]    # every send_message call, failed ones included
     fail={}        # entity -> list of exceptions for the next attempts (None = success)
     invites={}     # invite hash -> chat returned by the preview, or an exception
+    dialogs=[]     # entities the account has already joined, for t.me/c/<id>
     stop_after=0   # call backend.forward_stop() after this many more attempts
     backend=None
     @classmethod
     def reset(cls,backend):
-        cls.sends=[]; cls.attempts=[]; cls.fail={}; cls.invites={}
+        cls.sends=[]; cls.attempts=[]; cls.fail={}; cls.invites={}; cls.dialogs=[]
         cls.stop_after=0; cls.backend=backend
     @classmethod
     def _strike(cls):
@@ -103,6 +104,13 @@ class ForwardFake(Fake):
             cls.stop_after-=1
             if cls.stop_after==0:
                 cls.backend.forward_stop()
+    async def get_entity(self,name):
+        if isinstance(name,int) and not any(getattr(e,"id",None)==name for e in ForwardFake.dialogs):
+            raise ValueError(f"Could not find the input entity for PeerChannel(channel_id={name}).")
+        return await super().get_entity(name)
+    async def iter_dialogs(self,*args,**kwargs):
+        for entity in list(ForwardFake.dialogs):
+            yield SimpleNamespace(entity=entity)
     async def send_message(self,entity,message,link_preview=False,**kw):
         ForwardFake.attempts.append(entity)
         try:
@@ -1308,6 +1316,30 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows["username:giadinh"]["state"],"sent")
         self.assertEqual(rows["username:mevabe"]["state"],"sent")
         self.assertEqual(len(ForwardFake.attempts),3)
+        self.assertEqual(len(ForwardFake.sends),2)
+
+    async def test_forward_private_id_link_finds_joined_group(self):
+        round_no=await self.forward_queue(["https://t.me/c/1234567/9",
+                                           "https://t.me/c/7654321/2","@ChoTot"])
+        class Joined:
+            def __init__(self,ident,title): self.id,self.title=ident,title
+        joined=Joined(1234567,"Nhóm riêng")
+        ForwardFake.dialogs=[joined]
+        ForwardFake.stop_after=2
+        from unittest.mock import patch
+        # Keep the list order so the missing id is visited between the two
+        # sends, and the second send stops the run before the round rebuilds.
+        with patch.object(backend_module.random,"shuffle",lambda rows:None):
+            code,body=await self.request("/forward",{"do":"start","gap":[0,0],"retry_wait":0})
+            self.assertEqual(code,202,body)
+            await self.forward_finished()
+        rows=self.forward_states(round_no)
+        self.assertEqual(rows["id:1234567"]["state"],"sent")
+        self.assertEqual(rows["id:7654321"]["state"],"skipped")
+        self.assertEqual(rows["id:7654321"]["note"],
+                         "Không tìm thấy nhóm trong danh sách đã tham gia.")
+        self.assertEqual(rows["username:chotot"]["state"],"sent")
+        self.assertIn(joined,ForwardFake.sends)
         self.assertEqual(len(ForwardFake.sends),2)
 
     async def test_forward_invite_links_expired_skipped_valid_sent(self):
