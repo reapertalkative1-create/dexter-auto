@@ -1,4 +1,4 @@
-import asyncio, os, tempfile, sys, unittest, json
+import asyncio, os, tempfile, sys, time, unittest, json
 from types import SimpleNamespace
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
@@ -78,6 +78,51 @@ class Fake:
         return SimpleNamespace(first_name="QA", last_name="Local",is_self=True,deleted=False,username="fake",
                                scam=False,restricted=False,restriction_reason=None)
     async def log_out(self):self.logged_out=True;self.path.unlink();return True
+
+class ForwardFake(Fake):
+    """Fake client that records what the forward loop sends.
+
+    The knobs are class attributes because the backend builds its own client
+    from the factory; each test sets them right before starting a run.
+    """
+    sends=[]       # entities that received a message
+    attempts=[]    # every send_message call, failed ones included
+    fail={}        # entity -> list of exceptions for the next attempts (None = success)
+    invites={}     # invite hash -> chat returned by the preview, or an exception
+    stop_after=0   # call backend.forward_stop() after this many more attempts
+    backend=None
+    @classmethod
+    def reset(cls,backend):
+        cls.sends=[]; cls.attempts=[]; cls.fail={}; cls.invites={}
+        cls.stop_after=0; cls.backend=backend
+    @classmethod
+    def _strike(cls):
+        # The finally also runs when the send raised, so stopping at the
+        # last attempted group leaves the finished round in the table.
+        if cls.stop_after:
+            cls.stop_after-=1
+            if cls.stop_after==0:
+                cls.backend.forward_stop()
+    async def send_message(self,entity,message,link_preview=False,**kw):
+        ForwardFake.attempts.append(entity)
+        try:
+            queue=ForwardFake.fail.get(entity)
+            if queue:
+                exc=queue.pop(0)
+                if exc is not None:raise exc
+            ForwardFake.sends.append(entity)
+            return SimpleNamespace(id=len(ForwardFake.sends))
+        finally:
+            ForwardFake._strike()
+    async def __call__(self,request):
+        name=getattr(request,"hash",None)
+        ForwardFake.attempts.append("invite:"+str(name))
+        try:
+            answer=ForwardFake.invites.get(name)
+            if isinstance(answer,Exception):raise answer
+            return SimpleNamespace(chat=answer)
+        finally:
+            ForwardFake._strike()
 
 def session_b64(key=1):
     import base64
@@ -1148,3 +1193,223 @@ class Local(unittest.IsolatedAsyncioTestCase):
     async def test_stop_from_web(self):
         await self.post("/shutdown",dict(confirm=True))
         await asyncio.wait_for(self.ctrl.exit.wait(),2)
+
+    def test_forward_links_are_normalised(self):
+        from backend import _group_key, _post_link
+        # Every spelling of one group must fold to one key, or a round sends twice.
+        for text in ("https://t.me/TeamBanHang/", "t.me/TeamBanHang?single",
+                     "@TeamBanHang", "https://www.telegram.me/TeamBanHang#top",
+                     " https://t.me/s/TeamBanHang ", "t.me/TeamBanHang/123",
+                     "t.me/TeamBanHang/123/456", "tg://resolve?domain=TeamBanHang"):
+            self.assertEqual(_group_key(text), "username:teambanhang", text)
+        self.assertEqual(_group_key("https://t.me/c/1234567/9"), "id:1234567")
+        self.assertEqual(_group_key("https://t.me/+AbCdEfGhIj"), "invite:AbCdEfGhIj")
+        self.assertEqual(_group_key("t.me/joinchat/AbCdEfGhIj"), "invite:AbCdEfGhIj")
+        self.assertEqual(_group_key("tg://join?invite=AbCdEfGhIj"), "invite:AbCdEfGhIj")
+        for text in ("khong phai link", "https://t.me/top", "https://t.me/share/url",
+                     "t.me/+", "https://t.me/c/abc", "ftp://t.me/TeamBanHang"):
+            self.assertEqual(_group_key(text), "", text)
+        self.assertEqual(_post_link("https://t.me/kenh/123/"), "https://t.me/kenh/123")
+        self.assertEqual(_post_link("t.me/kenh/123?single"), "https://t.me/kenh/123")
+        self.assertEqual(_post_link("https://t.me/s/kenh/123"), "https://t.me/kenh/123")
+        self.assertEqual(_post_link("https://t.me/kenh"), "")
+        self.assertEqual(_post_link("@kenh"), "")
+
+    async def test_forward_queue_and_route(self):
+        await self.config()
+        with self.b.db:
+            self.b.db.execute("INSERT OR IGNORE INTO accounts(slot,name,username,state,checked)"
+                              " VALUES(5,'QA','qa','saved',0)")
+        (self.b.folder/"slot-5.session").write_bytes(b"SQLite format 3\x00fake")
+        status=(await self.request("/forward",{"do":"status"}))[1]
+        self.assertFalse(status["running"])
+        body=(await self.request("/forward",{"do":"check","slot":5,
+                                            "link":"https://t.me/kenh/12/",
+                                            "groups":"https://t.me/GiaDinh/ \n t.me/GiaDinh \n"
+                                                     " @ChoTot \n https://t.me/+AbCdEfGhIj \n rac"}))[1]
+        self.assertEqual(body["valid"],3)
+        self.assertEqual(body["invalid"],1)
+        self.assertEqual(body["link"],"https://t.me/kenh/12")
+        round_no=self.b.forward_restore()["round"]
+        self.assertEqual({r["key"] for r in self.b.forward_rows(round_no)},
+                         {"username:giadinh","username:chotot","invite:AbCdEfGhIj"})
+        # The panel already reports Problem text as a red line, so a refused
+        # action keeps the 409 the rest of the API uses.
+        code,body=await self.request("/forward",{"do":"check","slot":5,
+                                                 "link":"khong-hop-le","groups":"@GiaDinh"})
+        self.assertEqual(code,409)
+        self.assertIn("Link bài viết",body["error"])
+        code,body=await self.request("/forward",{"do":"bogus"})
+        self.assertEqual(code,409)
+        self.assertIn("không hợp lệ",body["error"])
+        stopped=(await self.request("/forward",{"do":"stop"}))[1]
+        self.assertFalse(stopped["running"])
+        cleared=(await self.request("/forward",{"do":"clear"}))[1]
+        self.assertEqual(cleared["total"],0)
+        self.assertEqual(self.b.forward_restore()["link"],"")
+
+    async def forward_queue(self,groups,slot=5):
+        """One saved account with a session file and a checked queue."""
+        await self.config()
+        with self.b.db:
+            self.b.db.execute("INSERT OR IGNORE INTO accounts(slot,name,username,state,checked)"
+                              " VALUES(?,'QA','qa','saved',0)",(slot,))
+        (self.b.folder/f"slot-{slot}.session").write_bytes(b"authorized")
+        self.b.factory=ForwardFake
+        ForwardFake.reset(self.b)
+        self.addCleanup(ForwardFake.reset,None)
+        code,body=await self.request("/forward",{"do":"check","slot":slot,
+                                                 "link":"https://t.me/kenh/12",
+                                                 "groups":"\n".join(groups)})
+        self.assertEqual(code,202,body)
+        return body["status"]["round"]
+
+    async def forward_finished(self):
+        for _ in range(500):
+            task=self.b.forward_task
+            if (task is None or task.done()) and not (self.b.forward and self.b.forward.get("running")):
+                return
+            await asyncio.sleep(0.01)
+        self.fail("forward run did not stop")
+
+    def forward_states(self,round_no):
+        return {r["key"]:r for r in self.b.forward_rows(round_no)}
+
+    async def test_forward_pause_then_continue_never_resends(self):
+        round_no=await self.forward_queue(["@GiaDinh","@ChoTot","@MeVaBe"])
+        ForwardFake.stop_after=1
+        code,body=await self.request("/forward",{"do":"start","gap":[0,0],"retry_wait":0})
+        self.assertEqual(code,202,body)
+        await self.forward_finished()
+        rows=self.forward_states(round_no)
+        self.assertEqual(sum(r["state"]=="sent" for r in rows.values()),1)
+        self.assertEqual(sum(r["state"]=="pending" for r in rows.values()),2)
+        self.assertEqual(len(ForwardFake.sends),1)
+        ForwardFake.stop_after=2
+        code,body=await self.request("/forward",{"do":"continue","gap":[0,0],"retry_wait":0})
+        self.assertEqual(code,202,body)
+        self.assertEqual(body["total"],2)
+        await self.forward_finished()
+        rows=self.forward_states(round_no)
+        self.assertEqual({r["state"] for r in rows.values()},{"sent"})
+        self.assertEqual(len(ForwardFake.sends),3)
+        self.assertEqual(len(set(ForwardFake.sends)),3)
+
+    async def test_forward_bad_group_is_skipped_others_still_send(self):
+        round_no=await self.forward_queue(["@GiaDinh","@ChoTot","@MeVaBe"])
+        ForwardFake.fail={"chotot":[errors.ChatWriteForbiddenError(None)]*10}
+        ForwardFake.stop_after=3
+        code,body=await self.request("/forward",{"do":"start","gap":[0,0],"retry_wait":0})
+        self.assertEqual(code,202,body)
+        await self.forward_finished()
+        rows=self.forward_states(round_no)
+        self.assertEqual(rows["username:chotot"]["state"],"skipped")
+        self.assertEqual(rows["username:chotot"]["note"],"Không có quyền gửi tin trong nhóm.")
+        self.assertEqual(rows["username:giadinh"]["state"],"sent")
+        self.assertEqual(rows["username:mevabe"]["state"],"sent")
+        self.assertEqual(len(ForwardFake.attempts),3)
+        self.assertEqual(len(ForwardFake.sends),2)
+
+    async def test_forward_invite_links_expired_skipped_valid_sent(self):
+        round_no=await self.forward_queue(["@GiaDinh","https://t.me/+GoodInviteHash",
+                                           "https://t.me/+ExpiredHash99","@ChoTot"])
+        ForwardFake.invites={"GoodInviteHash":"invite-chat",
+                             "ExpiredHash99":errors.InviteHashExpiredError(None)}
+        # 3 sends + 2 invite previews = 5 attempts in a full round.
+        ForwardFake.stop_after=5
+        code,body=await self.request("/forward",{"do":"start","gap":[0,0],"retry_wait":0})
+        self.assertEqual(code,202,body)
+        await self.forward_finished()
+        rows=self.forward_states(round_no)
+        self.assertEqual(set(rows),{"username:giadinh","invite:GoodInviteHash",
+                                    "invite:ExpiredHash99","username:chotot"})
+        self.assertEqual(rows["invite:GoodInviteHash"]["state"],"sent")
+        self.assertEqual(rows["invite:ExpiredHash99"]["state"],"skipped")
+        self.assertEqual(rows["invite:ExpiredHash99"]["note"],"Link mời đã hết hạn.")
+        self.assertIn("invite-chat",ForwardFake.sends)
+        self.assertEqual(len(ForwardFake.sends),3)
+
+    async def test_forward_revoked_session_halts_and_continue_resumes(self):
+        round_no=await self.forward_queue(["@GiaDinh","@ChoTot","@MeVaBe"])
+        ForwardFake.fail={"mevabe":[errors.AuthKeyUnregisteredError(None)]}
+        code,body=await self.request("/forward",{"do":"start","gap":[0,0],"retry_wait":0})
+        self.assertEqual(code,202,body)
+        await self.forward_finished()
+        status=self.b.forward_status()
+        self.assertFalse(status["running"])
+        self.assertEqual(status["phase"],"paused")
+        self.assertEqual(status["reason"],"Phiên đã bị thu hồi. Đăng nhập lại tài khoản này.")
+        state=self.b.db.execute("SELECT state FROM accounts WHERE slot=5").fetchone()[0]
+        self.assertEqual(state,"reauth")
+        rows=self.forward_states(round_no)
+        done=sum(r["state"]=="sent" for r in rows.values())
+        self.assertEqual(done,len(ForwardFake.sends))
+        self.assertLess(done,3)
+        # Sign in again and continue: only the pending groups are sent.
+        ForwardFake.fail={}
+        ForwardFake.stop_after=3-done
+        code,body=await self.request("/forward",{"do":"continue","gap":[0,0],"retry_wait":0})
+        self.assertEqual(code,202,body)
+        self.assertEqual(body["total"],3-done)
+        await self.forward_finished()
+        rows=self.forward_states(round_no)
+        self.assertEqual({r["state"] for r in rows.values()},{"sent"})
+        self.assertEqual(len(ForwardFake.sends),3)
+        self.assertEqual(len(set(ForwardFake.sends)),3)
+
+    async def test_forward_network_error_retries_once(self):
+        round_no=await self.forward_queue(["@GiaDinh","@ChoTot","@MeVaBe"])
+        ForwardFake.fail={"chotot":[ConnectionError("rớt mạng"),None],
+                          "mevabe":[ConnectionError("rớt 1"),ConnectionError("rớt 2")]}
+        ForwardFake.stop_after=5
+        code,body=await self.request("/forward",{"do":"start","gap":[0,0],"retry_wait":0})
+        self.assertEqual(code,202,body)
+        await self.forward_finished()
+        rows=self.forward_states(round_no)
+        self.assertEqual(rows["username:giadinh"]["state"],"sent")
+        self.assertEqual(rows["username:chotot"]["state"],"sent")
+        self.assertEqual(rows["username:mevabe"]["state"],"skipped")
+        self.assertEqual(rows["username:mevabe"]["note"],"Mất kết nối tới Telegram.")
+        self.assertEqual(ForwardFake.attempts.count("chotot"),2)
+        self.assertEqual(ForwardFake.attempts.count("mevabe"),2)
+        self.assertEqual(ForwardFake.sends.count("chotot"),1)
+        self.assertEqual(len(ForwardFake.sends),2)
+
+    async def test_forward_round_end_rebuilds_and_continues(self):
+        round_no=await self.forward_queue(["@GiaDinh","@ChoTot"])
+        ForwardFake.stop_after=3
+        code,body=await self.request("/forward",{"do":"start","gap":[0,0],"retry_wait":0})
+        self.assertEqual(code,202,body)
+        await self.forward_finished()
+        self.assertEqual(self.b.forward_restore()["round"],round_no+1)
+        self.assertEqual(self.b.forward_rows(round_no),[])
+        rows=self.forward_states(round_no+1)
+        self.assertEqual(len(rows),2)
+        self.assertEqual(sum(r["state"]=="sent" for r in rows.values()),1)
+        self.assertEqual(sum(r["state"]=="pending" for r in rows.values()),1)
+        self.assertEqual(len(ForwardFake.sends),3)
+        self.assertEqual(len(set(ForwardFake.sends)),2)
+
+    async def test_forward_stop_ends_long_wait_at_once(self):
+        round_no=await self.forward_queue(["@GiaDinh","@ChoTot","@MeVaBe"])
+        code,body=await self.request("/forward",{"do":"start"})
+        self.assertEqual(code,202,body)
+        for _ in range(300):
+            if ForwardFake.sends:break
+            await asyncio.sleep(0.01)
+        self.assertEqual(len(ForwardFake.sends),1)
+        task=self.b.forward_task
+        self.assertIsNotNone(task)
+        started=time.monotonic()
+        code,body=await self.request("/forward",{"do":"stop"})
+        self.assertEqual(code,202,body)
+        self.assertFalse(body["running"])
+        await asyncio.wait_for(asyncio.gather(task,return_exceptions=True),2)
+        self.assertLess(time.monotonic()-started,2)
+        status=self.b.forward_status()
+        self.assertFalse(status["running"])
+        self.assertEqual(status["phase"],"paused")
+        self.assertEqual(status["done"],1)
+        self.assertEqual(status["total"],3)
+
+

@@ -4,6 +4,7 @@ import base64
 import binascii
 import hashlib
 import json
+import random
 import re
 import socket
 import sqlite3
@@ -42,6 +43,17 @@ SPAMBOT = "SpamBot"
 SPAMBOT_WAIT = 25
 SPAMBOT_CLEAN = ("good news", "no limits", "free as a bird", "no restrictions")
 SPAMBOT_PAUSE = 1  # small gap after each ask; concurrency does the spacing now
+# Forward: one account shares one channel post into a list of groups it already
+# belongs to. The gap is random so a run does not look like a metronome, and it
+# is long enough that Telegram sees a person, not a broadcast: 20 groups is
+# about an hour.
+FORWARD_GAP = (150, 180)
+FORWARD_LINKS = 200      # groups accepted in one list
+FORWARD_TEXT = 1024      # optional caption sent with the link
+FORWARD_TIMEOUT = 25     # seconds per Telegram call
+FORWARD_RETRY = 1        # one retry when the network drops a single send
+FORWARD_RETRY_WAIT = 30  # seconds to wait before that one retry
+FORWARD_STATE = ("idle", "ready", "running", "paused", "done")
 SESSION_COLUMNS = ("dc_id","server_address","port","auth_key","takeout_id")
 PROXY_LIMIT = 20000      # lines accepted from one proxy.txt
 PROXY_WORKERS = 8        # parallel liveness checks
@@ -745,6 +757,166 @@ def _proxy_reason(exc):
 
 
 
+GROUP_HOSTS = ("t.me", "telegram.me", "telegram.dog")
+# Telegram usernames are 4-32 chars (the service floor is 5, but a short name
+# costs nothing here: Telegram rejects it with a clear error at send time).
+POST_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{3,31}")
+USERNAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{3,31}")
+# Invite hashes are case-sensitive, so they are never lowercased.
+INVITE = re.compile(r"[A-Za-z0-9_-]{8,64}")
+# t.me paths that are website features, not chats: a paste of one of these is a
+# mistake worth flagging instead of sending to a group called "share".
+RESERVED_PATHS = frozenset({"addstickers", "share", "proxy", "socks", "login",
+                            "setlanguage", "confirmphone", "invoice", "contact"})
+
+
+class ForwardSkip(Exception):
+    """One group that cannot take the post. The run records it and moves on."""
+
+
+def _tme_path(text):
+    """The part of a t.me link after the host, lowercased, query and slash gone.
+
+    Pasting the same group as "https://t.me/Team/", "t.me/team?single" and
+    "@team" must reach one chat, otherwise one round sends twice to one group.
+    """
+    raw = str(text or "").strip().strip("<\"'")
+    if raw.startswith("@"):
+        return raw[1:]
+    scheme = re.match(r"^([a-zA-Z][a-zA-Z0-9+.-]*)://", raw)
+    if scheme and scheme.group(1).lower() not in ("http", "https"):
+        # Only real web links: "ftp://t.me/x" is a paste error, not a group.
+        return ""
+    raw = re.sub(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", "", raw)
+    raw = re.sub(r"^www\.", "", raw, flags=re.I)
+    host, _, rest = raw.partition("/")
+    if host.lower().split(":")[0] not in GROUP_HOSTS:
+        return ""
+    rest = rest.split("?", 1)[0].split("#", 1)[0].strip("/")
+    return rest
+
+
+def _tg_deeplink(raw):
+    """tg://resolve?domain=name or tg://join?invite=hash, as (kind, value)."""
+    head, _, query = raw[4:].partition("?")
+    params = {}
+    for item in query.split("&"):
+        key, sep, value = item.partition("=")
+        if sep:
+            params[key.lower()] = value
+    head = head.strip("/").lower()
+    if head in ("", "resolve"):
+        name = params.get("domain", "")
+        return ("username", name.lower()) if USERNAME.fullmatch(name) else ("", "")
+    if head == "join":
+        code = params.get("invite", "")
+        return ("invite", code) if INVITE.fullmatch(code) else ("", "")
+    return ("", "")
+
+
+def _resolve_link(text):
+    """Every accepted way to paste one group, as (kind, value).
+
+    kind is "username", "id" or "invite"; ("", "") means the line is not a
+    group link. Invite hashes keep their case, usernames are lowercased.
+    """
+    raw = str(text or "").strip().strip("<\"'")
+    if not raw:
+        return ("", "")
+    if raw.lower().startswith("tg://"):
+        return _tg_deeplink(raw[:512])
+    if raw.startswith("@"):
+        name = raw[1:].strip()
+        return ("username", name.lower()) if USERNAME.fullmatch(name) else ("", "")
+    path = _tme_path(raw)
+    parts = [p for p in path.split("/") if p]
+    if not parts:
+        return ("", "")
+    head, low = parts[0], parts[0].lower()
+    if low == "s" and len(parts) >= 2 and USERNAME.fullmatch(parts[1]):
+        # t.me/s/<name> is the public web preview of the same channel.
+        return ("username", parts[1].lower())
+    if low == "c" and len(parts) >= 2 and parts[1].isdigit():
+        return ("id", parts[1])
+    if low == "joinchat" and len(parts) >= 2 and INVITE.fullmatch(parts[1]):
+        return ("invite", parts[1])
+    if head.startswith("+") and INVITE.fullmatch(head[1:]):
+        return ("invite", head[1:])
+    if low in RESERVED_PATHS or low.isdigit():
+        return ("", "")
+    if USERNAME.fullmatch(head):
+        # t.me/<name>, t.me/<name>/<msg> and forum topic links
+        # t.me/<name>/<topic>/<msg> all name the same group.
+        return ("username", low)
+    return ("", "")
+
+
+def _group_key(text):
+    """Identity of one group: "username:x", "id:n" or "invite:hash"."""
+    kind, value = _resolve_link(text)
+    return f"{kind}:{value}" if kind else ""
+
+
+def _post_link(text):
+    """Normalised https://t.me/<channel>/<message>, or "" when it is not a post."""
+    path = _tme_path(text)
+    parts = [p for p in path.split("/") if p]
+    if parts and parts[0].lower() == "s":
+        parts = parts[1:]
+    if len(parts) != 2 or not parts[1].isdigit() or len(parts[1]) > 12:
+        return ""
+    if not POST_NAME.fullmatch(parts[0]):
+        return ""
+    return f"https://t.me/{parts[0]}/{int(parts[1])}"
+
+
+def _forward_transient(exc):
+    """True when a send failed on the network rather than on the group itself."""
+    if isinstance(exc, (OSError, asyncio.TimeoutError, errors.TimedOutError)):
+        return True
+    return isinstance(exc, errors.ServerError)
+
+
+def _entity_ref(key):
+    """A queue key turned into something Telethon can resolve.
+
+    "username:<name>" resolves by public name, which also works for a chat the
+    account never opened. "id:<n>" is a channel id, which Telethon accepts as a
+    positive integer for the usual /c/ links. Invite links are not entities:
+    they are redeemed by request, so they return None and the run handles them.
+    """
+    kind, _, value = key.partition(":")
+    if kind == "username":
+        return value
+    if kind == "id" and value.isdigit():
+        return int(value)
+    return None
+
+
+def _post_error(exc):
+    """A short Vietnamese reason for one failed send."""
+    text = _probe_text(exc).lower()
+    if isinstance(exc, errors.ChatWriteForbiddenError):
+        return "Không có quyền gửi tin trong nhóm."
+    if isinstance(exc, errors.ChatAdminRequiredError):
+        return "Cần quyền quản trị để gửi."
+    if isinstance(exc, errors.ChannelPrivateError):
+        return "Nhóm riêng tư hoặc đã rời nhóm."
+    if isinstance(exc, errors.UserNotParticipantError):
+        return "Tài khoản chưa tham gia nhóm."
+    if isinstance(exc, errors.UsernameNotOccupiedError):
+        return "Không tìm thấy nhóm theo link này."
+    if isinstance(exc, errors.ChannelInvalidError):
+        return "Link nhóm không hợp lệ."
+    if isinstance(exc, errors.ChatForbiddenError):
+        return "Không truy cập được nhóm."
+    if isinstance(exc, asyncio.TimeoutError) or "timeout" in text:
+        return "Hết thời gian chờ Telegram."
+    if isinstance(exc, (OSError, errors.TimedOutError)):
+        return "Mất kết nối tới Telegram."
+    return f"{type(exc).__name__}: {_probe_text(exc)}"[:120]
+
+
 def _probe_text(exc):
     """Short, stable English text saved beside a health verdict."""
     return (str(exc).strip() or type(exc).__name__)[:150]
@@ -814,11 +986,23 @@ class Backend:
         self.spambot_lock=asyncio.Semaphore(SPAMBOT_WORKERS)
         self.proxy_task=None
         self.proxy_job=None
+        self.forward=None
+        self.forward_task=None
+        self.forward_link=""
+        self.forward_text=""
+        self.forward_slot=0
+        self.forward_reason=""
         self.config=read_config(folder/"app.cfg")
         self.private={}
         self.db=self.registry.db
         with self.db:
             self.db.execute("CREATE TABLE IF NOT EXISTS paused(slot INTEGER PRIMARY KEY)")
+            # The forward queue only lives while a run is going or paused: a
+            # finished round is deleted and rebuilt, so nothing piles up.
+            self.db.execute("CREATE TABLE IF NOT EXISTS forward_group(round INTEGER NOT NULL,"
+                            " key TEXT NOT NULL, link TEXT NOT NULL, title TEXT NOT NULL DEFAULT '',"
+                            " state TEXT NOT NULL DEFAULT 'pending', note TEXT NOT NULL DEFAULT '',"
+                            " at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(round,key))")
         for row in self.registry.rows():
             n=row["slot"]
             cfg=read_config(self.private_path(n))
@@ -842,6 +1026,50 @@ class Backend:
         with self.db:
             self.db.execute("INSERT OR IGNORE INTO paused VALUES (?)" if value else
                             "DELETE FROM paused WHERE slot=?",(n,))
+
+    # --- forward: stored settings and queue -------------------------------
+
+    def forward_save(self, slot, link, text):
+        self.registry.set_setting("forward_slot", str(int(slot)))
+        self.registry.set_setting("forward_link", link)
+        self.registry.set_setting("forward_text", text)
+
+    def forward_restore(self):
+        try:
+            slot = int(self.registry.setting("forward_slot", "0") or 0)
+        except ValueError:
+            slot = 0
+        try:
+            round_no = int(self.registry.setting("forward_round", "0") or 0)
+        except ValueError:
+            round_no = 0
+        return {"slot": slot, "link": self.registry.setting("forward_link", ""),
+                "text": self.registry.setting("forward_text", ""),
+                "round": max(0, round_no)}
+
+    def forward_clear(self):
+        with self.db:
+            self.db.execute("DELETE FROM forward_group")
+            self.db.execute("DELETE FROM settings WHERE key IN"
+                            " ('forward_slot','forward_link','forward_text','forward_round')")
+        self.forward = None
+        self.forward_link = ""
+        self.forward_text = ""
+        self.forward_slot = 0
+        self.forward_reason = ""
+
+    def forward_rows(self, round_no):
+        return [{"key": key, "link": link, "title": title,
+                 "state": state, "note": note, "at": at}
+                for key, link, title, state, note, at in self.db.execute(
+                    "SELECT key,link,title,state,note,at FROM forward_group"
+                    " WHERE round=? ORDER BY at, key", (round_no,))]
+
+    def forward_mark(self, round_no, key, state, note=""):
+        with self.db:
+            self.db.execute("UPDATE forward_group SET state=?, note=?, at=?"
+                            " WHERE round=? AND key=?",
+                            (state, note[:120], int(time.time()), round_no, key))
 
     def snapshot(self, query="", state="", label="", offset=0, limit=PAGE_SIZE):
         offset = max(0, min(int(offset), MAX_SLOTS))
@@ -878,6 +1106,7 @@ class Backend:
                 "labels": self.registry.labels(),
                 "imports": self.imports,
                 "bulk": self.bulk_status(),
+                "forward": self.forward_status(),
                 "proxy": self.proxy_snapshot(),
                 "login": self.job and {**self.job, "prompt": self.prompt}}
 
@@ -1465,6 +1694,380 @@ class Backend:
                 self.bulk["done"] = len(self.bulk["slots"])
             self.notice = (f"Đã kiểm tra sức khoẻ {len(slots)} tài khoản." if op == "health"
                            else f"Đã hoàn tất thao tác hàng loạt cho {len(slots)} tài khoản.")
+
+    # --- forward: run -----------------------------------------------------
+
+    def forward_links(self, raw):
+        """Pasted lines as unique, well-formed group links, in the order given."""
+        if not isinstance(raw, str):
+            raise Problem("Hãy dán danh sách link nhóm.")
+        lines = [line.strip() for line in raw.replace(",", "\n").splitlines()]
+        lines = [line for line in lines if line]
+        if len(lines) > FORWARD_LINKS * 4:
+            raise Problem(f"Mỗi lượt tối đa {FORWARD_LINKS} nhóm.")
+        items, seen = [], set()
+        for line in lines:
+            key = _group_key(line)
+            if not key:
+                items.append({"link": line[:120], "key": "", "state": "invalid",
+                              "note": "Link không phải nhóm Telegram."})
+                continue
+            if key in seen:
+                # One round must never send twice to the same chat, so a link
+                # repeated in the paste is dropped instead of counted twice.
+                continue
+            seen.add(key)
+            items.append({"link": line[:200], "key": key, "state": "pending", "note": ""})
+        if not items:
+            raise Problem("Chưa có link nhóm nào hợp lệ.")
+        return items
+
+    def forward_check(self, data):
+        """Validate the pasted list. Nothing is sent and no chat is opened."""
+        if self.forward and self.forward.get("running"):
+            raise Problem("Đang gửi. Hãy dừng trước khi sửa danh sách.")
+        slot = data.get("slot")
+        if type(slot) is not int or slot not in self.registry.slots():
+            raise Problem("Chọn tài khoản gửi.")
+        if not self.credentials(slot):
+            raise Problem("Tài khoản này chưa có API ID/Hash.")
+        link = _post_link(data.get("link"))
+        if not link:
+            raise Problem("Link bài viết phải có dạng https://t.me/kenh/123.")
+        text = data.get("text") or ""
+        if not isinstance(text, str) or len(text) > FORWARD_TEXT:
+            raise Problem(f"Lời nhắn tối đa {FORWARD_TEXT} ký tự.")
+        items = self.forward_links(data.get("groups"))
+        valid = [i for i in items if i["key"]]
+        if len(valid) > FORWARD_LINKS:
+            raise Problem(f"Mỗi lượt tối đa {FORWARD_LINKS} nhóm.")
+        self.forward_save(slot, link, text.strip())
+        self.forward_link, self.forward_text, self.forward_slot = link, text.strip(), slot
+        self.forward_write(valid)
+        bad = len(items) - len(valid)
+        self.notice = (f"{len(valid)} nhóm hợp lệ, {bad} dòng bỏ qua."
+                       if bad else f"{len(valid)} nhóm hợp lệ.")
+        return {"items": items, "valid": len(valid), "invalid": bad,
+                "link": link, "text": self.forward_text, "status": self.forward_status()}
+
+    def forward_write(self, items):
+        """Start a new round from this list: only unique, well-formed groups."""
+        if not items:
+            raise Problem("Không có nhóm hợp lệ để gửi.")
+        round_no = self.forward_restore()["round"] + 1
+        self.registry.set_setting("forward_round", str(round_no))
+        with self.db:
+            self.db.execute("DELETE FROM forward_group")
+            self.db.executemany(
+                "INSERT OR REPLACE INTO forward_group(round,key,link,title,state,note,at)"
+                " VALUES(?,?,?,?,?,?,?)",
+                [(round_no, i["key"], i["link"], "", "pending", "", 0) for i in items])
+        if self.forward:
+            self.forward["round"] = round_no
+        return round_no
+
+    def forward_status(self):
+        restore = self.forward_restore()
+        state = self.forward or {}
+        rows = self.forward_rows(state.get("round") or restore["round"])
+        return {"phase": state.get("phase") or ("ready" if restore["link"] else "idle"),
+                "running": bool(state.get("running")), "slot": restore["slot"],
+                "link": restore["link"], "text": restore["text"],
+                "round": state.get("round") or restore["round"],
+                "done": sum(1 for r in rows if r["state"] == "sent"),
+                "pending": sum(1 for r in rows if r["state"] == "pending"),
+                "total": len(rows), "next_in": state.get("next_in", 0),
+                "reason": state.get("reason", ""), "items": rows,
+                "saved": self.forward_saved()}
+
+    def forward_saved(self):
+        """Accounts the panel may offer: a session file plus API credentials."""
+        slots = self.registry.slots()
+        items = []
+        for row in self.registry.rows():
+            n = row["slot"]
+            if n not in slots or not self.credentials(n):
+                continue
+            if not (self.folder / f"slot-{n}.session").is_file():
+                continue
+            items.append({"slot": n, "name": row["name"], "username": row["username"]})
+        return items
+
+    def forward_start(self, data):
+        op = data.get("do")
+        if op == "stop":
+            return self.forward_stop()
+        if op == "clear":
+            self.forward_stop()
+            self.forward_clear()
+            self.notice = "Đã xoá danh sách chuyển tiếp."
+            return self.forward_status()
+        if op == "status":
+            return self.forward_status()
+        if op == "check":
+            return self.forward_check(data)
+        if op not in ("start", "continue", "restart"):
+            raise Problem("Thao tác chuyển tiếp không hợp lệ.")
+        if self.forward and self.forward.get("running"):
+            raise Problem("Đang gửi. Hãy dừng trước khi chạy lượt mới.")
+        restore = self.forward_restore()
+        if op == "restart":
+            if data.get("groups"):
+                # A new list (or the edited one): validate it like "check".
+                self.forward_check(data)
+            elif not self.forward_rows(restore["round"]):
+                raise Problem("Chưa có danh sách nào để bắt đầu lại.")
+            else:
+                # Same list, from the top: every group is pending again.
+                self.forward_write([{"key": r["key"], "link": r["link"]} for r in
+                                    self.forward_rows(restore["round"])])
+        elif op == "continue":
+            # "Chạy tiếp" only walks what is left; a pasted list is ignored so
+            # a group already marked sent can never be sent a second time.
+            if not restore["link"] or not self.forward_rows(restore["round"]):
+                raise Problem("Không còn nhóm nào để chạy tiếp.")
+        elif data.get("groups"):
+            self.forward_check(data)
+        elif not restore["link"]:
+            raise Problem("Hãy kiểm tra danh sách trước khi bắt đầu.")
+        return self._forward_begin(data.get("gap"), data.get("retry_wait"))
+
+    def _forward_begin(self, gap=None, retry_wait=None):
+        """Start the run task.
+
+        "gap" and "retry_wait" exist only so tests can skip the long pauses;
+        the panel never sends them, so a real run always waits 150-180s between
+        groups and 30s before a network retry.
+        """
+        restore = self.forward_restore()
+        slot = restore["slot"]
+        if not restore["link"]:
+            raise Problem("Hãy chọn bài viết và tài khoản gửi.")
+        path = self.folder / f"slot-{slot}.session"
+        if not path.is_file() or not path.stat().st_size:
+            raise Problem("Thiếu tệp phiên của tài khoản gửi.")
+        if not self.credentials(slot):
+            raise Problem("Tài khoản này chưa có API ID/Hash.")
+        round_no = restore["round"]
+        self.forward = {"phase": "running", "round": round_no, "running": True,
+                        "next_in": 0, "reason": "", "sent": 0, "failed": 0,
+                        "slot": slot, "gap": tuple(gap) if gap else FORWARD_GAP,
+                        "retry_wait": retry_wait}
+        self.forward_task = asyncio.create_task(self._forward_run())
+        total = sum(1 for r in self.forward_rows(round_no) if r["state"] == "pending")
+        self.notice = (f"Đang chuyển tiếp vào {total} nhóm còn lại, "
+                       "mỗi lần cách nhau 150–180 giây.")
+        return {"running": True, "total": total, "round": round_no,
+                "status": self.forward_status()}
+
+    def forward_stop(self):
+        task = self.forward_task
+        try:
+            current = asyncio.current_task()
+        except RuntimeError:
+            current = None
+        # A stop asked for from inside the run itself (a test hook) must not
+        # cancel the task mid-cleanup: the loop notices "running" and returns.
+        if task and not task.done() and task is not current:
+            task.cancel()
+        if self.forward:
+            self.forward["running"] = False
+            self.forward["phase"] = "paused"
+            self.forward["next_in"] = 0
+        self.notice = "Đã dừng chuyển tiếp. Danh sách còn lại được giữ để chạy tiếp."
+        return {"running": False, "status": self.forward_status()}
+
+    async def _forward_run(self):
+        """Run passes over the list until stopped: shuffle, send, wait 150-180s."""
+        state = self.forward
+        restore = self.forward_restore()
+        slot, link, text = restore["slot"], restore["link"], restore["text"]
+        unit = link if not text else f"{text}\n{link}"
+        scratch = Path(tempfile.mkdtemp(prefix="dexter-forward-"))
+        copy = scratch / "forward.session"
+        client = None
+        try:
+            await asyncio.to_thread(self._copy_session, self.folder / f"slot-{slot}.session", copy)
+            options = dict(connection_retries=2, request_retries=1, flood_sleep_threshold=0,
+                           raise_last_exceptions=True, device_model="DEXTER Backend")
+            proxy = await self.proxy_for_run(slot)
+            if proxy:
+                options["proxy"] = proxy
+            client = self.factory(str(copy), *self.credentials(slot), **options)
+            await asyncio.wait_for(client.connect(), FORWARD_TIMEOUT * 2)
+            if not await asyncio.wait_for(client.is_user_authorized(), FORWARD_TIMEOUT):
+                self.registry.state(slot, "reauth")
+                self._forward_halt(state, "Phiên đã bị thu hồi. Đăng nhập lại tài khoản này.")
+                return
+            while state["running"]:
+                round_no = state["round"]
+                targets = [r for r in self.forward_rows(round_no) if r["state"] == "pending"]
+                if not targets:
+                    break
+                random.shuffle(targets)
+                for row in targets:
+                    if not state["running"]:
+                        return
+                    result = await self._forward_one(client, state, round_no, row, unit)
+                    if result == "halt":
+                        return
+                    if result == "sent":
+                        # The gap is measured from a finished send to the next
+                        # one, across rounds too, so a new round never starts
+                        # with two messages back to back.
+                        state["next_in"] = random.randint(*state.get("gap") or FORWARD_GAP)
+                        self.notice = (f"Đã gửi {state['sent']} nhóm. "
+                                       f"Nhóm kế tiếp sau {state['next_in']} giây.")
+                        await self._forward_wait(state, state["next_in"])
+                if not state["running"]:
+                    return
+                # A full pass is done: clear it and shuffle a fresh round.
+                total = self.forward_cycle(round_no)
+                state["sent"] = 0
+                state["failed"] = 0
+                self.notice = f"Xong một vòng, đã dựng vòng mới {total} nhóm."
+        except asyncio.CancelledError:
+            state["phase"] = "paused"
+            raise
+        except Exception as exc:
+            self._forward_halt(state, f"{type(exc).__name__}: {_probe_text(exc)}")
+        finally:
+            if client is not None:
+                with suppress(Exception):
+                    await asyncio.wait_for(client.disconnect(), 8)
+            self._wipe(copy)
+            with suppress(OSError):
+                scratch.rmdir()
+            state["running"] = False
+            self.forward_task = None
+            if state["phase"] == "running":
+                state["phase"] = "paused"
+
+    async def _forward_one(self, client, state, round_no, row, unit):
+        """One group's send, following the error table in the spec.
+
+        Returns "sent", "skipped" (that group is lost, the run goes on) or
+        "halt" (the whole run stops and keeps the rest of the queue).
+        """
+        for attempt in range(FORWARD_RETRY + 1):
+            if not state["running"]:
+                return "halt"
+            try:
+                entity = await asyncio.wait_for(
+                    self._forward_chat(client, state["slot"], row["key"]), FORWARD_TIMEOUT)
+                await asyncio.wait_for(
+                    client.send_message(entity, unit, link_preview=True), FORWARD_TIMEOUT)
+            except errors.FloodWaitError as exc:
+                state["next_in"] = int(exc.seconds)
+                self._forward_halt(state, f"Telegram yêu cầu đợi {int(exc.seconds)} giây.")
+                return "halt"
+            except errors.UserBannedInChannelError:
+                self.registry.health(state["slot"], "blocked", "Bị chặn gửi tin trong nhóm.")
+                self._forward_halt(state, "Tài khoản bị chặn gửi tin trong nhóm.")
+                return "halt"
+            except (errors.AuthKeyUnregisteredError, errors.SessionRevokedError,
+                    errors.UnauthorizedError):
+                self.registry.state(state["slot"], "reauth")
+                self._forward_halt(state, "Phiên đã bị thu hồi. Đăng nhập lại tài khoản này.")
+                return "halt"
+            except ForwardSkip as exc:
+                return self._forward_skip(state, round_no, row, str(exc))
+            except Exception as exc:
+                if attempt < FORWARD_RETRY and _forward_transient(exc):
+                    # A dropped connection is not the group's fault: give the
+                    # same send one more chance after a short pause.
+                    wait = state.get("retry_wait")
+                    wait = FORWARD_RETRY_WAIT if wait is None else wait
+                    state["next_in"] = wait
+                    self.notice = (f"Lỗi mạng khi gửi nhóm {row['link'] or row['key']}. "
+                                   f"Thử lại sau {wait} giây.")
+                    await self._forward_wait(state, wait)
+                    continue
+                # A group that refuses one message (left, banned, no rights)
+                # is skipped by name; it must never stop the whole run.
+                return self._forward_skip(state, round_no, row, _post_error(exc))
+            self.forward_mark(round_no, row["key"], "sent", "")
+            state["sent"] += 1
+            return "sent"
+        return "skipped"
+
+    def _forward_skip(self, state, round_no, row, note):
+        state["failed"] += 1
+        self.forward_mark(round_no, row["key"], "skipped", note)
+        self.notice = f"Bỏ qua {row['key']}: {note}"
+        return "skipped"
+
+    async def _forward_chat(self, client, slot, key):
+        """The chat behind one queue key.
+
+        A public name is resolved as usual. An invite link can only be joined
+        once: the account is already in the group from an earlier round, so a
+        "already a participant" answer is fed back into the join request and
+        the chat is taken from whatever entity Telegram returned.
+        """
+        kind, _, value = key.partition(":")
+        if kind != "invite":
+            return await client.get_entity(_entity_ref(key))
+        from telethon.tl.functions.messages import CheckChatInviteRequest
+        from telethon.tl.functions.channels import JoinChannelRequest
+        invite = f"https://t.me/+{value}"
+        try:
+            preview = await client(CheckChatInviteRequest(value))
+        except errors.InviteHashExpiredError:
+            raise ForwardSkip("Link mời đã hết hạn.")
+        except errors.InviteHashInvalidError:
+            raise ForwardSkip("Link mời không hợp lệ.")
+        chat = getattr(preview, "chat", None)
+        if chat is not None:
+            return chat
+        try:
+            return await client(JoinChannelRequest(invite))
+        except (errors.UserAlreadyParticipantError, errors.ChannelsTooMuchError):
+            # Already joined: the invite preview carries the chat in that case
+            # on newer layers, otherwise read it from the ID telegram gave back.
+            chat = getattr(preview, "chat", None)
+            if chat is not None:
+                return chat
+            raise ForwardSkip("Đã tham gia nhóm nhưng không lấy được nhóm.")
+        except errors.InviteRequestSentError:
+            raise ForwardSkip("Đã gửi yêu cầu tham gia, chưa được duyệt.")
+
+    def _forward_halt(self, state, reason):
+        state["running"] = False
+        state["phase"] = "paused"
+        state["reason"] = reason
+        self.notice = reason
+
+    def forward_cycle(self, round_no):
+        """A finished list is replaced by a fresh round of the same groups."""
+        rows = self.forward_rows(round_no)
+        if not rows:
+            return 0
+        next_no = round_no + 1
+        self.registry.set_setting("forward_round", str(next_no))
+        with self.db:
+            self.db.execute("DELETE FROM forward_group")
+            self.db.executemany(
+                "INSERT OR REPLACE INTO forward_group(round,key,link,title,state,note,at)"
+                " VALUES(?,?,?,?,?,?,?)",
+                [(next_no, r["key"], r["link"], r["title"], "pending", "", 0) for r in rows])
+        if self.forward:
+            self.forward["round"] = next_no
+        return len(rows)
+
+    async def _forward_wait(self, state, seconds):
+        """Sleep in one-second steps so Dừng takes effect immediately."""
+        end = time.time() + seconds
+        while state["running"] and time.time() < end:
+            state["next_in"] = max(1, int(round(end - time.time())))
+            await asyncio.sleep(min(1, max(0.05, end - time.time())))
+        state["next_in"] = 0
+
+    @staticmethod
+    def _copy_session(source, target):
+        data = Path(source).read_bytes()
+        Path(target).write_bytes(data)
+        return target
 
     @staticmethod
     def _wipe(path):

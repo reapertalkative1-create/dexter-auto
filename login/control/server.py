@@ -217,6 +217,8 @@ class Controller:
             else:self.backend.bulk_start(data)
         elif path=="/label":self.backend.annotate(data)
         elif path=="/select":reply={"slots":self.backend.select_slots(data)}
+        elif path=="/forward":
+            reply={"ok":True,**self.backend.forward_start(data)}
         elif path=="/proxy":
             action=data.get("do")
             if action=="import":reply={"ok":True,**self.backend.proxy_import(data)}
