@@ -96,3 +96,12 @@ test('account list replaces browser slots and device summary',async()=>{
  assert.ok(js.includes('frame.src=desktopBase+"panel"'));
  assert.doesNotMatch(js,/followDesktop|window.open\(|start\/qr|start\/phone/);
 });
+
+test('FORWARD page embeds the control panel instead of the old share draft',async()=>{
+ const page=await(await handle(req('/'),{})).text(),js=await(await handle(req('/app.js'),{})).text();
+ assert.match(page,/<section class="workspace-page" data-page="forward" hidden><\/section>/);
+ assert.doesNotMatch(page,/forwardConsent|forwardLink|forwardCopy|forwardOpen|forwardNotice|Bản nháp|DRAFT/);
+ assert.ok(js.includes('host.hidden=!(view==="manager"||view==="settings"||view==="forward")'));
+ assert.ok(js.includes('forward:["FORWARD","Gửi một link bài viết kênh vào các nhóm đã tham gia."]'));
+ assert.ok(js.includes('view==="forward"?"Chuyển tiếp bài viết"'));
+});

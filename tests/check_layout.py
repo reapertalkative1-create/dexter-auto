@@ -78,6 +78,15 @@ try {
   assert.ok(box.width > viewport.width * 0.7,
     name + " page still narrowed: " + Math.round(box.width) + " of " + viewport.width);
  }
+ // The FORWARD page lives inside the embedded panel too; its block must fill
+ // the frame and the account list must step aside.
+ await page.evaluate(() => { location.hash = "#forward"; });
+ const forward = panel.locator("#forwardPage");
+ await forward.waitFor({state: "visible", timeout: 8000});
+ const forwardBox = await forward.boundingBox();
+ assert.ok(forwardBox.width > frame.width * 0.9,
+   "forward panel narrower than its frame: " + Math.round(forwardBox.width) + " of " + Math.round(frame.width));
+ assert.equal(await panel.locator("#accountsPage").isVisible(), false, "accounts panel hidden on forward");
  console.log("PASS layout: " + n + " rows, status x=" + stateX[0] + ", buttons x=" + actionsX[0]
    + ", frame " + Math.round(frame.width) + "/" + viewport.width
    + ", panel " + Math.round(list.width) + ", pages " + JSON.stringify(pageWidths));

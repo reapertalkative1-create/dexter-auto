@@ -109,6 +109,47 @@ header{background:transparent;border:0}.hero{margin:14px 0}.hero h1{font-size:21
 #settings{margin-top:8px}.hero button{max-width:100%}
 html[data-view=settings] .hero,html[data-view=settings] section.panel{display:none}
 html[data-view=manager] #settings:has(#configured.saved):not([open]){display:none}
+html[data-view=forward] .hero,html[data-view=forward] #settings,html[data-view=forward] #accountsPage,html[data-view=forward] footer{display:none}
+#forwardPage{display:none}
+html[data-view=forward] #forwardPage{display:grid;gap:14px;padding:16px 18px}
+.fw-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.fw-head p{margin-top:4px;max-width:78ch}
+.fw-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:14px}
+.fw-block{border:1px solid var(--line);border-radius:11px;background:var(--base);padding:14px;display:grid;gap:10px;align-content:start;min-width:0}
+.fw-block h3{font-size:14px;font-weight:620;margin:0;display:flex;align-items:center;gap:8px}
+.fw-block h3 span{display:grid;place-items:center;width:22px;height:22px;border-radius:7px;background:var(--tint);color:var(--tone);font:600 12px Consolas,monospace;flex:none}
+.fw-line{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.fw-field{display:grid;gap:6px;font-size:13px;color:var(--sub);min-width:0}
+.fw-field select,.fw-field input,.fw-field textarea,.fw-block>textarea{width:100%;font-size:15px;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-height:42px}
+.fw-field textarea,.fw-block>textarea{resize:vertical;font:inherit;line-height:1.5}
+.fw-block>textarea{font-size:14px;min-height:168px;font-family:Consolas,ui-monospace,monospace}
+.fw-field select:focus,.fw-field input:focus,.fw-field textarea:focus,.fw-block>textarea:focus{outline:2px solid var(--tone);outline-offset:0}
+.fw-count{text-align:right;font-variant-numeric:tabular-nums}
+.fw-tools{justify-content:flex-start}
+.fw-tools button{min-height:38px}
+#forwardCheckNote{flex:1 1 260px}
+#forwardInvalidBox summary{padding:4px 0;font-size:13px;color:var(--sub)}
+#forwardInvalid{margin:4px 0 0;padding:0;list-style:none;display:grid;gap:4px;max-height:160px;overflow:auto}
+#forwardInvalid li{display:flex;justify-content:space-between;gap:10px;padding:6px 9px;border:1px solid var(--line);border-radius:7px;background:var(--card);font-size:12.5px}
+#forwardInvalid li b{overflow-wrap:anywhere;font-weight:550}
+#forwardInvalid li small{white-space:nowrap;flex:none}
+.fw-status{font-size:15px;font-variant-numeric:tabular-nums}
+.fw-reason{color:var(--error);font-size:14px;overflow-wrap:anywhere}
+.fw-reason:empty{display:none}
+.fw-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.fw-actions button{min-height:38px}
+.fw-rows{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--card)}
+.fw-row{display:grid;grid-template-columns:minmax(0,1.4fr) 96px minmax(0,1fr);gap:10px;padding:8px 12px;border-top:1px solid var(--line);font-size:13px;align-items:start}
+.fw-row-head{border-top:0;background:var(--base);color:var(--sub);font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+#forwardRowsList{list-style:none;margin:0;padding:0;max-height:340px;overflow:auto}
+.fw-row b{font-weight:550;overflow-wrap:anywhere}
+.fw-row small{overflow-wrap:anywhere}
+.fw-state{font-weight:600;white-space:nowrap}
+.fw-row.sent .fw-state{color:var(--ok)}
+.fw-row.skipped .fw-state{color:var(--error)}
+.fw-row.pending .fw-state{color:var(--sub)}
+@media(max-width:760px){.fw-grid{grid-template-columns:1fr}}
+@media(max-width:650px){.fw-row{grid-template-columns:minmax(0,1fr) 80px}.fw-row>small{grid-column:1/-1}}
 dialog{max-height:min(92dvh,660px)}
 </style>
 </head>
@@ -134,7 +175,7 @@ dialog{max-height:min(92dvh,660px)}
 <p class="sub">Backend tự dùng lại API sau khi mở lại DEXTER. Phiên cũ có API riêng vẫn dùng cấu hình cũ.</p>
 <button id="editApi" type="button">Thay đổi API</button></div>
 </div></details>
-<section class="panel">
+<section class="panel" id="accountsPage">
 <div class="dash" id="dash" aria-label="Tổng quan tài khoản">
 <button type="button" class="tile" id="tileTotal" data-filter="" aria-pressed="false" title="Xem tất cả tài khoản"><b id="dashTotal">0</b><span>Tài khoản</span><small id="dashPage">trang 1</small></button>
 <button type="button" class="tile ok" id="tileLive" data-filter="live" aria-pressed="false" title="Chỉ xem tài khoản đang kết nối"><b id="dashLive">0</b><span>Đang kết nối</span><small>sẵn sàng</small></button>
@@ -170,6 +211,49 @@ dialog{max-height:min(92dvh,660px)}
 </div>
 <div id="accounts"></div>
 <div class="tools pager"><button id="prevPage" type="button" disabled>‹ Trang trước</button><span class="sub" id="pageInfo" role="status"></span><button id="nextPage" type="button" disabled>Trang sau ›</button></div></section>
+<section class="panel fw" id="forwardPage" aria-label="Chuyển tiếp bài viết">
+<div class="fw-head">
+<div><h2>Chuyển tiếp bài viết kênh</h2><p class="sub">Một tài khoản gửi link bài viết vào các nhóm đã tham gia, theo thứ tự ngẫu nhiên, cách nhau 150–180 giây. Hết danh sách thì tự xoá hàng đợi, xáo lại và bắt đầu vòng mới.</p></div>
+<span class="chip" id="forwardChip" role="status">Chưa có danh sách</span>
+</div>
+<div class="fw-grid">
+<div class="fw-block">
+<h3><span>1</span> Tài khoản gửi</h3>
+<label class="fw-field" for="forwardSlot">Tài khoản gửi<select id="forwardSlot"></select></label>
+<p class="sub" id="forwardSlotNote" role="status"></p>
+</div>
+<div class="fw-block">
+<h3><span>2</span> Bài viết</h3>
+<label class="fw-field" for="forwardPost">Link bài viết<input id="forwardPost" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://t.me/kenh/123"></label>
+<label class="fw-field" for="forwardText">Lời nhắn kèm theo (không bắt buộc)<textarea id="forwardText" rows="2" maxlength="1024" placeholder="Ví dụ: Xem bài mới của kênh"></textarea></label>
+<p class="sub fw-count" id="forwardTextCount">0 / 1024</p>
+</div>
+</div>
+<div class="fw-block">
+<div class="fw-line"><h3><span>3</span> Nhóm nhận</h3><span class="sub" id="forwardLineCount">0 dòng</span></div>
+<textarea id="forwardList" rows="8" spellcheck="false" aria-label="Danh sách link nhóm, mỗi dòng một link" placeholder="Mỗi dòng một link nhóm, ví dụ:&#10;https://t.me/nhom1&#10;https://t.me/nhom2&#10;https://t.me/+AbCdEfGhIj"></textarea>
+<div class="fw-line fw-tools">
+<button type="button" id="forwardCheck">Kiểm tra danh sách</button>
+<span class="sub" id="forwardCheckNote" role="status"></span>
+</div>
+<details id="forwardInvalidBox" hidden><summary id="forwardInvalidTitle"></summary><ul id="forwardInvalid"></ul></details>
+</div>
+<div class="fw-block">
+<div class="fw-line"><h3><span>4</span> Tiến độ</h3><span class="chip" id="forwardProgress" role="status">0/0</span></div>
+<p class="fw-status" id="forwardStatus" role="status">Chưa có danh sách.</p>
+<p class="fw-reason" id="forwardReason" role="alert"></p>
+<div class="fw-actions">
+<button type="button" class="primary" id="forwardStart" disabled>Bắt đầu</button>
+<button type="button" id="forwardStop" hidden>Dừng</button>
+<button type="button" id="forwardRestart" hidden>Bắt đầu lại</button>
+<button type="button" class="ghost danger" id="forwardClear" hidden>Xoá danh sách</button>
+</div>
+<div class="fw-rows" id="forwardRows" hidden>
+<div class="fw-row fw-row-head"><span>Nhóm</span><span>Trạng thái</span><span>Lý do</span></div>
+<ul id="forwardRowsList"></ul>
+</div>
+</div>
+</section>
 <footer class="bar"><span>Đóng tab vẫn giữ kết nối.</span></footer>
 </main>
 <dialog id="importModal" aria-labelledby="importTitle"><div class="bar"><h2 id="importTitle">Nhập tệp phiên</h2><button class="ghost" id="importClose" aria-label="Đóng">×</button></div>
@@ -224,10 +308,11 @@ function report(state){
  parent.postMessage({kind:"dexter-panel",state},dashboard);
 }
 function setView(view){
- const settings=view==="settings";
- document.documentElement.dataset.view=settings?"settings":"manager";
+ const settings=view==="settings",forward=view==="forward";
+ document.documentElement.dataset.view=settings?"settings":forward?"forward":"manager";
  if(settings)$("settings").open=true;
  else if(data?.configured&&!editing)$("settings").open=false;
+ if(forward)drawForward();
 }
 window.addEventListener("message",e=>{
  if(e.source!==parent||e.origin!==dashboard||e.data?.kind!=="dexter-view")return;
@@ -480,6 +565,7 @@ async function refresh(){
    if(data.configured)$("editApi").focus();else focusApi();
   }
   else if(preferred&&!modal.open){openLogin();preferred=""}
+  drawForward();
  }catch(e){
   if(stamp!==seq||stopped)return;
   if(activeId){closeLogin();data=null}
@@ -492,7 +578,7 @@ async function post(path,body={},after=null){
  if(busy||stopped)return;busy=true;seq++;
  $("banner").hidden=true;$("error").textContent="";
  try{await api(path,body);await refresh();if(after&&data)after()}
- catch(e){showError(e.message)}finally{busy=false;if(data)updateSelectionUi()}
+ catch(e){showError(e.message)}finally{busy=false;if(data){updateSelectionUi();drawForward()}}
 }
 $("switchMode").onclick=()=>{const r=document.documentElement;r.dataset.theme=r.dataset.theme==="light"?"dark":"light"};
 let searchTimer;
@@ -966,6 +1052,211 @@ $("answerForm").onsubmit=e=>{
 async function cancel(){if(busy)return;if(activeId)await post("/answer",{id:activeId,cancel:true});else{requestId=preferred="";closeLogin()}}
 $("tgClose").onclick=$("cancel").onclick=cancel;
 modal.oncancel=e=>{e.preventDefault();cancel()};
+// --- forward page -----------------------------------------------------
+// The backend owns the queue, the round and the countdown; this page only
+// mirrors data.forward from /accounts and sends the four actions.
+const forwardState={touched:false,dirty:false,savedSig:"",rowsSig:"",checkNote:null,invalid:[],error:""};
+function forwardSlotLabel(a){
+ const name=a.alias||a.name||("Tài khoản #"+a.slot);
+ return name+(a.username?" @"+a.username:"")+" · #"+a.slot+" · "+(a.proxy?"Proxy "+a.proxy:"Mạng nhà");
+}
+function forwardLineCount(){
+ return $("forwardList").value.replace(/,/g,"\n").split(/\r?\n/).filter(l=>l.trim()).length;
+}
+function forwardForm(){
+ return {slot:Number($("forwardSlot").value||0),link:$("forwardPost").value.trim(),
+  text:$("forwardText").value.trim(),groups:$("forwardList").value};
+}
+function forwardChanged(f){
+ const form=forwardForm();
+ return forwardState.dirty||form.slot!==(f.slot||0)||form.link!==(f.link||"")||form.text!==(f.text||"");
+}
+function drawForward(){
+ if(!data||!data.forward)return;
+ const f=data.forward,running=!!f.running,saved=f.saved||[],items=f.items||[];
+ const total=f.total||0,pending=f.pending||0,done=f.done||0;
+ const skipped=items.filter(r=>r.state==="skipped").length;
+ // Account picker: rebuilt only when the server's list changes, keeping the pick.
+ const sel=$("forwardSlot"),savedSig=JSON.stringify(saved);
+ if(savedSig!==forwardState.savedSig||sel.children.length!==saved.length){
+  forwardState.savedSig=savedSig;
+  const keep=sel.value;
+  sel.replaceChildren();
+  for(const a of saved){const o=add("option",forwardSlotLabel(a));o.value=String(a.slot);sel.append(o)}
+  if(saved.some(a=>String(a.slot)===keep))sel.value=keep;
+ }
+ if((!sel.value||!saved.some(a=>String(a.slot)===sel.value))&&saved.length){
+  const want=String(f.slot||"");
+  sel.value=saved.some(a=>String(a.slot)===want)?want:String(saved[0].slot);
+ }
+ sel.disabled=running||busy;
+ $("forwardSlotNote").textContent=saved.length
+  ?("Có "+saved.length+" tài khoản dùng được. Mỗi lượt chỉ dùng một tài khoản.")
+  :"Chưa có tài khoản nào dùng được: cần tệp .session, API ID/Hash và phiên chưa bị thu hồi.";
+ // Restore the saved post once; polling never overwrites what is being typed.
+ if(!forwardState.touched){
+  forwardState.touched=true;
+  if(f.link)$("forwardPost").value=f.link;
+  if(f.text)$("forwardText").value=f.text;
+ }
+ $("forwardPost").disabled=running;
+ $("forwardText").disabled=running;
+ $("forwardList").disabled=running;
+ $("forwardTextCount").textContent=$("forwardText").value.length+" / 1024";
+ const lines=forwardLineCount();
+ $("forwardLineCount").textContent=lines+" dòng";
+ const bad=forwardState.invalid||[];
+ $("forwardInvalidBox").hidden=!bad.length;
+ if(bad.length){
+  $("forwardInvalidTitle").textContent=bad.length+" dòng không dùng được (đã bỏ qua)";
+  const ul=$("forwardInvalid");ul.replaceChildren();
+  for(const it of bad){
+   const li=add("li");
+   li.append(add("b",it.link||"?"),add("small",it.note||""));
+   ul.append(li);
+  }
+ }
+ let note=running?null:forwardState.checkNote;
+ if(note===null){
+  if(running)note="Đang gửi theo hàng đợi hiện tại.";
+  else if(lines)note="Đã dán "+lines+" dòng. Bấm Kiểm tra danh sách để lọc link hợp lệ.";
+  else if(total>0)note="Đã khôi phục hàng đợi "+total+" nhóm từ lần trước.";
+  else note="Dán link nhóm (tối đa 200 nhóm) rồi bấm Kiểm tra danh sách. Chỉ kiểm tra hình dạng link, không mở chat.";
+ }
+ $("forwardCheckNote").textContent=note;
+ const hasQueue=total>0,changed=forwardChanged(f);
+ const resumable=hasQueue&&pending>0&&!changed&&(f.phase==="paused"||done>0);
+ const finished=!running&&hasQueue&&pending===0;
+ $("forwardStart").textContent=finished?"Bắt đầu lại":resumable?"Chạy tiếp":"Bắt đầu";
+ $("forwardStart").hidden=running;
+ $("forwardStart").disabled=running||busy||!saved.length;
+ $("forwardStop").hidden=!running;
+ $("forwardStop").disabled=busy;
+ $("forwardRestart").hidden=running||!hasQueue||(!done&&!skipped&&f.phase!=="paused"&&f.phase!=="done");
+ $("forwardRestart").disabled=busy;
+ $("forwardClear").hidden=!hasQueue;
+ $("forwardClear").disabled=busy||running;
+ $("forwardCheck").disabled=running||busy||!saved.length;
+ let chip="Chưa có danh sách";
+ if(running)chip="Đang gửi";
+ else if(hasQueue)chip=finished?"Xong vòng":(pending>0&&(f.phase==="paused"||done>0))?"Tạm dừng":"Sẵn sàng";
+ $("forwardChip").textContent=chip;
+ $("forwardProgress").textContent=done+"/"+total+(skipped?" · "+skipped+" bỏ qua":"");
+ let statusText;
+ if(running){
+  statusText="Đang gửi "+done+"/"+total;
+  if(skipped)statusText+=" · "+skipped+" bỏ qua";
+  if(f.next_in>0){
+   const left=Number(f.next_in);
+   statusText+=" · nhóm kế tiếp sau "+Math.floor(left/60)+":"+String(left%60).padStart(2,"0");
+  }else statusText+=" · đang chuẩn bị nhóm kế tiếp…";
+ }else if(!hasQueue)statusText="Chưa có danh sách.";
+ else if(pending===0)statusText="Đã xong vòng này: "+done+" đã gửi"+(skipped?", "+skipped+" bỏ qua":"")+".";
+ else if(resumable)statusText="Đã dừng: "+done+"/"+total+" đã gửi, còn "+pending+" nhóm chờ chạy tiếp.";
+ else statusText="Sẵn sàng: "+pending+" nhóm chờ gửi.";
+ $("forwardStatus").textContent=statusText;
+ $("forwardReason").textContent=forwardState.error||f.reason||"";
+ const rowsSig=JSON.stringify([f.round,items.map(r=>[r.key,r.link,r.title,r.state,r.note])]);
+ if(rowsSig!==forwardState.rowsSig){
+  forwardState.rowsSig=rowsSig;
+  const list=$("forwardRowsList");list.replaceChildren();
+  $("forwardRows").hidden=!items.length;
+  const words={pending:"Chờ gửi",sent:"Đã gửi",skipped:"Bỏ qua"};
+  for(const r of items){
+   const li=add("li","","fw-row "+(r.state||"pending"));
+   li.append(add("b",r.link||r.key),add("span",words[r.state]||r.state||"","fw-state"),
+    add("small",r.note||""));
+   list.append(li);
+  }
+ }
+}
+async function forwardSend(body){
+ if(busy||stopped)return null;
+ busy=true;seq++;forwardState.error="";
+ try{
+  const res=await api("/forward",body);
+  busy=false;
+  await refresh();
+  return res;
+ }catch(e){
+  busy=false;forwardState.error=e.message;
+  return null;
+ }finally{
+  busy=false;
+  if(data)drawForward();
+ }
+}
+$("forwardSlot").onchange=()=>{forwardState.dirty=true;forwardState.error="";drawForward()};
+for(const id of ["forwardPost","forwardText","forwardList"])$(id).oninput=()=>{
+ forwardState.dirty=true;forwardState.error="";forwardState.checkNote=null;drawForward();
+};
+$("forwardCheck").onclick=async()=>{
+ if(busy||!data?.forward)return;
+ const form=forwardForm();
+ const res=await forwardSend({do:"check",...form});
+ if(!res)return;
+ forwardState.dirty=false;
+ forwardState.invalid=(res.items||[]).filter(it=>it.state==="invalid");
+ forwardState.checkNote=res.valid+" nhóm hợp lệ"+(res.invalid?", "+res.invalid+" dòng bỏ qua.":".")+" Bấm Bắt đầu để chạy.";
+ $("forwardPost").value=res.link||form.link;
+ $("forwardText").value=res.text||"";
+ forwardState.touched=true;
+ forwardState.error="";
+ drawForward();
+};
+$("forwardStart").onclick=async()=>{
+ if(busy||!data?.forward)return;
+ const f=data.forward;
+ if(f.running)return;
+ const hasQueue=(f.total||0)>0,pending=f.pending||0,done=f.done||0;
+ const changed=forwardChanged(f),form=forwardForm();
+ if(hasQueue&&pending>0&&!changed&&(f.phase==="paused"||done>0)){
+  const res=await forwardSend({do:"continue"});
+  if(res){forwardState.checkNote=null;drawForward()}
+  return;
+ }
+ if(!hasQueue||changed){
+  if(!form.groups.trim()){
+   forwardState.error=hasQueue
+    ?"Thay đổi cần danh sách nhóm: dán lại link nhóm rồi bấm Kiểm tra danh sách."
+    :"Dán danh sách nhóm rồi bấm Kiểm tra danh sách trước khi bắt đầu.";
+   drawForward();return;
+  }
+  const res=await forwardSend({do:hasQueue?"restart":"start",...form});
+  if(res){forwardState.dirty=false;forwardState.invalid=[];forwardState.checkNote=null;drawForward()}
+  return;
+ }
+ if(pending===0){
+  const res=await forwardSend({do:"restart",...form});
+  if(res){forwardState.dirty=false;forwardState.invalid=[];forwardState.checkNote=null;drawForward()}
+  return;
+ }
+ const res=await forwardSend({do:"start"});
+ if(res){forwardState.checkNote=null;drawForward()}
+};
+$("forwardStop").onclick=()=>forwardSend({do:"stop"});
+$("forwardRestart").onclick=async()=>{
+ if(busy||!data?.forward)return;
+ if(!await confirmAction("Bắt đầu lại từ nhóm đầu tiên? Những nhóm đã gửi trong vòng này sẽ được gửi lại."))return;
+ const form=forwardForm();
+ if(!form.groups.trim()&&forwardChanged(data.forward)){
+  forwardState.error="Thay đổi cần danh sách nhóm: dán lại link nhóm rồi bấm Kiểm tra danh sách.";
+  drawForward();return;
+ }
+ const res=await forwardSend(form.groups.trim()?{do:"restart",...form}:{do:"restart"});
+ if(res){forwardState.dirty=false;forwardState.invalid=[];forwardState.checkNote=null;drawForward()}
+};
+$("forwardClear").onclick=async()=>{
+ if(busy||!data?.forward)return;
+ if(!await confirmAction("Xoá danh sách chuyển tiếp và cài đặt đã lưu? Hàng đợi hiện tại sẽ bị xoá."))return;
+ const res=await forwardSend({do:"clear"});
+ if(res){
+  forwardState.dirty=false;forwardState.invalid=[];forwardState.checkNote=null;forwardState.rowsSig="";
+  forwardState.touched=true;forwardState.error="";
+  $("forwardPost").value="";$("forwardText").value="";$("forwardList").value="";
+  drawForward();
+ }
+};
 async function connect(){
  if(window===parent)return;
  if(grant){
