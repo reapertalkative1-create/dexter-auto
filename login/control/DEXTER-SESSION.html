@@ -370,7 +370,7 @@ html[data-view=forward] #forwardPage{display:grid;gap:10px;padding:10px 12px}
 <div class="body">
 <form id="importForm">
 <label><span>Tệp phiên (chọn được nhiều tệp)</span><input id="importFile" type="file" accept=".session,.txt" multiple required></label>
-<p class="sub">Chọn một hoặc nhiều tệp <b>.session</b> của DEXTER hoặc Telethon, tối đa 1000 tệp mỗi lượt. Tệp nào lỗi vẫn hiện trong danh sách kèm lý do; các tệp còn lại vẫn được nhập. Tài khoản vẫn đăng nhập bình thường trên điện thoại.</p>
+<p class="sub">Chọn một hoặc nhiều tệp <b>.session</b> của DEXTER hoặc Telethon, tối đa <span id="importCap">1000</span> tệp mỗi lượt. Tệp nào lỗi vẫn hiện trong danh sách kèm lý do; các tệp còn lại vẫn được nhập. Tài khoản vẫn đăng nhập bình thường trên điện thoại.</p>
 <label class="check"><input id="importCloseAfter" type="checkbox" checked><span>Kiểm tra xong thì tắt kết nối</span></label>
 <p class="sub">Mỗi tệp được đăng nhập thử, ghi kết quả sống hoặc bị hạn chế vào cột sức khoẻ, rồi tắt ngay. Tài khoản chỉ mở lại khi bạn chạy forward.</p>
 <div class="pair">
@@ -759,6 +759,7 @@ function openImport(){
  // The box starts ticked; only a choice the user actually saved overrides it.
  if(data)$("importCloseAfter").checked=data.import_close_set?!!data.import_close:true;
  $("importForm").hidden=false;
+ $("importCap").textContent=importMax().toLocaleString("vi-VN");
  drawImportResults();
  if(!$("importModal").open)$("importModal").showModal();
 }
@@ -768,7 +769,10 @@ const row=(name,cls,note)=>{
  return li;
 };
 let localImport=null;
-const importChunk=200,importShow=500,importMax=1000,importPoll=1000;
+const importChunk=200,importShow=500,importPoll=1000;
+// The ceiling comes from the backend, so a rebuilt panel is never needed when
+// the slot count changes. 1000 is only a fallback before the first refresh.
+const importMax=()=>Math.max(1,(data&&data.max_slots)||1000);
 // One funnel for both the POST reply and the polls: keep the rejected files
 // counted, adopt the backend's totals, and say whether the run is still going.
 function showImport(res){
@@ -909,7 +913,7 @@ function proxyTick(){
 $("importClose").onclick=()=>$("importModal").close();
 $("importFile").onchange=()=>{
  const n=($("importFile").files||[]).length;
- $("importError").textContent=n>importMax?("Mỗi lượt nhập tối đa "+importMax+" tệp. Bạn đang chọn "+n+" tệp."):"";
+ $("importError").textContent=n>importMax()?("Mỗi lượt nhập tối đa "+importMax()+" tệp. Bạn đang chọn "+n+" tệp."):"";
  // A new file selection invalidates the pairing table built for the old one.
  if(pairRows.length)pairReset("Chọn lại tệp để xem cặp.");
 };
@@ -1036,8 +1040,8 @@ $("importForm").onsubmit=async e=>{
  if(importRun)return;
  const picked=[...($("importFile").files||[])];
  if(!picked.length)return;
- if(picked.length>importMax){
-  $("importError").textContent="Mỗi lượt nhập tối đa "+importMax+" tệp. Bạn đang chọn "+picked.length+" tệp.";
+ if(picked.length>importMax()){
+  $("importError").textContent="Mỗi lượt nhập tối đa "+importMax()+" tệp. Bạn đang chọn "+picked.length+" tệp.";
   return;
  }
  const files=[],rejected=[];
