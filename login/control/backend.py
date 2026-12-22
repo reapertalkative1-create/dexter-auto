@@ -2759,8 +2759,38 @@ class Backend:
         self.registry.state(n,"saved")
 
     async def run(self,op,n,method,new):
+        """Open one file, and give a transient failure a second chance.
+
+        A dropped socket or a short FloodWait would otherwise mark a perfectly
+        good session as failed, while a revoked one must be reported at once
+        instead of spending two dials per file.
+        """
+        choice = self.import_choice.get(n)
+        outcome = await self._attempt(op,n,method,new)
+        if op != "import" or outcome.get("ok"):
+            return outcome
+        kind = outcome.get("kind")
+        if kind not in ("retry","flood"):
+            return outcome
+        pause = 5 if kind == "retry" else int(outcome.get("wait") or 0)
+        if pause > 60:
+            # A long FloodWait is the account's own answer: report, do not wait.
+            return outcome
+        if self.imports is not None and not self.imports["running"]:
+            return outcome
+        if pause:
+            await asyncio.sleep(pause)
+        if choice is not None:
+            self.import_choice[n] = choice
+        return await self._attempt(op,n,method,new)
+
+    async def _attempt(self,op,n,method,new):
         path=self.folder/f"slot-{n}.session"
         c=None
+        # How this attempt failed, so an import knows whether one more try is
+        # worth the time: "retry", "flood" with its wait, or "stop".
+        kind=""
+        wait=0
         success=False
         authorized=False
         uncertain=False
@@ -2861,7 +2891,9 @@ class Backend:
             message="Đã hủy thao tác."
             raise
         except Problem as exc:message=str(exc)
-        except errors.FloodWaitError as exc:message=f"Telegram yêu cầu đợi {exc.seconds} giây. Hãy thử lại sau."
+        except errors.FloodWaitError as exc:
+            message=f"Telegram yêu cầu đợi {exc.seconds} giây. Hãy thử lại sau."
+            kind,wait="flood",int(getattr(exc,"seconds",0) or 0)
         except errors.ApiIdInvalidError:message=("API ID và API Hash chưa đúng nên Telegram từ chối gửi mã. "
                                                  "Vào my.telegram.org/apps lấy API ID/Hash của chính bạn rồi lưu lại.")
         except errors.ApiIdPublishedFloodError:message="API này đã bị giới hạn công khai. Hãy tạo API riêng tại my.telegram.org/apps."
@@ -2885,12 +2917,21 @@ class Backend:
             self.registry.state(n,"reauth")
             self.registry.health(n,"revoked","Phiên đã bị thu hồi. Đăng nhập lại tài khoản này.")
             message="Phiên đã hết hiệu lực. Hãy đăng nhập lại."
+            kind="stop"
         except errors.RPCError as exc:
             name=type(exc).__name__
             message=(f"Telegram từ chối: {name}. Hãy thử lại sau ít phút.")
-        except asyncio.TimeoutError:message="Hết thời gian chờ. Vui lòng thử lại."
+        except asyncio.TimeoutError:
+            message="Hết thời gian chờ. Vui lòng thử lại."
+            kind="retry"
+        except (OSError,ConnectionError):
+            # A dropped socket or a dead proxy is worth one more try.
+            message="Mạng hoặc proxy chập chờn. Hãy thử lại."
+            kind="retry"
         except sqlite3.Error:message="Không truy cập được tệp phiên. Hãy đóng bản DEXTER cũ."
-        except Exception as exc:message=f"Chưa thể kết nối ({type(exc).__name__}). Kiểm tra mạng hoặc cấu hình."
+        except Exception as exc:
+            message=f"Chưa thể kết nối ({type(exc).__name__}). Kiểm tra mạng hoặc cấu hình."
+            kind="retry" if isinstance(exc,(ConnectionError,)) else "stop"
         finally:
             if c and not success:
                 with suppress(Exception):
@@ -2926,6 +2967,9 @@ class Backend:
             if message:self.notice=f"Phiên {n:02d} · {message}"
             self.tasks.pop(n,None)
         outcome = {"slot": n, "ok": success, "message": message}
+        if not success and kind:
+            outcome["kind"] = kind
+            outcome["wait"] = wait
         self.last_result[n] = outcome
         return outcome
 
