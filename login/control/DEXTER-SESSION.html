@@ -371,7 +371,7 @@ html[data-view=forward] #forwardPage{display:grid;gap:10px;padding:10px 12px}
 <form id="importForm">
 <label><span>Tệp phiên (chọn được nhiều tệp)</span><input id="importFile" type="file" accept=".session,.txt" multiple required></label>
 <p class="sub">Chọn một hoặc nhiều tệp <b>.session</b> của DEXTER hoặc Telethon, tối đa 1000 tệp mỗi lượt. Tệp nào lỗi vẫn hiện trong danh sách kèm lý do; các tệp còn lại vẫn được nhập. Tài khoản vẫn đăng nhập bình thường trên điện thoại.</p>
-<label class="check"><input id="importClose" type="checkbox" checked><span>Kiểm tra xong thì tắt kết nối</span></label>
+<label class="check"><input id="importCloseAfter" type="checkbox" checked><span>Kiểm tra xong thì tắt kết nối</span></label>
 <p class="sub">Mỗi tệp được đăng nhập thử, ghi kết quả sống hoặc bị hạn chế vào cột sức khoẻ, rồi tắt ngay. Tài khoản chỉ mở lại khi bạn chạy forward.</p>
 <div class="pair">
 <label><span>Proxy.txt cho từng phiên (không bắt buộc)</span><input id="proxyPairFile" type="file" accept=".txt,text/plain"></label>
@@ -757,7 +757,7 @@ $("teleLogin").onclick=()=>openLogin();
 function openImport(){
  $("importFile").value="";$("importError").textContent="";
  // The box starts ticked; only a choice the user actually saved overrides it.
- if(data)$("importClose").checked=data.import_close_set?!!data.import_close:true;
+ if(data)$("importCloseAfter").checked=data.import_close_set?!!data.import_close:true;
  $("importForm").hidden=false;
  drawImportResults();
  if(!$("importModal").open)$("importModal").showModal();
@@ -768,7 +768,19 @@ const row=(name,cls,note)=>{
  return li;
 };
 let localImport=null;
-const importChunk=200,importShow=500,importMax=1000;
+const importChunk=200,importShow=500,importMax=1000,importPoll=1000;
+// One funnel for both the POST reply and the polls: keep the rejected files
+// counted, adopt the backend's totals, and say whether the run is still going.
+function showImport(res){
+ const base=importRun?importRun.rejected:null;
+ const extra=base?base.length:0;
+ localImport={running:!!res.running,total:(res.total||0)+extra,done:(res.done||0)+extra,
+  ok:res.ok||0,failed:(res.failed||0)+extra,hidden:res.hidden||0,
+  items:[...(base||[]),...(res.items||[])]};
+ if(importRun&&importRun.files.length&&!res.running)importRun.sent=true;
+ drawImportResults();
+ return !!res.running;
+}
 function drawImportResults(){
  const box=$("importResults"),list=$("importList"),state=localImport||data?.imports;
  while(list.firstChild)list.removeChild(list.firstChild);
@@ -779,8 +791,9 @@ function drawImportResults(){
  const shown=state.items.slice(0,importShow);
  for(const it of shown)
   list.append(it.error?row(it.name,"bad",it.error):row(it.name,"ok","Đã nhập vào phiên "+String(it.slot).padStart(2,"0")));
- if(state.items.length>shown.length)
-  list.append(row("Còn "+String(state.items.length-shown.length)+" tệp nữa","","Chỉ hiện "+importShow+" tệp đầu tiên để trang không bị nặng."));
+ const hidden=state.items.length>shown.length?state.items.length-shown.length:(state.hidden||0);
+ if(hidden)
+  list.append(row("Còn "+String(hidden)+" tệp nữa","","Chỉ hiện "+importShow+" tệp đầu tiên để trang không bị nặng."));
 }
 $("importSession").onclick=openImport;
 // --- proxy pool -------------------------------------------------------
@@ -1006,7 +1019,7 @@ function pairFor(name,text){
 }
 
 let importRun=null;
-function importBusy(on){$("importStop").hidden=!on;$("importGo").disabled=on;$("importClose").disabled=on}
+function importBusy(on){$("importStop").hidden=!on;$("importGo").disabled=on}
 function importText(bytes){
  let text="";
  for(let i=0;i<bytes.length;i+=8192)text+=String.fromCharCode.apply(null,bytes.subarray(i,i+8192));
@@ -1040,44 +1053,48 @@ $("importForm").onsubmit=async e=>{
  $("importError").textContent="";
  $("importStop").disabled=false;$("importStop").textContent="Dừng";
  importBusy(true);
- let failed=false,done=0;
+ let failed=false;
  // The proxy text is read once; each file only carries the index it was paired
- // with, so a 1000-file selection does not repeat the whole pool.
+ // with, so a large selection does not repeat the whole pool.
  const pairPool=pairRows.length?await pairText():"";
  try{
   for(let i=0;i<run.files.length&&!run.stopped;i+=importChunk){
    const part=[];
-   // Encode one chunk at a time: a 1000-file selection never sits in memory as base64.
+   // Encode one chunk at a time: a huge selection never sits in memory as base64.
    for(const file of run.files.slice(i,i+importChunk))
     part.push({name:file.name,content:importText(new Uint8Array(await file.arrayBuffer())),
      ...pairFor(file.name,pairPool)});
+   // The backend queues the file and answers at once; the polling loop below
+   // draws the progress, so sending many chunks never blocks the page.
    const more=i+part.length<run.files.length;
    const res=await api("/import",{files:part,first:i===0,total:run.files.length,more,
-    close:$("importClose").checked},600000);
-   for(const it of res.items||[])run.items.push(it);
-   done=res.done;
-   localImport={running:res.running,total:res.total+rejected.length,done:res.done+rejected.length,
-    ok:res.ok,failed:res.failed+rejected.length,items:run.items};
-   drawImportResults();
+    close:$("importCloseAfter").checked},600000);
+   showImport(res);
   }
  }catch(err){
   failed=true;
-  for(let i=done;i<run.files.length;i++)run.items.push({name:run.files[i].name,error:err.message});
   $("importError").textContent=err.message;
   try{await api("/import",{cancel:true})}catch{}
  }
- if(!failed&&(run.stopped||localImport.running)){
-  for(let i=done;i<run.files.length;i++)run.items.push({name:run.files[i].name,error:"Đã dừng theo yêu cầu."});
-  try{await api("/import",{cancel:true})}catch{}
-  $("importError").textContent="Đã dừng nhập tệp. Các tệp đã nhập vẫn được giữ.";
+ // Nothing more is queued, so a stop from here needs no upload.
+ if(run.stopped){try{await api("/import",{cancel:true})}catch{}}
+ // Poll until the backend says the run is over, including runs that outlive
+ // a reloaded page: the state lives in the backend, not in this tab.
+ if(!failed){
+  while(!run.stopped){
+   await new Promise(r=>setTimeout(r,importPoll));
+   let res;
+   try{res=await api("/import",{})}catch(err){$("importError").textContent=err.message;break}
+   if(!showImport(res))break;
+  }
+  if(run.stopped&&localImport?.running)try{await api("/import",{cancel:true})}catch{}
  }
+ if(run.stopped)$("importError").textContent="Đã dừng nhập tệp. Các tệp đã nhập vẫn được giữ.";
  importRun=null;
- localImport={running:false,total:run.total,done:run.total,ok:localImport.ok,
-  failed:run.total-localImport.ok,items:run.items};
- const ok=localImport.ok,bad=localImport.failed;
- if(!bad)localImport=null;
+ if(!localImport||!localImport.failed)localImport=null;
  drawImportResults();
- if(bad&&!ok&&!failed&&!run.stopped)$("importError").textContent="Không nhập được tệp nào.";
+ if(!run.stopped&&localImport&&!localImport.ok)
+  $("importError").textContent="Không nhập được tệp nào.";
  try{await refresh()}catch{}
  importBusy(false);
 };

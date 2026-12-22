@@ -205,10 +205,10 @@ class Controller:
             if type(n)!=int or not 0<=n<=MAX_SLOTS:raise ValueError()
             self.backend.start("login",n,data.get("method"))
         elif path=="/import":
-            if "files" in data:reply={"ok":True,**await self.backend.import_many(data)}
+            if "files" in data:reply={"ok":True,**self.backend.import_many(data)}
             elif data.get("cancel") is True:self.backend.import_abort()
             elif "name" in data:await self.backend.import_session(data)
-            else:reply={"ok":True,"items":self.backend.import_done()}
+            else:reply={"ok":True,**self.backend.import_state()}
         elif path=="/answer":self.backend.reply(data)
         elif path=="/bulk":
             if data.get("op")=="forget":

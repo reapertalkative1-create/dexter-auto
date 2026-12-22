@@ -180,7 +180,13 @@ class Local(unittest.IsolatedAsyncioTestCase):
         job=await self.phase(phase)
         await self.post("/answer",dict(id=job["id"],nonce=job["prompt"]["nonce"],value=text))
     async def config(self):await self.post("/configure",dict(api_id="1234",api_hash="b"*32))
+    async def wait_import(self):
+        """Wait for a background import run to drain its queue."""
+        task=self.b.import_task
+        if task:
+            await asyncio.gather(task,return_exceptions=True)
     async def finish(self):
+        await self.wait_import()
         await asyncio.gather(*list(self.b.tasks.values()),return_exceptions=True)
         self.assertFalse(self.b.tasks)
         # Bulk actions (including the health check) run on their own task, and the
@@ -356,7 +362,9 @@ class Local(unittest.IsolatedAsyncioTestCase):
             {"name":"acc01.session","content":"bm90IGEgc2Vzc2lvbg==",
              "proxy":"socks5://1.2.3.4:1080"}]})
         self.assertEqual(code,202,res)
-        self.assertEqual(res["failed"],1)
+        # The files run in the background, so the failure shows in the poll.
+        await self.finish()
+        self.assertEqual(self.b.import_state()["failed"],1)
         self.assertEqual(self.b.registry.proxy_bindings(),{})
     async def test_import_resolves_the_pairing_index(self):
         # The panel sends the candidate index and the proxy text, never a
@@ -424,47 +432,59 @@ class Local(unittest.IsolatedAsyncioTestCase):
             {"name":"broken.session","content":"bm90IGEgc2Vzc2lvbg=="},
             {"name":"second.session","content":session_b64(6)},
         ]}))[1]
+        # The reply only queues the files; the rows arrive through the progress
+        # endpoint, in the order they were sent.
+        self.assertTrue(result["running"])
+        self.assertEqual(result["items"],[])
         await self.finish()
-        self.assertEqual([("slot" in r) for r in result["items"]],[True,False,True])
-        self.assertIn("Tệp không phải phiên",result["items"][1]["error"])
+        view=self.b.import_state()
+        self.assertEqual([("slot" in r) for r in view["items"]],[True,False,True])
+        self.assertIn("Tệp không phải phiên",view["items"][1]["error"])
         slots=[r["slot"] for r in self.b.snapshot()["accounts"]]
         self.assertEqual(slots,[1,2])
-        view=self.b.snapshot()
-        self.assertEqual(view["imports"]["ok"],2)
-        self.assertEqual(view["imports"]["failed"],1)
-        self.assertEqual(view["imports"]["items"][1]["name"],"broken.session")
-        self.assertFalse(view["imports"]["running"])
-        self.assertIn("2 tệp phiên",view["note"])
+        counts=self.b.snapshot()["imports"]
+        self.assertEqual(counts["ok"],2)
+        self.assertEqual(counts["failed"],1)
+        self.assertFalse(counts["running"])
+        self.assertFalse(view["running"])
+        self.assertIn("2 tệp phiên",self.b.snapshot()["note"])
     async def test_import_many_all_bad_keeps_list_untouched(self):
         await self.config()
         code,body=await self.request("/import",{"files":[{"name":"a.session","content":"bm90"}]})
         self.assertEqual(code,202)
-        self.assertFalse(body["items"][0].get("slot"))
-        self.assertIn("không phải phiên",body["items"][0]["error"])
+        await self.finish()
         view=self.b.snapshot()
         self.assertEqual(view["total"],0)
         self.assertEqual(view["imports"]["failed"],1)
-        self.assertEqual(view["imports"]["items"][0]["name"],"a.session")
+        rows=self.b.import_state()["items"]
+        self.assertEqual(rows[0]["name"],"a.session")
+        self.assertIn("không phải phiên",rows[0]["error"])
     async def test_import_chunks_accumulate_and_keep_running(self):
         await self.config()
         first=(await self.request("/import",{"files":[{"name":"a.session","content":session_b64(4)}],
                                             "first":True,"total":2,"more":True}))[1]
         self.assertTrue(first["running"])
-        self.assertEqual((first["done"],first["total"]),(1,2))
+        self.assertEqual(first["total"],2)
         self.assertTrue(self.b.snapshot()["imports"]["running"])
         # A chunk that does not claim the start must join the run already open.
         second=(await self.request("/import",{"files":[{"name":"b.session","content":"bm90"}],
                                              "more":False}))[1]
+        self.assertTrue(second["running"])
         await self.finish()
-        self.assertFalse(second["running"])
-        self.assertEqual((second["ok"],second["failed"],second["done"],second["total"]),(1,1,2,2))
+        state=self.b.import_state()
+        self.assertFalse(state["running"])
+        self.assertEqual((state["ok"],state["failed"],state["done"],state["total"]),(1,1,2,2))
         self.assertFalse(self.b.snapshot()["imports"]["running"])
-    async def test_import_batch_is_capped_at_200(self):
+    async def test_import_accepts_a_selection_over_200(self):
+        # The panel sends a whole selection now: only the slot ceiling caps it.
         await self.config()
         body={"files":[{"name":"x.session","content":"bm90"} for _ in range(201)],"first":True,"total":201}
         code,view=await self.request("/import",body)
-        self.assertEqual(code,409)
-        self.assertIn("200",view["error"])
+        self.assertEqual(code,202,view)
+        await self.finish()
+        # All 201 files are bad, and each gets its own failure row.
+        self.assertEqual(self.b.import_state()["failed"],201)
+        self.assertEqual(self.b.snapshot()["imports"]["failed"],201)
     async def test_newer_telethon_session_is_downgraded(self):
         await self.config()
         # Telethon schema 8 stores tmp_auth_key and a version of 8. This build reads
@@ -483,7 +503,8 @@ class Local(unittest.IsolatedAsyncioTestCase):
         code,view=await self.request("/import",{"files":[{"name":"v8.session",
             "content":base64.b64encode(path.read_bytes()).decode()}],"first":True,"total":1})
         self.assertEqual(code,202)
-        item=view["items"][0]
+        await self.finish()
+        item=self.b.import_state()["items"][0]
         self.assertNotIn("error",item)
         self.assertEqual(sorted(r["slot"] for r in self.b.snapshot()["accounts"]),[1])
         stored=self.b.folder/f"slot-{item['slot']}.session"
@@ -500,19 +521,29 @@ class Local(unittest.IsolatedAsyncioTestCase):
         # A client that declares more than the per-run ceiling is clamped, never trusted.
         body={"files":[{"name":"a.session","content":"bm90"}],"first":True,"total":50000,"more":True}
         view=(await self.request("/import",body))[1]
-        self.assertEqual(view["total"],1000)
-        self.assertEqual(self.b.snapshot()["imports"]["total"],1000)
+        # A panel that overstates its total is clamped to the slot ceiling.
+        self.assertEqual(view["total"],backend_module.MAX_SLOTS)
+        self.assertEqual(self.b.snapshot()["imports"]["total"],backend_module.MAX_SLOTS)
     async def test_import_cancel_stops_and_reports(self):
         await self.config()
         await self.post("/import",{"files":[{"name":"a.session","content":session_b64(4)}],
                                    "first":True,"total":9,"more":True})
         self.assertTrue(self.b.snapshot()["imports"]["running"])
+        # Let the one real file finish, then stop: the eight files that were
+        # never reached are what a stop must account for.
+        for _ in range(800):
+            if self.b.import_state()["done"]>=1:
+                break
+            await asyncio.sleep(.005)
         await self.post("/import",{"cancel":True})
         view=self.b.snapshot()["imports"]
         self.assertFalse(view["running"])
         self.assertEqual((view["done"],view["total"]),(9,9))
+        self.assertEqual(view["ok"],1)
         self.assertEqual(view["failed"],8)
-        self.assertEqual(view["items"][-1]["error"],"Lượt nhập đã dừng giữa chừng.")
+        # The stopped files are counted, and the reason stays in the report.
+        self.assertIn("Lượt nhập đã dừng giữa chừng.",
+                      [row.get("error") for row in self.b.import_state()["items"]])
         self.assertEqual(self.b.snapshot()["total"],1)
     async def test_import_requires_api_and_never_clobbers(self):
         await self.qr()

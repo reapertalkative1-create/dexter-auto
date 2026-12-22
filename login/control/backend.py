@@ -21,8 +21,9 @@ BULK_LIMIT = MAX_SLOTS
 BULK_WORKERS = 4
 MAX_LABEL = 24
 MAX_IMPORT = 1024 * 1024
-IMPORT_LIMIT = 1000
-IMPORT_BATCH = 200
+# A selection is no longer capped at a thousand files: the panel sends the whole
+# batch and the backend runs it at a bounded width.
+IMPORT_LIMIT = MAX_SLOTS
 IMPORT_REPORT = 500
 SESSION_MAGIC = b"SQLite format 3\x00"
 SESSION_SCHEMA = 7
@@ -1074,7 +1075,13 @@ class Backend:
         self.clients={}
         self.tasks={}
         self.notice=""
+        # One interactive login at a time, but an import batch runs many files
+        # at once, so each file keeps its own tiny job record here.
         self.job=None
+        self._jobs={}
+        # Slots picked by an import that has written its file but not yet
+        # created its task; next_free() must not hand the same slot twice.
+        self.reserved=set()
         self.prompt=None
         self.answer=None
         self.bulk=None
@@ -1091,6 +1098,13 @@ class Backend:
         # no entry (a session dropped in by hand) follows the current setting.
         self.import_choice={}
         self.imports=None
+        # A large import runs in the background: files are queued here, opened
+        # at a bounded width, and the panel polls the progress.
+        self.import_task=None
+        self.import_queue=deque()
+        self.import_more=True
+        self.import_results={}
+        self.import_next=0
         self.bulk_task=None
         self.spambot_lock=asyncio.Semaphore(SPAMBOT_WORKERS)
         self.proxy_task=None
@@ -1218,7 +1232,9 @@ class Backend:
                 "counts": counts, "health_counts": self.registry.health_summary(),
                 "max_slots": MAX_SLOTS, "bulk_limit": BULK_LIMIT,
                 "labels": self.registry.labels(),
-                "imports": self.imports,
+                # Counts only: the panel polls import_state() for the rows, so a
+                # running import does not ship a 500-row list on every refresh.
+                "imports": self.import_counts(),
                 "import_close": self.import_close,
                 "import_close_set": self.import_close_set,
                 "bulk": self.bulk_status(),
@@ -2242,6 +2258,12 @@ class Backend:
             with suppress(OSError):
                 Path(str(path) + suffix).unlink(missing_ok=True)
 
+    def _phase(self, n, phase):
+        """Record the step one file of an import is on, since a batch runs many."""
+        job = self._jobs.get(n) or self.job
+        if job:
+            job["phase"] = phase
+
     async def forget(self, n):
         """Remove an account from DEXTER only: drop the row, the local files and
         the in-memory client. Telegram is never told, so the phone stays signed in."""
@@ -2297,7 +2319,7 @@ class Backend:
 
     def next_free(self, known=None):
         known = self.registry.slots() if known is None else known
-        used = known | set(self.tasks)
+        used = known | set(self.tasks) | self.reserved
         for n in range(1, MAX_SLOTS + 1):
             if n in used:
                 continue
@@ -2319,7 +2341,7 @@ class Backend:
         if not key_id:
             return 0
         slot = self.registry.keyed().get(key_id, 0)
-        return slot if slot and slot not in self.tasks else 0
+        return slot if slot and slot not in self.tasks and slot not in self.reserved else 0
 
     def check_import_close(self, value):
         """Remember whether an imported account is closed after its health check.
@@ -2337,40 +2359,108 @@ class Backend:
             self.registry.set_setting("import_close", "1" if value else "0")
         return value
 
+    def import_worker(self):
+        """Parallel logins allowed in one import chunk, read from app.cfg.
+
+        Import and the interactive login share the same small budget: a huge
+        chunk of files all dialling Telegram at once would trip the account
+        rate limits far sooner than it saves time.
+        """
+        return max(1, min(self.worker("import"), self.worker("spambot")))
+
+    def held_imports(self):
+        """True while an import batch still has a file in flight."""
+        return bool(self._jobs) or bool(self.imports and self.imports["running"])
+
     def import_done(self):
         if self.imports and not self.imports["running"]:
             self.imports["items"]=self.imports["items"][:IMPORT_REPORT]
             self.imports["hidden"]=max(0,self.imports["done"]-len(self.imports["items"]))
         return self.imports
 
+    async def _import_one(self,item,name):
+        """Import one file and return the row the panel shows for it."""
+        if not self.imports or not self.imports["running"]:
+            return {"name":name,"error":"Đã dừng theo yêu cầu."}
+        try:
+            if not isinstance(item,dict):
+                raise Problem("Tệp không hợp lệ.")
+            n=await self.import_session(item)
+        except Problem as exc:
+            return self._import_failed(name,str(exc))
+        except Exception:
+            return self._import_failed(name,"Không đọc được tệp phiên này.")
+        self.last_result.pop(n,None)
+        with suppress(Exception):
+            task=self.tasks.get(n)
+            if task:
+                await asyncio.wait_for(asyncio.shield(task),120)
+        # release() may already have dropped the finished task, so the outcome
+        # is kept on the backend until this file is accounted for.
+        outcome=self.last_result.pop(n,{})
+        # An imported account is closed after its health check, so a client in
+        # self.clients cannot be the sign of success any more. run() reports
+        # its own outcome instead.
+        if outcome.get("ok"):
+            self.imports["done"]+=1
+            self.imports["ok"]+=1
+            self._import_record({"name":name,"slot":n})
+            return {"name":name,"slot":n}
+        return self._import_failed(name,outcome.get("message")
+                                   or "Không đăng nhập được bằng tệp này.")
+
+    def _import_failed(self,name,reason):
+        self.imports["done"]+=1
+        self.imports["failed"]+=1
+        self._import_record({"name":name,"error":reason})
+        return {"name":name,"error":reason}
+
     def _import_record(self,item):
-        if len(self.imports["items"])<IMPORT_REPORT:
+        # Kept only while a run exists; the panel reads import_state() instead,
+        # but the note and older callers still rely on this flat list.
+        if self.imports is not None and len(self.imports["items"])<IMPORT_REPORT:
             self.imports["items"].append(item)
         return item
 
     def import_abort(self):
         if self.imports and self.imports["running"]:
             self.imports["running"]=False
-            self.imports["failed"]+=self.imports["total"]-self.imports["done"]
-            self.imports["done"]=self.imports["total"]
-            self._import_record({"name":"","error":"Lượt nhập đã dừng giữa chừng."})
+            # Anything still queued or in flight is reported as stopped, so the
+            # counts add up before the run task unwinds.
+            self.import_more=False
+            self.import_queue.clear()
+            if self.import_task:
+                self.import_task.cancel()
+            left=self.imports["total"]-self.imports["done"]
+            if left>0:
+                self.imports["failed"]+=left
+                self.imports["done"]=self.imports["total"]
+                # The report is built from import_results now, so the stop reason
+                # has to land there: a flattened items list alone is invisible.
+                row={"name":"","error":"Lượt nhập đã dừng giữa chừng."}
+                self._import_record(row)
+                self.import_results[self.import_next]={"n":self.import_next,"item":row}
+                self.import_next+=1
         return self.imports
 
-    async def import_many(self,data):
-        """Import one chunk of session files. The panel sends a large selection in
-        chunks of IMPORT_BATCH, and each chunk returns its own per-file result."""
+    def import_many(self,data):
+        """Queue a whole selection and return at once.
+
+        A selection of tens of thousands of files cannot ride on one HTTP reply:
+        the panel would wait minutes and the process would hold every result.
+        The queue is drained by import_task at a bounded width, and the panel
+        polls import_state() for progress.
+        """
         batch=data.get("files")
         if not isinstance(batch,list) or not batch:
             raise Problem("Hãy chọn ít nhất một tệp phiên.")
-        if len(batch)>IMPORT_BATCH:
-            raise Problem(f"Mỗi lần gửi tối đa {IMPORT_BATCH} tệp.")
         if len(batch)>IMPORT_LIMIT:
             raise Problem(f"Mỗi lượt nhập tối đa {IMPORT_LIMIT} tệp.")
         if "close" in data:
             self.check_import_close(data.get("close"))
         first=data.get("first") is True or not self.imports
         if first:
-            if self.imports and self.imports["running"]:
+            if self.import_task or (self.imports and self.imports["running"]):
                 raise Problem("Đang nhập phiên khác. Vui lòng chờ.")
             if self.job:
                 raise Problem("Đã có một lượt đăng nhập. Hoàn tất hoặc hủy để tiếp tục.")
@@ -2380,62 +2470,78 @@ class Backend:
             total=min(total,IMPORT_LIMIT) if type(total)==int and total>0 else len(batch)
             total=max(total,len(batch))
             self.imports={"running":True,"total":total,"done":0,"ok":0,"failed":0,"items":[]}
+            # A new run replaces the last one's report, as the user chose.
+            self.import_results={}
+            self.import_next=0
+            self.import_queue.clear()
         elif not self.imports or not self.imports["running"]:
             raise Problem("Lượt nhập đã kết thúc. Chọn tệp lại để nhập tiếp.")
-        files=batch
-        results=[]
-        for item in files:
-            name=str((item or {}).get("name",""))[:120]
-            try:
-                if not isinstance(item,dict):
-                    raise Problem("Tệp không hợp lệ.")
-                n=await self.import_session(item)
-            except Problem as exc:
-                self.imports["done"]+=1
-                self.imports["failed"]+=1
-                self._import_record({"name":name,"error":str(exc)})
-                results.append({"name":name,"error":str(exc)})
-                continue
-            except Exception:
-                self.imports["done"]+=1
-                self.imports["failed"]+=1
-                self._import_record({"name":name,"error":"Không đọc được tệp phiên này."})
-                results.append({"name":name,"error":"Không đọc được tệp phiên này."})
-                continue
-            self.last_result.pop(n,None)
-            with suppress(Exception):
-                task=self.tasks.get(n)
-                if task:
-                    await asyncio.wait_for(asyncio.shield(task),120)
-            # release() may already have dropped the finished task, so the
-            # outcome is kept on the backend until this file is accounted for.
-            outcome=self.last_result.pop(n,{})
-            self.imports["done"]+=1
-            # An imported account is closed after its health check, so a client
-            # in self.clients cannot be the sign of success any more. run()
-            # reports its own outcome instead.
-            if outcome.get("ok"):
-                self.imports["ok"]+=1
-                self._import_record({"name":name,"slot":n})
-                results.append({"name":name,"slot":n})
-            else:
-                reason=(outcome.get("message") or self.notice.split(" · ",1)[-1]
-                        or "Không đăng nhập được bằng tệp này.")
-                self.imports["failed"]+=1
-                self._import_record({"name":name,"error":reason})
-                results.append({"name":name,"error":reason})
-        if not data.get("more"):
-            self.imports["running"]=False
-            self.import_done()
-        good=self.imports["ok"]
-        bad=self.imports["failed"]
-        self.notice=(f"Đã nhập {good} tệp phiên." if not bad else
-                     f"Đã nhập {good} tệp phiên, {bad} tệp lỗi.")
-        self.notice+=f" Còn {self.imports['total']-self.imports['done']} tệp đang chờ." if self.imports["running"] else ""
-        # Always return every file in this chunk, failed ones included, so the panel lists them.
-        return {"items":results,"running":self.imports["running"],
-                "done":self.imports["done"],"total":self.imports["total"],
-                "ok":good,"failed":bad,"close":self.import_close}
+        for item in batch:
+            self.import_queue.append((self.import_next,item))
+            self.import_next+=1
+        # The panel sends its whole selection in one request, so an absent "more"
+        # means this was the last upload. Only a caller that says "more":true
+        # keeps the workers waiting for another chunk.
+        self.import_more=data.get("more") is True
+        if not self.import_task:
+            self.import_task=asyncio.create_task(self._import_run())
+            self.notice=f"Đang nhập {self.imports['total']} tệp phiên…"
+        return self.import_state()
+
+    def import_counts(self):
+        if not self.imports:
+            return None
+        return {"running":bool(self.import_task),"done":self.imports["done"],
+                "total":self.imports["total"],"ok":self.imports["ok"],
+                "failed":self.imports["failed"]}
+
+    def import_state(self):
+        """The panel's progress: counts plus the rows finished so far, in order."""
+        report=list(self.import_results.values())
+        report.sort(key=lambda row:row["n"])
+        items=[row["item"] for row in report[:IMPORT_REPORT]]
+        hidden=max(0,self.imports["done"]-len(items)) if self.imports else 0
+        return {"items":items,"hidden":hidden,"running":bool(self.import_task),
+                "done":self.imports["done"] if self.imports else 0,
+                "total":self.imports["total"] if self.imports else 0,
+                "ok":self.imports["ok"] if self.imports else 0,
+                "failed":self.imports["failed"] if self.imports else 0,
+                "close":self.import_close}
+
+    async def _import_run(self):
+        gate=asyncio.Semaphore(self.import_worker())
+        async def worker():
+            while True:
+                if not self.import_queue:
+                    if not self.import_more:
+                        # The selection is complete and nothing is left to do.
+                        return
+                    await asyncio.sleep(0.02)
+                    continue
+                seq,item=self.import_queue.popleft()
+                name=str((item or {}).get("name",""))[:120]
+                async with gate:
+                    try:
+                        row=await self._import_one(item,name)
+                    except Exception:
+                        row=await self._import_one({},name)
+                # Only the first rows are kept, in selection order: a run of
+                # fifty thousand files must not hold fifty thousand dicts.
+                if seq<IMPORT_REPORT:
+                    self.import_results[seq]={"n":seq,"item":row}
+        try:
+            await asyncio.gather(*(worker() for _ in range(self.import_worker())))
+        finally:
+            self.import_task=None
+            if self.imports:
+                self.imports["running"]=False
+                # The queue keeps nothing a stopped run still owed: the rows the
+                # panel counts as failed were added by import_abort.
+                self.import_queue.clear()
+                self.import_done()
+                good,bad=self.imports["ok"],self.imports["failed"]
+                self.notice=(f"Đã nhập {good} tệp phiên." if not bad else
+                             f"Đã nhập {good} tệp phiên, {bad} tệp lỗi.")
 
     def _proxy_from_item(self, item):
         """Resolve the proxy a file was paired with: an id, a raw line, or a pick.
@@ -2490,12 +2596,20 @@ class Backend:
             self.check_import_close(data.get("close"))
         # A re-imported account refreshes its own row instead of taking a new slot.
         n=self.reuse(key_id)
-        if not n:
+        held=not n
+        if held:
+            # The slot is reserved before the file is written: fifty files
+            # importing at once must never land on the same slot.
             n=self.next_free()
-        if not n:raise Problem(f"Đã hết chỗ trong danh sách {MAX_SLOTS} phiên.")
-        if not self.credentials(n):
-            raise Problem("Nhập API ID và API Hash trong Cài đặt → API Telegram.")
-        await asyncio.to_thread(write_session,self.folder/f"slot-{n}.session",raw)
+            if not n:raise Problem(f"Đã hết chỗ trong danh sách {MAX_SLOTS} phiên.")
+            self.reserved.add(n)
+        try:
+            if not self.credentials(n):
+                raise Problem("Nhập API ID và API Hash trong Cài đặt → API Telegram.")
+            await asyncio.to_thread(write_session,self.folder/f"slot-{n}.session",raw)
+        except BaseException:
+            self.reserved.discard(n)
+            raise
         # run() reads this entry, not the shared flag: one chunk may arrive
         # after the user changed the choice for the next one.
         self.import_choice[n]=self.import_close
@@ -2507,9 +2621,13 @@ class Backend:
         try:
             self.start("import",n)
         except Problem:
+            # start() refused the file, so nothing of it stays behind.
+            self.reserved.discard(n)
             self._wipe(self.folder/f"slot-{n}.session")
             if paired:
                 self.registry.proxy_bind(n,0)
+            if self._jobs.pop(n,None) and not self.held_imports():
+                self.job=self.prompt=self.answer=None
             raise
         # The row exists only after start(), so pin the fingerprint afterwards.
         if key_id:
@@ -2542,12 +2660,16 @@ class Backend:
             self.job={"id":secrets.token_hex(16),"slot":n,"method":method,"phase":"connecting"}
             self.notice="Đang kết nối Telegram…"
         elif op=="import":
-            self.job={"id":secrets.token_hex(16),"slot":n,"method":"import","phase":"working"}
-            self.notice="Đang mở tệp phiên…"
+            # Many files import at once, so their phases live per slot. self.job
+            # stays for the one interactive login that needs a prompt.
+            self._jobs[n]={"id":secrets.token_hex(16),"slot":n,"method":"import","phase":"working"}
+            if not self.job:self.notice="Đang mở tệp phiên…"
         self.tasks[n]=asyncio.create_task(self.run(op,n,method,op=="login" and n not in known))
         def release(task):
             if self.tasks.get(n) is task:
                 self.tasks.pop(n,None)
+                if op=="import":
+                    self._jobs.pop(n,None)
                 if op in ("login","import"):
                     self.job=self.prompt=self.answer=None
                     if op=="login":
@@ -2555,6 +2677,7 @@ class Backend:
                     elif task.cancelled():
                         self.notice="Đã hủy nhập tệp phiên."
             if not task.cancelled():task.exception()
+            self.reserved.discard(n)
         self.tasks[n].add_done_callback(release)
         return n
 
@@ -2691,14 +2814,14 @@ class Backend:
                     try:
                         await self.authorize(c,method)
                     except (asyncio.TimeoutError,OSError):
-                        uncertain=self.job["phase"]=="working"
+                        uncertain=(self.job or {}).get("phase")=="working"
                         raise
                 authorized=True
-                self.job["phase"]="verifying"
+                self._phase(n,"verifying")
             if op=="import":
                 if not await asyncio.wait_for(c.is_user_authorized(),20):
                     raise Problem("Tệp phiên không còn hiệu lực. Hãy nhập tệp .session mới hơn.")
-                self.job["phase"]="verifying"
+                self._phase(n,"verifying")
             user=await asyncio.wait_for(c.get_me(),20)
             if not user or not user.is_self or user.deleted:
                 self.registry.state(n,"reauth")
@@ -2813,6 +2936,9 @@ class Backend:
         if self.bulk_task:
             self.bulk_task.cancel()
             await asyncio.gather(self.bulk_task, return_exceptions=True)
+        if self.import_task:
+            self.import_task.cancel()
+            await asyncio.gather(self.import_task, return_exceptions=True)
         pending=list(self.tasks.values())
         for t in pending:t.cancel()
         await asyncio.gather(*pending,return_exceptions=True)
