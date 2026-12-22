@@ -196,7 +196,7 @@ def test_forward_links_are_normalised(self):
 
 ### Task 7: Ship
 
-- [ ] Run the full suite and web/browser/layout checks; update the spec to match what was built.
-- [ ] Commit and push to GitHub.
-- [ ] Deploy the Worker with `npx.cmd wrangler@4 deploy`.
-- [ ] Download the EXE from the latest green release, verify `SHA256.txt`, install over `C:\Users\DEXTER\Downloads\DEXTER-WEB-CONTROL-FULL\DEXTER.exe`, restart with `--background`, confirm `/health`.
+- [x] Run the full suite and web/browser/layout checks; update the spec to match what was built.
+- [x] Commit and push to GitHub.
+- [x] Deploy the Worker with `npx.cmd wrangler@4 deploy`.
+- [x] Download the EXE from the latest green release, verify `SHA256.txt`, install over `C:\Users\DEXTER\Downloads\DEXTER-WEB-CONTROL-FULL\DEXTER.exe`, restart with `--background`, confirm `/health`.
