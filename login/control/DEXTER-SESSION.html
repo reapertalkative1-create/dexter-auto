@@ -66,17 +66,45 @@ summary span{margin-left:8px;font-weight:400}
 .body label{font-size:12px}
 .body label input[type=checkbox]{accent-color:var(--tone)}
 footer{color:var(--sub);font-size:11.5px;padding:4px 0 16px}
-dialog{margin:auto;width:min(430px,calc(100vw - 24px));max-height:min(92dvh,660px);color:var(--fg);background:var(--card);padding:16px;border:1px solid var(--line-strong);border-radius:3px;box-shadow:0 14px 40px rgba(0,0,0,.45)}
-dialog::backdrop{background:rgba(0,0,0,.62)}
-dialog .body{padding:10px 0 0}
+dialog{margin:auto;width:min(452px,calc(100vw - 24px));max-height:min(92dvh,680px);color:var(--fg);background:var(--card);padding:0;border:1px solid var(--line-strong);border-radius:5px;box-shadow:0 20px 56px rgba(0,0,0,.6);overflow:auto}
+dialog::backdrop{background:rgba(0,0,0,.7)}
+dialog>.bar{padding:12px 16px;margin:0;border-bottom:1px solid var(--line);gap:10px}
+dialog>.bar h2{font:500 11px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--sub)}
+dialog .body{padding:14px 16px 16px;gap:10px}
 dialog form,dialog label{display:grid;gap:7px}
-dialog input{font-size:13px}
-dialog button{min-height:32px}
-#tgClose{font-size:18px;line-height:1;padding:2px 8px;min-height:28px}
-.method{text-align:left;display:grid;gap:2px;padding:10px 11px;background:var(--base);font:inherit}
-.method small{font-weight:400;font-family:"Segoe UI",system-ui,sans-serif}
-.method b{font:600 13.5px var(--mono)}
-.method b:after{content:"›";float:right;color:var(--tone)}
+dialog label>span:first-child{font:11px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--sub)}
+dialog input,dialog select,dialog textarea{font:12.5px var(--mono);background:var(--base);border:1px solid var(--line-strong);border-radius:4px;padding:7px 9px;min-height:32px}
+dialog input:focus,dialog select:focus,dialog textarea:focus{outline:none;border-color:var(--fg);box-shadow:0 0 0 1px var(--fg)}
+dialog option{background:var(--card)}
+dialog button{min-height:32px;padding:0 13px;border-radius:4px;border:1px solid var(--line-strong);background:var(--base);font:12px var(--mono);color:var(--fg)}
+dialog button:hover:not(:disabled){background:var(--control);border-color:var(--fg);color:var(--fg)}
+dialog button:focus-visible{outline:1px solid var(--fg);outline-offset:1px}
+dialog button.primary{background:var(--fg);border-color:var(--fg);color:var(--card);font-weight:600}
+dialog button.primary:hover:not(:disabled){background:var(--fg);border-color:var(--fg);color:var(--card);opacity:.85;filter:none}
+dialog button.ghost{background:none;border-color:transparent;color:var(--sub)}
+dialog button.ghost:hover:not(:disabled){background:var(--base);border-color:transparent;color:var(--fg)}
+dialog button.danger{background:none;border-color:var(--line-strong);color:var(--error)}
+dialog button.danger:hover:not(:disabled){background:var(--tint);border-color:var(--error);color:var(--error)}
+dialog .sub{font-size:11.5px;line-height:1.55;color:var(--sub)}
+dialog input[type=checkbox]{accent-color:var(--fg);min-height:0;width:14px;height:14px;padding:0}
+dialog label.check{display:flex;align-items:center;gap:8px}
+dialog label.check>span{font:11.5px var(--mono);color:var(--fg);text-transform:none;letter-spacing:0}
+dialog .meter{background:var(--base);border:1px solid var(--line)}
+dialog .meter span{background:var(--fg)}
+dialog .pair{display:grid;gap:7px}
+dialog .pair>.bar{padding:0;border:0;margin:0}
+dialog .list{border:1px solid var(--line);border-radius:4px;overflow:hidden}
+dialog .list li{border-top:1px solid var(--line)}
+dialog .list li:first-child{border-top:0}
+dialog #proxySummary,dialog #pairHint{font-size:11.5px;color:var(--sub)}
+dialog a{color:var(--fg);text-decoration:underline;text-underline-offset:2px}
+#tgClose{font-size:15px;line-height:1;padding:0;min-height:26px;width:26px;display:grid;place-items:center}
+.method{text-align:left;display:grid;gap:3px;padding:11px 12px;background:var(--base);border:1px solid var(--line-strong);border-radius:4px;font:inherit}
+.method:hover:not(:disabled){background:var(--control);border-color:var(--fg);color:var(--fg)}
+.method small{font-weight:400;font-family:var(--mono);font-size:10.5px;letter-spacing:.02em;color:var(--sub)}
+.method b{font:600 12.5px var(--mono)}
+.method b:after{content:"›";float:right;color:var(--fg);opacity:.5}
+.method:hover b:after{opacity:1}
 canvas{display:block;max-width:100%;width:min(240px,100%);height:auto;margin:auto;border:1px solid var(--line);image-rendering:pixelated}
 #qrBox{text-align:center}
 #ask{width:min(392px,calc(100vw - 24px));padding:0;background:var(--card);border:1px solid var(--line-strong);border-radius:4px;box-shadow:0 18px 50px rgba(0,0,0,.62)}
