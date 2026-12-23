@@ -314,6 +314,22 @@ pyaes và preflight, nên không còn đúng; trần 200 vẫn giữ để khôn
 `check_bulk.py` thêm hai dòng đo: "Check 1 tài khoản (không SpamBot)" và "(có
 SpamBot)", ngưỡng **0,30 s/tài khoản**, đo trên 200 tài khoản qua đúng hàng đợi lô.
 
+Một điều cần biết khi đọc bảng: dòng "Nhập toàn bộ" phải chạy với `_ask_spambot`
+rỗng. Client giả không bao giờ trả lời `/start`, nên nếu để nguyên thì mỗi tài khoản
+ngồi hết 12 s chờ SpamBot và phép đo nhập 1.500 tệp phình lên 820 s — đo cái chờ chứ
+không đo hàng đợi. Lần đo đầy đủ 15.000 phiên (23/12/2026, i3-9100F, `--quick` 1/10
+ở cột phải):
+
+| Chỉ số | 15.000 | `--quick` 1.500 | Ngưỡng |
+|---|---|---|---|
+| Nhập toàn bộ | 250,5 s | 8,0 s | 360 s |
+| RAM đỉnh khi nhập | 321,8 MB | 87,3 MB | 700 MB |
+| `snapshot()` p95 | 5,9 ms | 1,1 ms | 15 ms |
+| Kiểm tra proxy (thật) | 106,0 s | 8,4 s | 90 s ×1,25 |
+| Kiểm tra proxy (mạng) | 56,1 s | 4,4 s | 90 s ×1,25 |
+| Check 1 tài khoản | 1,0–1,2 ms | 1,1 ms | 300 ms ×1,25 |
+
+
 ## Rủi ro
 
 - **Trần cổng Windows.** 400 kết nối đồng thời thì an toàn; 15.000 thì không. Trần cấu hình
