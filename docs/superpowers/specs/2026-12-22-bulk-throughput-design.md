@@ -224,8 +224,33 @@ Số đo ghi vào `docs/superpowers/specs/` cạnh tài liệu này, không ch�
 
 ### Kết quả đo (giai đoạn 1, Python)
 
-Máy đo: Windows, Python 3.12.10, venv test; `--quick` = 1/10 quy mô (1.500 phiên,
-1.500 proxy) nên ngưỡng cũng chia 10.
+Máy đo: Intel Core i3-9100F (4 nhân / 4 luồng), 15,9 GB RAM, Windows, Python
+3.12.10 trong venv test; ngày đo 23/12/2026. `check_bulk.py` tự nhân mỗi ngưỡng
+với biên ±25% (`MARGIN = 1.25`) để không flaky trên CI dùng chung; cột "Ngưỡng"
+dưới đây là ngưỡng gốc của spec, cột "Biên" là ngưỡng sau khi nhân.
+
+Bản đầy đủ 15.000 phiên, 15.000 proxy (`python tests/check_bulk.py`, mã thoát 0):
+
+| Chỉ số | Số đo | Ngưỡng gốc | Biên ±25% | Kết quả |
+|---|---|---|---|---|
+| Nhập toàn bộ | 241,5 s | 360,0 s | 450,0 s | đạt |
+| RAM đỉnh khi nhập | 322,8 MB | 700 MB | 875 MB | đạt |
+| `snapshot()` p95 | 6,7 ms | 15,0 ms | 18,75 ms | đạt |
+| Kiểm tra proxy (thật) | 106,3 s | 90,0 s | 112,5 s | đạt (trong biên) |
+| Kiểm tra proxy (mạng) | 57,1 s | 90,0 s | 112,5 s | đạt |
+
+Chi tiết in kèm: 15.000 tệp vào kho, 0 lỗi, 15.000 kết nối giả mở ra, tổng
+505,8 s; `snapshot()` trên 15.000 dòng có trung vị 5,54 ms; RAM đỉnh khi kiểm tra
+proxy 290 MB.
+
+**Kiểm tra proxy thật vượt ngưỡng gốc 90 s (106,3 s) nhưng nằm trong biên ±25%.**
+Phần mạng thuần (mở socket, gửi/nhận qua proxy) chỉ 57,1 s; phần dư là bắt tay
+TLS thật qua từng proxy (~5,5 ms/lượt, không thể bỏ nếu vẫn xác thực chứng chỉ) và
+chi phí Python cho 15.000 lượt. Muốn xuống dưới 90 s tuyệt đối thì phải chuyển
+phần kiểm tra proxy sang Rust (giai đoạn 2).
+
+Mức `--quick` = 1/10 quy mô (1.500 phiên, 1.500 proxy; ngưỡng chia 10) dùng khi
+phát triển và chạy trong CI (`python tests/check_bulk.py --quick`):
 
 | Chỉ số | `--quick` (1.500) | Ngưỡng 1/10 | Kết quả |
 |---|---|---|---|
@@ -235,12 +260,9 @@ Máy đo: Windows, Python 3.12.10, venv test; `--quick` = 1/10 quy mô (1.500 ph
 | Kiểm tra proxy (thật) | 8,4 s | 9,0 s | đạt |
 | Kiểm tra proxy (mạng) | 4,2 s | 9,0 s | đạt |
 
-Bản đầy đủ 15.000 phiên: xem lượt đo ghi sau bảng này khi chạy `python
-tests/check_bulk.py` trên máy phát hành.
-
 Hai thay đổi quyết định tốc độ trên: `snapshot()` chỉ dựng danh sách tài khoản cho
-ô chọn chuyển tiếp khi panel mở tab forward (p95 14,9 ms → 1,2 ms), và worker
-proxy mặc định 400 → 800 (kiểm tra proxy thật 16,5 s → 8,4 s ở mức `--quick`).
+ô chọn chuyển tiếp khi panel mở tab forward (p95 ở `--quick` 14,9 ms → 1,2 ms), và
+worker proxy mặc định 400 → 800 (kiểm tra proxy thật ở `--quick` 16,5 s → 8,4 s).
 
 ## Rủi ro
 
