@@ -35,16 +35,42 @@ HEALTH_SPAM = ("spam", "restricted", "limited", "blocked")
 # "proxy" is kept apart from "error": a proxy failure is the user's to fix in the
 # Proxy dialog, so the panel can count it and offer a button that filters to it.
 HEALTH_ALL = ("ok",) + HEALTH_DEAD + HEALTH_SPAM + ("unknown", "error", "proxy")
-PROBE_TIMEOUT = 60
+# A probe that has not answered in this many seconds is dead weight: it holds a
+# wave slot that fifty other accounts could have used. Twenty seconds is several
+# times a normal connect+get_me, even through a slow proxy.
+PROBE_TIMEOUT = 25
 PROBE_ATTEMPTS = 2
+
+
+def wave_sizes(total, width):
+    """Split a run into waves rounded up to the ceiling.
+
+    The first wave runs at the full width so the machine starts busy, and what
+    is left is split evenly: 130 accounts at 50 gives 50/40/40, not 50/50/30
+    (a short tail wave that leaves most of the machine idle) and not 44/43/43
+    (a first wave that never uses the width that was measured).
+    """
+    width = max(1, int(width))
+    total = max(0, int(total))
+    if not total:
+        return []
+    waves = -(-total // width)
+    if waves == 1:
+        return [total]
+    rest = total - width
+    base, extra = divmod(rest, waves - 1)
+    return [width] + [base + (1 if i < extra else 0) for i in range(waves - 1)]
 # Verdicts are collected and written this many at a time. One commit per
 # account made a ticked batch wait for the disk instead of for Telegram.
 HEALTH_BATCH = 200
-SPAMBOT_WORKERS = 20     # concurrent @SpamBot asks; each one is a separate account
 SPAMBOT = "SpamBot"
-SPAMBOT_WAIT = 25
+# How many asks may be in flight is `workers.spambot`, not a constant, so a
+# measured speed-up can be tuned in app.cfg without a rebuild.
+SPAMBOT_TIMEOUT = 15     # seconds for one Telegram call (/start, get_entity)
+SPAMBOT_WAIT = 12        # seconds to wait for @SpamBot's reply
+SPAMBOT_POLL = 0.2       # seconds between two reads of the bot chat
+SPAMBOT_READ = 6         # recent messages read on each poll
 SPAMBOT_CLEAN = ("good news", "no limits", "free as a bird", "no restrictions")
-SPAMBOT_PAUSE = 1  # small gap after each ask; concurrency does the spacing now
 # Forward: one account shares one channel post into a list of groups it already
 # belongs to. The gap is random so a run does not look like a metronome, and it
 # is long enough that Telegram sees a person, not a broadcast: 20 groups is
@@ -84,8 +110,11 @@ WORKER_KEYS = ("proxy", "health", "bulk", "spambot", "import")
 # 71 accounts that finish in 48 s at 10 took 4m24 with 38 timeouts: the single
 # event loop and the proxy egress collapse long before the 60 mark. Keep the
 # default at the measured stable width; raise it only after measuring.
-WORKER_DEFAULTS = {"proxy": 800, "health": 10, "bulk": 200, "spambot": 40, "import": 50}
-WORKER_LIMITS = {"proxy": 800, "health": 200, "bulk": 500, "spambot": 100, "import": 200}
+# Measured with cryptg in place (AES in C instead of pure Python): 50 accounts
+# finish in 8 s with the timeout at 25 s, so fifty is now the shipped default.
+# The @SpamBot ask runs at the same width: the wait is the bot's reply, not CPU.
+WORKER_DEFAULTS = {"proxy": 800, "health": 50, "bulk": 200, "spambot": 50, "import": 50}
+WORKER_LIMITS = {"proxy": 800, "health": 200, "bulk": 500, "spambot": 200, "import": 200}
 
 class Registry:
     def __init__(self, folder):
@@ -1153,7 +1182,6 @@ class Backend:
         self.import_results={}
         self.import_next=0
         self.bulk_task=None
-        self.spambot_lock=asyncio.Semaphore(SPAMBOT_WORKERS)
         self.proxy_task=None
         self.proxy_job=None
         self.forward=None
@@ -1164,6 +1192,9 @@ class Backend:
         self.forward_reason=""
         self.config=read_config(folder/"app.cfg")
         self.workers=resolve_workers(read_workers(folder/"app.cfg"))
+        # How many @SpamBot asks may be in flight follows the measured worker
+        # count, so a rebuild is not needed to raise it after measuring.
+        self.spambot_lock=asyncio.Semaphore(max(1, self.worker("spambot")))
         self.private={}
         self.db=self.registry.db
         with self.db:
@@ -1545,6 +1576,22 @@ class Backend:
                        "hãy nhập và kiểm tra proxy.txt khác.")
         return None
 
+    def proxy_for_check(self, n):
+        """The proxy an account is already bound to, for a health check.
+
+        A check must not pay the preflight: opening a socket to Telegram first
+        cost ~1.1 s per account (up to 8.8 s on a slow proxy) and it was paid
+        again on every run. The account was bound to a working proxy when it was
+        imported or logged in, so the check dials that proxy directly and lets
+        the real connection report a dead one.
+
+        Returns the Telethon proxy dict, or None for the home network.
+        """
+        if self.proxy_mode() == "direct" or not self.registry.proxy_count():
+            return None
+        row = self.proxy_pick(n)
+        return proxy_tuple(row) if row else None
+
     def proxy_assign(self, data):
         """Bind proxies to accounts: explicit slot|proxy list or auto round-robin."""
         if data.get("clear") is True:
@@ -1711,13 +1758,20 @@ class Backend:
         """One probe: read the account, then ask @SpamBot about it.
 
         @SpamBot is the only reliable source for a silent spam block: a limited
-        account often carries no public flag at all. Asking it costs exactly one
-        message per account, so it runs on few workers with a pause between them.
+        account often carries no public flag at all.
+
+        The proxy is the one the account is already bound to, dialled directly
+        instead of preflighted: opening a second socket to Telegram first cost
+        about a second per account, which at fifty accounts is a whole wave.
+
+        Updates are never requested: a probe only reads and sends one /start, so
+        a tens-of-thousands run does not keep update state for every account.
         """
         scratch = Path(tempfile.mkdtemp(prefix="dexter-probe-"))
         copy = scratch / "probe.session"
         c = None
         owned = reuse is None
+        proxy = None
         verdict, note, until = "error", "", 0
         try:
             if not owned:
@@ -1727,16 +1781,26 @@ class Backend:
             else:
                 copy.write_bytes(path.read_bytes())
                 await asyncio.to_thread(downgrade_session, copy)
-                options = dict(connection_retries=2, request_retries=1, flood_sleep_threshold=0,
-                               raise_last_call_error=True, device_model="DEXTER Backend")
+                options = dict(connection_retries=1, request_retries=1, flood_sleep_threshold=0,
+                               raise_last_call_error=True, device_model="DEXTER Backend",
+                               receive_updates=False)
                 try:
-                    proxy = await self.proxy_for_run(n)
+                    proxy = self.proxy_for_check(n)
                     if proxy:
                         options["proxy"] = proxy
                     c = self.factory(str(copy), *creds, **options)
                 except ValueError as exc:
                     return "error", _probe_text(exc), 0
-                await asyncio.wait_for(c.connect(), PROBE_TIMEOUT)
+                try:
+                    await asyncio.wait_for(c.connect(), PROBE_TIMEOUT)
+                except OSError:
+                    if proxy:
+                        # The account keeps the binding: the pool dialog is where
+                        # a dead proxy is replaced, not here.
+                        row = self.proxy_pick(n)
+                        label = proxy_label(row) if row else "proxy"
+                        return "proxy", f"Proxy {label} không kết nối được.", 0
+                    raise
             if not await asyncio.wait_for(c.is_user_authorized(), PROBE_TIMEOUT):
                 verdict, note = "revoked", "Phiên đã bị thu hồi."
             else:
@@ -1788,36 +1852,46 @@ class Backend:
         """Send one /start to @SpamBot and read its reply.
 
         The bot is the only reliable source for a silent spam block: a limited
-        account usually carries no public flag at all. This sends a message from
-        the account, so it is serialised and spaced out.
+        account usually carries no public flag at all.
+
+        The reply is read by polling the bot chat instead of opening a
+        `conversation`: a conversation needs a client that receives updates, and
+        a probe switches updates off so tens of thousands of checks do not keep
+        update state. Polling also lets the live client of a running account be
+        reused for the check, which saves a whole second connection per account.
         """
         try:
-            bot = await asyncio.wait_for(c.get_entity(SPAMBOT), 20)
+            bot = await asyncio.wait_for(c.get_entity(SPAMBOT), SPAMBOT_TIMEOUT)
+        except errors.FloodWaitError as exc:
+            return "limited", f"FloodWait {int(exc.seconds)}s", exc.seconds
         except Exception:
             # Not cached in this session yet: resolve the bot once, then read it.
-            await asyncio.wait_for(c(functions.contacts.ResolveUsernameRequest(SPAMBOT)), 20)
-            bot = await asyncio.wait_for(c.get_entity(SPAMBOT), 20)
+            await asyncio.wait_for(
+                c(functions.contacts.ResolveUsernameRequest(SPAMBOT)), SPAMBOT_TIMEOUT)
+            bot = await asyncio.wait_for(c.get_entity(SPAMBOT), SPAMBOT_TIMEOUT)
         async with self.spambot_lock:
             try:
-                async with c.conversation(bot, timeout=SPAMBOT_WAIT) as talk:
-                    await asyncio.wait_for(talk.send_message("/start"), 20)
-                    for _ in range(4):
-                        message = await talk.get_response()
-                        if message is None:
-                            break
-                        text = (message.raw_text or "").strip()
-                        if len(text) < 12 or text.lower().startswith("i'm a bot"):
-                            continue
-                        await asyncio.sleep(SPAMBOT_PAUSE)
-                        return _read_spambot(text)
+                sent = await asyncio.wait_for(c.send_message(bot, "/start"), SPAMBOT_TIMEOUT)
             except errors.FloodWaitError as exc:
                 return "limited", f"FloodWait {int(exc.seconds)}s", exc.seconds
-            finally:
-                # One ask per account; the accounts themselves run in parallel, so
-                # the old eight-second sleep after every reply only made a batch
-                # crawl without protecting Telegram.
-                pass
-        return "error", "@SpamBot không trả lời.", 0
+        since = getattr(sent, "id", 0) or 0
+        deadline = time.monotonic() + SPAMBOT_WAIT
+        while True:
+            try:
+                messages = await asyncio.wait_for(
+                    c.get_messages(bot, limit=SPAMBOT_READ, min_id=since), SPAMBOT_TIMEOUT)
+            except errors.FloodWaitError as exc:
+                return "limited", f"FloodWait {int(exc.seconds)}s", exc.seconds
+            found = None
+            for message in reversed(list(messages or [])):
+                text = (getattr(message, "raw_text", "") or "").strip()
+                if len(text) >= 12 and not text.lower().startswith("i'm a bot"):
+                    found = text
+            if found:
+                return _read_spambot(found)
+            if time.monotonic() >= deadline:
+                return "error", "@SpamBot không trả lời.", 0
+            await asyncio.sleep(SPAMBOT_POLL)
 
     def select_slots(self, data):
         """Every slot matching the current search and filter, across all pages.
@@ -1864,6 +1938,39 @@ class Backend:
                        else f"Đang chạy hàng loạt cho {len(targets)} tài khoản.")
         return len(targets)
 
+    async def _bulk_wave(self, slots, pending, save):
+        """Check one wave of accounts: all of them in flight at once.
+
+        The wave is written in a single transaction as soon as it finishes, so
+        the next wave starts with the disk already quiet and a stopped run
+        keeps every verdict it reached.
+        """
+        live = [n for n in slots if n not in self.tasks]
+        if not live:
+            return
+        async def one(n):
+            if self.bulk:
+                self.bulk["active"] = self.bulk.get("active", 0) + 1
+            try:
+                # A running account already holds a connected client: probing it
+                # through a second connection doubles the cost of the check.
+                c = self.clients.get(n)
+                if c is not None and c.is_connected():
+                    await self.probe(n, pending, client=c)
+                else:
+                    await self.probe(n, pending)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                # One bad account must never stop the rest of the wave.
+                pass
+            finally:
+                if self.bulk:
+                    self.bulk["active"] = max(0, self.bulk.get("active", 0) - 1)
+                    self.bulk["done"] += 1
+        await asyncio.gather(*(one(n) for n in live))
+        save()
+
     async def _bulk_run(self, op, slots):
         queue = deque(slots)
         pending = []
@@ -1885,11 +1992,6 @@ class Backend:
                 if self.bulk:
                     self.bulk["active"] = self.bulk.get("active", 0) + 1
                 try:
-                    if op == "health":
-                        await self.probe(n, pending)
-                        if len(pending) >= HEALTH_BATCH:
-                            save()
-                        continue
                     self.start("check" if op == "connect" else op, n)
                     task = self.tasks.get(n)
                     if task:
@@ -1908,7 +2010,17 @@ class Backend:
                         self.bulk["done"] += 1
         width = self.worker("health") if op == "health" else self.worker("bulk")
         try:
-            await asyncio.gather(*(worker() for _ in range(max(1, width))))
+            if op == "health":
+                # Waves, not a queue: the panel's request is that a pressed check
+                # runs a full width of accounts together, then the next width.
+                waiting = list(slots)
+                for size in wave_sizes(len(waiting), width):
+                    if not (self.bulk and self.bulk["running"]):
+                        break
+                    wave, waiting = waiting[:size], waiting[size:]
+                    await self._bulk_wave(wave, pending, save)
+            else:
+                await asyncio.gather(*(worker() for _ in range(max(1, width))))
         finally:
             # Verdicts already reached are kept, even when the run is stopped.
             with suppress(Exception):

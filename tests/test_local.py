@@ -38,25 +38,26 @@ class Fake:
     async def disconnect(self): self.connected=False
     def is_connected(self):return self.connected
     async def get_entity(self,name):return name
-    def conversation(self,bot,timeout=25):
-        owner=self
-        class Talk:
-            async def __aenter__(self):
-                Fake.active+=1
-                Fake.peak=max(Fake.peak,Fake.active)
-                return self
-            async def __aexit__(self,*exc):
-                Fake.active-=1
-                return False
-            async def send_message(self,what):
-                assert what=="/start"
-                owner.sent=what
-                return SimpleNamespace(id=1)
-            async def get_response(self):
-                if Fake.spambot_delay:
-                    await asyncio.sleep(Fake.spambot_delay)
-                return SimpleNamespace(raw_text=Fake.spambot_reply)
-        return Talk()
+    async def send_message(self,entity,message,**kw):
+        # The backend asks @SpamBot by sending /start and then polling the chat:
+        # that also works with a client that receives no updates. The account is
+        # "in the ask" from the send until its reply is read, which is the overlap
+        # a serial batch would never show.
+        assert message=="/start"
+        self.sent=message
+        Fake.active+=1
+        Fake.peak=max(Fake.peak,Fake.active)
+        if Fake.spambot_delay:
+            await asyncio.sleep(Fake.spambot_delay)
+        self.reply=SimpleNamespace(id=2,raw_text=Fake.spambot_reply)
+        return SimpleNamespace(id=1)
+    async def get_messages(self,entity,limit=6,min_id=0):
+        try:
+            reply=getattr(self,"reply",None)
+            if reply is None:return []
+            self.reply=None
+            return [reply]
+        finally:Fake.active=max(0,Fake.active-1)
     async def is_user_authorized(self):
         # A real .session file is already signed in; the fake marks it with b"authorized".
         data=self.path.read_bytes()

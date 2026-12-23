@@ -19,6 +19,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 # Windows CI pipes stdout as cp1252; the table is Vietnamese, so say UTF-8.
 for _stream in (sys.stdout, sys.stderr):
@@ -42,8 +43,17 @@ FULL = 15000
 BUDGET_IMPORT = 360.0      # seconds for 15.000 files, one turn
 BUDGET_RSS = 700 * 1024 * 1024
 BUDGET_PROXY = 90.0        # seconds for 15.000 proxies
+# One check at fifty wide: connect, read the account, one /start to @SpamBot and
+# read the answer. Measured on loopback through the shipped wave queue, so the
+# budget bounds the queue itself, not Telegram's latency. 0,30 s per account is
+# what the measured run reached; anything slower is a regression worth failing on.
+BUDGET_HEALTH = 0.30       # seconds per health check
 BUDGET_P95 = 0.015         # seconds per snapshot() at 15.000 rows
 SNAPSHOT_SAMPLES = 200
+# A health sweep is measured on a sample of the shelf, not on all 15.000: the
+# wave queue is linear in accounts, and the sample keeps a full run inside CI's
+# timeout while still covering several waves at the shipped width.
+HEALTH_SAMPLE = 200
 
 
 class FakeClient:
@@ -56,6 +66,10 @@ class FakeClient:
     """
 
     opened = 0
+    # A truthy answer makes the checks ask @SpamBot too, which is the cost a real
+    # health check pays on top of connecting. Left empty by default so the import
+    # budget keeps measuring the import.
+    reply = None
 
     def __init__(self, path, *creds, **opts):
         self.connected = False
@@ -77,6 +91,24 @@ class FakeClient:
         from types import SimpleNamespace
         return SimpleNamespace(first_name="Kho", last_name="Hang", is_self=True,
                                deleted=False, username="kho", scam=False, restricted=False)
+
+    async def get_entity(self, name):
+        return name
+
+    async def send_message(self, entity, message, **kw):
+        # The poll only answers when a reply is configured, otherwise the fake
+        # behaves like the pre-SpamBot harness and the import stays untouched.
+        self.sent = message
+        return SimpleNamespace(id=1)
+
+    async def get_messages(self, entity, limit=6, min_id=0):
+        if not FakeClient.reply:
+            return []
+        return [SimpleNamespace(id=2, raw_text=FakeClient.reply)]
+
+
+SPAMBOT_CLEAN = ("Good news, no limits are currently applied to your account. "
+                 "You're free as a bird!")
 
 
 def rss():
@@ -125,6 +157,52 @@ def measure_import(count, folder, threshold_pause=0.0005):
         "total": done["total"],
         "opened": FakeClient.opened,
     }
+
+
+def measure_health(count, folder, spambot):
+    """A health sweep through the shipped wave queue, in seconds per account.
+
+    Two shapes are measured: the connect+read cost alone (`spambot=False`) and
+    the same sweep with the @SpamBot ask (`spambot=True`), which is what a real
+    check pays. Waves run at the shipped width, so the rate is the wall the panel
+    sees rather than an average that hides a slow tail.
+    """
+    sample = min(count, HEALTH_SAMPLE)
+    backend.atomic(folder / "app.cfg", f"12345 {KEY}".encode("ascii"))
+    app = backend.Backend(folder)
+    app.factory = FakeClient
+    FakeClient.reply = SPAMBOT_CLEAN if spambot else None
+    if not spambot:
+        # Nothing is asked: this line is the connect and read cost alone.
+        async def no_ask(c, user):
+            return "ok", "", 0
+        app._ask_spambot = no_ask
+    poll, backend.SPAMBOT_POLL = backend.SPAMBOT_POLL, 0.01
+
+    async def run():
+        slots = [row["slot"] for row in app.registry.rows()][:sample]
+        if not slots:
+            raise SystemExit("không có tài khoản nào để kiểm tra sức khoẻ.")
+        started = time.monotonic()
+        app.bulk_start({"op": "health", "slots": slots})
+        peak = rss()
+        while True:
+            job = app.bulk
+            peak = max(peak, rss())
+            if job and not job["running"]:
+                break
+            await asyncio.sleep(0.01)
+        return time.monotonic() - started, peak, job
+
+    try:
+        elapsed, peak, job = asyncio.run(run())
+    finally:
+        backend.SPAMBOT_POLL = poll
+        FakeClient.reply = None
+    asyncio.run(app.close())
+    total = len(job["slots"]) if job else 0
+    return {"elapsed": elapsed, "peak": peak, "total": total,
+            "rate": elapsed / max(1, total)}
 
 
 def measure_snapshot(count, folder):
@@ -237,6 +315,17 @@ def main(argv=None):
                            BUDGET_PROXY * count / FULL, "s"))
         rows.append(budget("Kiểm tra proxy (mạng)", prox["plain"],
                            BUDGET_PROXY * count / FULL, "s"))
+        with tempfile.TemporaryDirectory(prefix="dexter-health-") as temp:
+            shelf = Path(temp) / "telegram"
+            shelf.mkdir(parents=True)
+            made = min(count, HEALTH_SAMPLE)
+            bulk_harness.make_sessions(shelf, made)
+            health = measure_health(made, shelf, spambot=False)
+            health_bot = measure_health(made, shelf, spambot=True)
+        rows.append(budget("Check 1 tài khoản (không SpamBot)",
+                           health["rate"] * 1000, BUDGET_HEALTH * 1000, "ms"))
+        rows.append(budget("Check 1 tài khoản (có SpamBot)",
+                           health_bot["rate"] * 1000, BUDGET_HEALTH * 1000, "ms"))
 
     width = max(len(r["name"]) for r in rows) + 1
     print("=" * (width + 30))

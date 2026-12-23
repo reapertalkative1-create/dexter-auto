@@ -51,21 +51,12 @@ class Fake:
     async def get_entity(self, name):
         return name
 
-    def conversation(self, bot, timeout=25):
-        class Talk:
-            async def __aenter__(self):
-                return self
+    async def send_message(self, entity, message, **kw):
+        self.sent = message
+        return SimpleNamespace(id=1)
 
-            async def __aexit__(self, *exc):
-                return False
-
-            async def send_message(self, what):
-                return SimpleNamespace(id=1)
-
-            async def get_response(self):
-                return SimpleNamespace(raw_text=Fake.reply)
-
-        return Talk()
+    async def get_messages(self, entity, limit=6, min_id=0):
+        return [SimpleNamespace(id=2, raw_text=Fake.reply)]
 
 
 class ImportRetry(unittest.IsolatedAsyncioTestCase):

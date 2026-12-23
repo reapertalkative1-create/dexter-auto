@@ -506,3 +506,84 @@ git push origin main
 - [ ] **Step 5: Xác nhận workflow**
 
 Kiểm tra qua GitHub REST API (dùng `User-Agent`, `gh` không có trên máy) rằng workflow cho commit vừa push kết thúc `success`, gồm cả job Build DEXTER Windows EXE.
+
+---
+
+### Task 10: Tăng tốc check spam lần hai — cryptg, lô 50, bỏ preflight proxy
+
+**Files:**
+- Modify: `login/requirements.txt` (thêm `cryptg`), `scripts/build_windows.py` (`--collect-all cryptg`)
+- Modify: `login/control/backend.py` (`wave_sizes`, `_bulk_wave`, `_bulk_run`, `probe`, `_probe_once`,
+  `_ask_spambot`, `proxy_for_check`, `WORKER_DEFAULTS`, `WORKER_LIMITS`, hằng số SpamBot, `spambot_lock`)
+- Modify: `tests/test_workers.py`, `tests/test_health_batch.py`, `tests/test_local.py`,
+  `tests/test_import_close.py`, `tests/test_import_retry.py`, `tests/check_bulk.py`
+- Modify: `docs/superpowers/specs/2026-12-22-bulk-throughput-design.md` (mục 9)
+
+**Nguyên nhân đo được:** profile 20 slot ở width 50 cho thấy `telethon/crypto/aes.py:237(decrypt)`
+chạy 783.915 lần (40,3 s tottime / 54,7 s cumtime) vì thiếu `cryptg`; cộng thêm `proxy_for_run`
+kiểm tra proxy trước (~1,1 s/tài khoản) và `conversation` cần client nhận update.
+
+- [ ] **Step 1: AES bằng C**
+
+Thêm `cryptg==0.6.1; sys_platform == "win32"` vào `login/requirements.txt` ngay sau Telethon, và
+`--collect-all","cryptg` vào danh sách `--collect-all` trong `scripts/build_windows.py`. Thiếu bước
+thứ hai thì EXE đóng băng vẫn âm thầm rơi về pyaes.
+
+Run: `python -c "import cryptg, telethon.crypto.aes as a; print(a.aes)"`
+Expected: in ra module AES của cryptg, không phải pyaes.
+
+- [ ] **Step 2: Hình dạng lô**
+
+Thêm `wave_sizes(total, width)` (hàm thuần, trả `[]` khi `total` bằng 0): lô đầu đầy `width`,
+phần còn lại chia đều. `_bulk_run` nhánh `health` gọi `_bulk_wave` cho từng lô; `_bulk_wave`
+`gather` cả lô, `save()` một lần cuối lô, dùng `self.clients[n]` nếu đang connected.
+
+Run: `python -c "import sys; sys.path.insert(0,'login/control'); import backend; print(backend.wave_sizes(130,50))"`
+Expected: `[50, 40, 40]`.
+
+- [ ] **Step 3: Bỏ preflight proxy và đổi cách hỏi @SpamBot**
+
+`proxy_for_check(n)` dùng thẳng proxy đã gán qua `proxy_pick`/`proxy_tuple`; `_probe_once` bắt
+`OSError` khi connect để trả verdict `proxy`. `_ask_spambot` gửi `/start` rồi poll
+`get_messages(min_id=...)` mỗi `SPAMBOT_POLL` tới `SPAMBOT_WAIT`, giữ nhánh `FloodWaitError`.
+`_probe_once` thêm `receive_updates=False`, `connection_retries=1`. `PROBE_TIMEOUT` 60 → 25.
+`spambot_lock` khởi tạo **sau** `self.workers` bằng `Semaphore(self.worker("spambot"))`.
+
+- [ ] **Step 4: Mặc định worker**
+
+`WORKER_DEFAULTS["health"] = 50`, `"spambot" = 50`; `WORKER_LIMITS["spambot"] = 200`. Giá trị vượt
+trần vẫn rơi về mặc định như cũ (đây là test `test_garbage_worker_values_fall_back`).
+
+- [ ] **Step 5: Test**
+
+Thêm vào `test_health_batch.py`: `test_waves_are_split_with_a_full_first_wave`,
+`test_each_wave_is_written_before_the_next_starts`, `test_a_running_client_is_reused_for_the_probe`.
+Fake trong `test_local.py`, `test_import_close.py`, `test_import_retry.py`, `check_bulk.py` đổi
+`conversation` → `send_message`/`get_messages`/`get_entity`.
+
+Run: `python -m unittest discover -s tests -t tests`
+Expected: xanh toàn bộ (107 test).
+
+- [ ] **Step 6: Ngưỡng trong check_bulk.py**
+
+Thêm `BUDGET_HEALTH = 0.30` (giây/tài khoản), `HEALTH_SAMPLE = 200`, hàm `measure_health(count, folder, spambot)`
+và hai dòng "Check 1 tài khoản (không SpamBot)" / "(có SpamBot)" trong bảng.
+
+Run: `python tests/check_bulk.py --quick`
+Expected: mọi dòng đạt, hai dòng check ≤ 0,30 s.
+
+- [ ] **Step 7: Đo đầy đủ và ghi số**
+
+Run: `python tests/check_bulk.py`
+Expected: mọi dòng đạt; chép bảng vào mục 9 của spec kèm ngày và cấu hình máy.
+
+- [ ] **Step 8: Commit, push, cài EXE**
+
+```bash
+git add login/requirements.txt scripts/build_windows.py login/control/backend.py tests docs
+git commit -m "check spam in fifty-wide waves with AES in C and no proxy preflight"
+git push origin main
+```
+
+Sau khi `Build DEXTER Windows EXE` xanh: tải `DEXTER.exe` từ `desktop-latest`, so SHA-256, thay bản
+trong `Downloads\DEXTER-WEB-CONTROL-FULL`, khởi động lại, kiểm `/health` và panel.

@@ -1,4 +1,8 @@
 Telethon==1.42.0
+# AES in C. Without it Telethon falls back to pure-Python pyaes, which spent
+# 40 s of CPU decrypting the MTProto stream in a profile of twenty sessions:
+# the health queue was waiting for the CPU, not for Telegram.
+cryptg==0.6.1; sys_platform == "win32"
 python-socks[asyncio]==2.7.1
 qrcode==8.2
 psutil==6.1.1

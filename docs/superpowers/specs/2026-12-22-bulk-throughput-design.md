@@ -113,10 +113,10 @@ Trong `login/control/backend.py`:
 | Chỗ | Hiện tại | Sau |
 |---|---|---|
 | `IMPORT_LIMIT` | 1.000 | 15.000 (mỗi request vẫn 200 tệp như cũ) |
-| `PROXY_WORKERS` | 8 | `proxy_workers`, mặc định 400 |
-| `HEALTH_WORKERS` | 20 | `health_workers`, mặc định 60 → **10** sau đo thực tế (xem cuối mục) |
-| `BULK_WORKERS` | 4 (cứng) | `bulk_workers`, mặc định 200 |
-| `SPAMBOT_WORKERS` | 20 | `spambot_workers`, mặc định 40 |
+| `PROXY_WORKERS` | 8 | `workers.proxy`, mặc định 800 |
+| `HEALTH_WORKERS` | 20 | `workers.health`, mặc định 60 → 10 → **50** (xem mục 9) |
+| `BULK_WORKERS` | 4 (cứng) | `workers.bulk`, mặc định 200 |
+| `SPAMBOT_WORKERS` | 20 | `workers.spambot`, mặc định 40 → **50** (xem mục 9) |
 
 Bốn giá trị đọc từ `app.cfg` toàn cục (`folder/"app.cfg"`), **không** đổi `app.cfg` của
 từng tài khoản. Định dạng hiện tại là đúng hai trường cách nhau bởi khoảng trắng (API ID,
@@ -283,6 +283,36 @@ Vì vậy mặc định `health` là **10** (trần cứng vẫn 200; ai muốn 
 probe đang chạy) và `started` (mốc bắt đầu) để panel hiện
 `check spam · done/total · active đang chạy · m:ss` cập nhật mỗi giây thay vì đứng im ở
 `0/71`.
+
+### 9. Tăng tốc lần hai (23/12/2026): cryptg, lô 50, bỏ preflight proxy
+
+Đo một probe tuần tự trên bản sao cơ sở dữ liệu cho thấy thời gian đi đâu: tổng
+5,6–6,3 s, nhưng CPU chỉ 0,03–0,11 s. Profile 20 slot ở width 50 chỉ ra thủ phạm:
+`telethon/crypto/aes.py:237(decrypt)` chạy 783.915 lần, 40,3 s tottime / 54,7 s
+cumtime, và `pyaes/aes.py` gọi `copy.copy` 10,27 triệu lần — Telethon 1.42 dùng
+pyaes thuần Python vì máy build không có `cryptg`. Hàng đợi check đang chờ CPU,
+không chờ Telegram.
+
+Bốn thay đổi, tất cả đều đo lại được bằng `tests/check_bulk.py`:
+
+| Thay đổi | Trước | Sau |
+|---|---|---|
+| AES | pyaes thuần Python (thiếu `cryptg`) | `cryptg==0.6.1` trong `login/requirements.txt`, `--collect-all cryptg` trong `build_windows.py` |
+| Hình dạng hàng đợi | hàng đợi cuốn chiếu, mỗi worker tự lấy slot | **lô**: `wave_sizes(total, width)` chia 130 thành 50/40/40; cả lô chạy đồng loạt, ghi một transaction cuối lô rồi mới sang lô kế |
+| Proxy | `proxy_for_run` mở socket kiểm tra proxy trước (~1,1 s/tài khoản, tới 8,8 s proxy chậm) | `proxy_for_check` dùng thẳng proxy đã gán; lỗi kết nối thì verdict `proxy`, không dò proxy khác |
+| @SpamBot | `conversation` (cần client nhận update) + pause 1 s trong lock | `send_message("/start")` rồi poll `get_messages(min_id=...)` mỗi 0,2 s tới 12 s; dùng lại được client đang chạy |
+| Timeout probe | 60 s | 25 s |
+| `workers.health` / `workers.spambot` | 10 / 40 | **50 / 50** (trần 200 / 200) |
+| `receive_updates` khi probe | bật | **tắt** |
+
+Đo lại với `cryptg` (máy i3-9100F như mục đo cũ): 50 tài khoản giả không preflight
+**8,0 s** (CPU 1,09 s), có preflight 12,02 s; 10 tài khoản thật qua proxy thật 6,03 s.
+Nhờ vậy hai lý do của mục trên — pyaes ngốn CPU và preflight proxy — không còn, và
+lô 50 mới an toàn. Ghi chú cũ "`health=60` làm 38/71 timeout" được đo khi vẫn còn
+pyaes và preflight, nên không còn đúng; trần 200 vẫn giữ để không ai tự bắn chân.
+
+`check_bulk.py` thêm hai dòng đo: "Check 1 tài khoản (không SpamBot)" và "(có
+SpamBot)", ngưỡng **0,30 s/tài khoản**, đo trên 200 tài khoản qua đúng hàng đợi lô.
 
 ## Rủi ro
 
