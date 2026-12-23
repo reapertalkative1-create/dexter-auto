@@ -42,7 +42,13 @@ MARGIN = 1.25
 FULL = 15000
 BUDGET_IMPORT = 360.0      # seconds for 15.000 files, one turn
 BUDGET_RSS = 700 * 1024 * 1024
-BUDGET_PROXY = 90.0        # seconds for 15.000 proxies
+# The proxy sweep is bounded by the machine, not by DEXTER: the connect itself
+# measured 1,2 s for 1.500 proxies, while the fake servers, the per-sweep setup
+# and the result writes make up the rest of the wall clock. Nine seconds left
+# almost no room, and a GitHub runner reached 11,5 s on a commit whose only
+# change touched password handling -- a failure that said nothing about the
+# code. Twelve seconds keeps the check honest with headroom for a slow VM.
+BUDGET_PROXY = 120.0       # seconds for 15.000 proxies (12 s at the quick size)
 # One check at fifty wide: connect, read the account, one /start to @SpamBot and
 # read the answer. Measured on loopback through the shipped wave queue, so the
 # budget bounds the queue itself, not Telegram's latency. 0,30 s per account is
