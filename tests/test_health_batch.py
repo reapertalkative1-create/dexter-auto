@@ -89,6 +89,39 @@ class HealthBatch(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.b.registry.health_summary()["missing"], COUNT)
         self.assertEqual({row["state"] for row in self.b.registry.rows()}, {"reauth"})
 
+    async def test_progress_shows_the_probes_in_flight_and_a_clock(self):
+        self.b.workers["health"] = 3
+        gate = asyncio.Event()
+        started = asyncio.Event()
+        original = self.b.probe
+        seen = {"started": 0}
+        async def probe(n, sink=None):
+            seen["started"] += 1
+            if seen["started"] >= 3:
+                started.set()
+            await gate.wait()
+            return await original(n, sink)
+        self.b.probe = probe
+
+        self.b.bulk_start({"op": "health", "slots": list(range(1, COUNT + 1))})
+        await asyncio.wait_for(started.wait(), 2)
+        running = self.b.bulk_status()
+        self.assertTrue(running["running"])
+        self.assertEqual(running["active"], 3)
+        self.assertEqual(running["done"], 0)
+        self.assertEqual(running["total"], COUNT)
+        self.assertGreater(running["started"], 0)
+
+        gate.set()
+        for _ in range(600):
+            if self.b.bulk and not self.b.bulk["running"]:
+                break
+            await asyncio.sleep(.005)
+        finished = self.b.bulk_status()
+        self.assertFalse(finished["running"])
+        self.assertEqual(finished["active"], 0)
+        self.assertEqual(finished["done"], COUNT)
+
 
 if __name__ == "__main__":
     unittest.main()

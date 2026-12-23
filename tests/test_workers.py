@@ -43,7 +43,7 @@ class Workers(unittest.TestCase):
         self.put(f"12345 {KEY} workers.proxy=abc workers.bulk=0"
                  " workers.health=99999 workers.spambot=-4")
         self.assertEqual(resolve_workers(read_workers(self.path)),
-                         {"proxy": 800, "health": 60, "bulk": 200, "spambot": 40, "import": 50})
+                         {"proxy": 800, "health": 10, "bulk": 200, "spambot": 40, "import": 50})
 
     def test_unknown_worker_key_is_ignored(self):
         self.put(f"12345 {KEY} workers.nope=9 workers.import=7")
@@ -65,6 +65,10 @@ class Workers(unittest.TestCase):
         self.assertEqual(resolve_workers({"proxy": 5000})["proxy"], 800)
         self.assertEqual(resolve_workers({"proxy": 800})["proxy"], 800)
         self.assertEqual(resolve_workers({"import": 200})["import"], 200)
+        # Real Telethon probes collapse above ~10 through proxies; keep the
+        # stable default and still let an explicit token raise it.
+        self.assertEqual(resolve_workers({})["health"], 10)
+        self.assertEqual(resolve_workers({"health": 40})["health"], 40)
 
     def test_a_broken_file_never_raises(self):
         backend.atomic(self.path, b"\x00\x01 not a config")

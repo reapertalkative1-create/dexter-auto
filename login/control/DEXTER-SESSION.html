@@ -524,7 +524,18 @@ function displayLogin(job){
  }else{show("waiting");$("message").textContent="Đang chờ Telegram xác nhận…"}
  $("cancel").disabled=["working","verifying"].includes(job.phase);
 }
-function timer(){if(qrEnd)$("qrTime").textContent="Còn "+Math.max(0,Math.ceil(qrEnd-Date.now()/1000))+" giây"}
+function timer(){if(qrEnd)$("qrTime").textContent="Còn "+Math.max(0,Math.ceil(qrEnd-Date.now()/1000))+" giây";drawBulkProgress()}
+function drawBulkProgress(){
+ const b=data?.bulk;
+ if(!b){$("bulkProgress").textContent="";return}
+ const label=b.op==="health"?"check spam":b.op;
+ if(!b.running){$("bulkProgress").textContent=`${label} xong · ${b.total} tài khoản`;return}
+ // The clock ticks every second and the in-flight count moves as workers pick
+ // accounts, so a batch stuck behind one slow Telegram connect still looks alive.
+ const secs=Math.max(0,Math.floor(Date.now()/1000-(b.started||Math.floor(Date.now()/1000))));
+ const elapsed=Math.floor(secs/60)+":"+String(secs%60).padStart(2,"0");
+ $("bulkProgress").textContent=`${label} · ${b.done}/${b.total} · ${b.active||0} đang chạy · ${elapsed}`;
+}
 function confirmAction(text){
  return new Promise(resolve=>{
   const dlg=$("ask");$("question").textContent=text;
@@ -552,9 +563,7 @@ function updateSelectionUi(){
  const page=(data?.accounts||[]).map(r=>r.slot);
  $("selectAll").checked=page.length>0&&page.every(n=>selection.has(n));
  $("selectAll").disabled=!page.length;
- const b=data?.bulk;
- const label=b?(b.op==="health"?"check spam":b.op):"";
- $("bulkProgress").textContent=b&&b.running?`${label} · ${b.done}/${b.total}`:b?`${label} xong · ${b.total} tài khoản`:"";
+ drawBulkProgress();
  $("dashSelected").textContent=n;
  $("dashLabels").textContent=(data?.labels||[]).length+" nhãn";
 }

@@ -80,7 +80,11 @@ PROXY_ECHO = (("1.1.1.1", 443, "cloudflare.com", "/cdn-cgi/trace", True),
 # that is too wide hits Windows' ephemeral port ceiling and trips Telegram's
 # rate limits faster than it finishes work.
 WORKER_KEYS = ("proxy", "health", "bulk", "spambot", "import")
-WORKER_DEFAULTS = {"proxy": 800, "health": 60, "bulk": 200, "spambot": 40, "import": 50}
+# Health probes open real Telethon connections through proxies. At 60 the same
+# 71 accounts that finish in 48 s at 10 took 4m24 with 38 timeouts: the single
+# event loop and the proxy egress collapse long before the 60 mark. Keep the
+# default at the measured stable width; raise it only after measuring.
+WORKER_DEFAULTS = {"proxy": 800, "health": 10, "bulk": 200, "spambot": 40, "import": 50}
 WORKER_LIMITS = {"proxy": 800, "health": 200, "bulk": 500, "spambot": 100, "import": 200}
 
 class Registry:
@@ -1302,7 +1306,9 @@ class Backend:
         if not self.bulk:
             return None
         return {"op": self.bulk["op"], "total": len(self.bulk["slots"]),
-                "done": self.bulk["done"], "running": self.bulk["running"]}
+                "done": self.bulk["done"], "running": self.bulk["running"],
+                "active": self.bulk.get("active", 0),
+                "started": self.bulk.get("started", 0)}
 
     def annotate(self, data):
         slots = data.get("slots")
@@ -1851,7 +1857,8 @@ class Backend:
         if self.bulk and self.bulk["running"]:
             raise Problem("Đang chạy thao tác hàng loạt. Vui lòng chờ.")
         targets = self.targets(data)
-        self.bulk = {"op": op, "slots": targets, "done": 0, "running": True}
+        self.bulk = {"op": op, "slots": targets, "done": 0, "running": True,
+                     "active": 0, "started": int(time.time())}
         self.bulk_task = asyncio.create_task(self._bulk_run(op, targets))
         self.notice = (f"Đang kiểm tra sức khoẻ {len(targets)} tài khoản." if op == "health"
                        else f"Đang chạy hàng loạt cho {len(targets)} tài khoản.")
@@ -1875,6 +1882,8 @@ class Backend:
                 n = next_slot()
                 if n is None:
                     return
+                if self.bulk:
+                    self.bulk["active"] = self.bulk.get("active", 0) + 1
                 try:
                     if op == "health":
                         await self.probe(n, pending)
@@ -1895,6 +1904,7 @@ class Backend:
                     pass
                 finally:
                     if self.bulk:
+                        self.bulk["active"] = max(0, self.bulk.get("active", 0) - 1)
                         self.bulk["done"] += 1
         width = self.worker("health") if op == "health" else self.worker("bulk")
         try:
@@ -1906,6 +1916,7 @@ class Backend:
             self.bulk_task = None
             if self.bulk:
                 self.bulk["running"] = False
+                self.bulk["active"] = 0
                 self.bulk["done"] = len(self.bulk["slots"])
             self.notice = (f"Đã kiểm tra sức khoẻ {len(slots)} tài khoản." if op == "health"
                            else f"Đã hoàn tất thao tác hàng loạt cho {len(slots)} tài khoản.")

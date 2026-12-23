@@ -114,7 +114,7 @@ Trong `login/control/backend.py`:
 |---|---|---|
 | `IMPORT_LIMIT` | 1.000 | 15.000 (mỗi request vẫn 200 tệp như cũ) |
 | `PROXY_WORKERS` | 8 | `proxy_workers`, mặc định 400 |
-| `HEALTH_WORKERS` | 20 | `health_workers`, mặc định 60 |
+| `HEALTH_WORKERS` | 20 | `health_workers`, mặc định 60 → **10** sau đo thực tế (xem cuối mục) |
 | `BULK_WORKERS` | 4 (cứng) | `bulk_workers`, mặc định 200 |
 | `SPAMBOT_WORKERS` | 20 | `spambot_workers`, mặc định 40 |
 
@@ -263,6 +263,26 @@ phát triển và chạy trong CI (`python tests/check_bulk.py --quick`):
 Hai thay đổi quyết định tốc độ trên: `snapshot()` chỉ dựng danh sách tài khoản cho
 ô chọn chuyển tiếp khi panel mở tab forward (p95 ở `--quick` 14,9 ms → 1,2 ms), và
 worker proxy mặc định 400 → 800 (kiểm tra proxy thật ở `--quick` 16,5 s → 8,4 s).
+
+### Điều chỉnh sau khi chạy thật (23/12/2026)
+
+Một lượt "Check spam (@SpamBot)" thật trên 71 tài khoản dùng proxy thật cho thấy mặc định
+`health=60` quá rộng: 60 kết nối Telethon mở cùng lúc làm 38/71 lượt hết hạn 60 s và
+lượt chạy mất 4m24, trong khi panel chỉ báo `0/71` (done chỉ tăng khi probe xong) nên
+trông như bị treo. Đo lại cùng 71 tài khoản, bỏ phần @SpamBot để tách riêng tầng kết nối:
+
+| `workers.health` | Tổng thời gian | Lỗi timeout | Ghi chú |
+|---|---|---|---|
+| 10 | 48,3 s | 0 | ổn định, không có lỗi phiên |
+| 12 | 111,2 s | 0 | bắt đầu chậm, 3 lỗi phiên |
+| 20 | 143–170 s | 0–2 | nhiều lỗi "wrong session ID" |
+| 60 | 189,7 s | 8 | 8 lỗi khi không hỏi @SpamBot; 38 lỗi khi chạy thật |
+
+Vì vậy mặc định `health` là **10** (trần cứng vẫn 200; ai muốn tăng thì đặt
+`workers.health=N` trong `app.cfg` sau khi đo). `bulk_status()` trả thêm `active` (số
+probe đang chạy) và `started` (mốc bắt đầu) để panel hiện
+`check spam · done/total · active đang chạy · m:ss` cập nhật mỗi giây thay vì đứng im ở
+`0/71`.
 
 ## Rủi ro
 
