@@ -20,6 +20,13 @@ import tempfile
 import time
 from pathlib import Path
 
+# Windows CI pipes stdout as cp1252; the table is Vietnamese, so say UTF-8.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 root = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(root / "login" / "control"), str(root / "monitor"), str(Path(__file__).resolve().parent)]
 import psutil

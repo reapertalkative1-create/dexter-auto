@@ -1,2 +1,4 @@
 pyinstaller==6.12.0
 -r login/requirements.txt
+# Test-only: the bulk harness mints its own certificate for the TLS echo.
+cryptography==51.0.1
