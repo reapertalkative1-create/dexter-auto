@@ -105,6 +105,15 @@ try{
  assert.equal(await panel.locator("#proxyList li").count(),1);
  await panel.locator("#proxyClose").click();
  await panel.locator("#proxyModal").waitFor({state:"hidden",timeout:4000});
+ // API credentials come first: a batch import refuses to start without them,
+ // so the dialog is opened only once the backend is configured.
+ await page.locator('nav a[href="#settings"]').click();
+ await panel.locator("#apiId").fill("1234");
+ await panel.locator("#apiHash").fill("b".repeat(32));
+ await panel.getByText("Đã lưu trên backend",{exact:true}).first().waitFor({timeout:7000});
+ await page.locator('nav a[href="#manager"]').click();
+ // The view message closes the settings section inside the frame; wait for that layout shift before clicking the toolbar.
+ await panel.locator("#settings").waitFor({state:"hidden",timeout:6000});
  await panel.locator("#importSession").click();
  await panel.locator("#importModal[open]").waitFor({timeout:4000});
  assert.equal(await panel.locator("#importFile").count(),1);
@@ -116,13 +125,6 @@ try{
  assert.match(await panel.locator("#importSummary").innerText(),/0 tệp thành công · 1 tệp lỗi/);
  await panel.locator("#importClose").click();
  await panel.locator("#importModal").waitFor({state:"hidden",timeout:4000});
- await page.locator('nav a[href="#settings"]').click();
- await panel.locator("#apiId").fill("1234");
- await panel.locator("#apiHash").fill("b".repeat(32));
- await panel.getByText("Đã lưu trên backend",{exact:true}).first().waitFor({timeout:7000});
- await page.locator('nav a[href="#manager"]').click();
- // The view message closes the settings section inside the frame; wait for that layout shift before clicking the toolbar.
- await panel.locator("#settings").waitFor({state:"hidden",timeout:6000});
  await panel.locator("#teleLogin").click({timeout:6000});
  try{await panel.locator("#tgModal[open]").waitFor({timeout:5000})}catch{
   console.log("Panel state:",await panel.locator("body").evaluate(el=>[el.innerText.slice(0,270),el.querySelector("#tgModal").open,el.querySelector("#methods").hidden]));

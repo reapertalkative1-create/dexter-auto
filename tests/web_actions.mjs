@@ -70,7 +70,9 @@ assert($("tgModal").open&&!$("methods").hidden);
 assert(/id="importSession"[^>]*>Nhập tệp phiên</.test(markup));
 assert(/id="importFile"[^>]*multiple/.test(markup));
 for(const id of ["importResults","importSummary","importList"])assert(id in ids,id);
-assert(/id="importStop"/.test(markup)&&/tối đa 1000 tệp mỗi lượt/.test(markup),"import ceiling shown");
+// The ceiling is the backend's slot limit, so the page carries a placeholder
+// that importMax() fills from the snapshot instead of a hard-coded number.
+assert(/id="importStop"/.test(markup)&&/id="importCap"/.test(markup),"import ceiling shown");
 assert(/id="proxyPool"[^>]*>Proxy</.test(markup),"proxy button");
 assert(/id="proxyFile"[^>]*type="file"/.test(markup),"proxy file picker");
 for(const id of ["proxyList","proxySummary","proxyCheck","proxyStop","proxyAssign","proxyClear"])assert(id in ids,id);
@@ -208,6 +210,9 @@ assert($("teleNote").textContent.includes("kiểm tra sức khoẻ"));
 await until(()=>$("bulkProgress").textContent.includes("xong"));
 // FORWARD: the four blocks exist, the account picker lists the saved account,
 // and checking the pasted list keeps valid groups while reporting the rest.
+// The picker list costs a walk over the whole shelf, so the page asks for it
+// only on the forward tab; say which tab this is, the way the panel does.
+listener({source:parent,origin:"https://dexter-auto.finnhr.workers.dev",data:{kind:"dexter-view",view:"forward"}});
 for(const id of ["forwardSlot","forwardPost","forwardText","forwardList","forwardCheck","forwardStart","forwardStop","forwardRestart","forwardClear","forwardRowsList","forwardReason","forwardInvalidBox"])assert(id in ids,"missing "+id);
 assert(/id="forwardList"[^>]*rows="8"/.test(markup),"group list box");
 await until(()=>$("forwardSlot").children.length===1);

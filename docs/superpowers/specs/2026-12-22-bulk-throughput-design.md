@@ -222,6 +222,26 @@ liệu này, để đối chiếu hành vi Telegram với mô hình giả lập.
 
 Số đo ghi vào `docs/superpowers/specs/` cạnh tài liệu này, không chỉ báo bằng lời.
 
+### Kết quả đo (giai đoạn 1, Python)
+
+Máy đo: Windows, Python 3.12.10, venv test; `--quick` = 1/10 quy mô (1.500 phiên,
+1.500 proxy) nên ngưỡng cũng chia 10.
+
+| Chỉ số | `--quick` (1.500) | Ngưỡng 1/10 | Kết quả |
+|---|---|---|---|
+| Nhập toàn bộ | 6,3 s | 36,0 s | đạt |
+| RAM đỉnh khi nhập | 86,8 MB | 700 MB | đạt |
+| `snapshot()` p95 | 1,2 ms | 15,0 ms | đạt |
+| Kiểm tra proxy (thật) | 8,4 s | 9,0 s | đạt |
+| Kiểm tra proxy (mạng) | 4,2 s | 9,0 s | đạt |
+
+Bản đầy đủ 15.000 phiên: xem lượt đo ghi sau bảng này khi chạy `python
+tests/check_bulk.py` trên máy phát hành.
+
+Hai thay đổi quyết định tốc độ trên: `snapshot()` chỉ dựng danh sách tài khoản cho
+ô chọn chuyển tiếp khi panel mở tab forward (p95 14,9 ms → 1,2 ms), và worker
+proxy mặc định 400 → 800 (kiểm tra proxy thật 16,5 s → 8,4 s ở mức `--quick`).
+
 ## Rủi ro
 
 - **Trần cổng Windows.** 400 kết nối đồng thời thì an toàn; 15.000 thì không. Trần cấu hình
