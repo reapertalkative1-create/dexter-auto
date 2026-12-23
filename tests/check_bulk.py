@@ -128,9 +128,14 @@ def measure_import(count, folder, threshold_pause=0.0005):
     app = backend.Backend(folder)
     app.factory = FakeClient
     app.check_import_close(True)
-    # The check reuses the connection it just made, and the fake client has no
-    # conversation; a zero pause keeps the SpamBot step from dominating.
-    backend.SPAMBOT_PAUSE = 0
+
+    # The fake client never answers /start, so a real ask would sit out the whole
+    # SPAMBOT_WAIT per account and the import would measure the wait instead of
+    # the queue. The health lines below measure the ask on their own.
+    async def no_ask(c, user):
+        return "ok", "", 0
+
+    app._ask_spambot = no_ask
 
     async def run():
         peak = rss()
