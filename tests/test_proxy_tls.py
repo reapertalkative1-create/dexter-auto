@@ -62,7 +62,9 @@ class ContextReuse(unittest.IsolatedAsyncioTestCase):
         try:
             for _ in range(3):
                 ms, ip = await backend._proxy_live(self.row, "")
-                self.assertGreater(ms, 0)
+                # Loopback can finish under 1 ms, which rounds to zero; the
+                # contract is a non-negative latency and the real exit IP.
+                self.assertGreaterEqual(ms, 0)
                 self.assertEqual(ip, "203.0.113.7")
         finally:
             ssl.create_default_context = self.original
