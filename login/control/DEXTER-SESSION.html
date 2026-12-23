@@ -178,6 +178,19 @@ section.panel{container-type:inline-size}
 .dash .tile.ok b{color:var(--ok)}.dash .tile.warn b{color:var(--warn)}
 .dash .tile small{font-size:10.5px;color:var(--sub)}
 .dash button.tile{appearance:none;border-style:solid;padding:7px 9px}
+/* One chip per health verdict, in a single strip that scrolls sideways on a
+   narrow window instead of wrapping into three rows of small buttons. */
+.states{display:flex;gap:4px;padding:6px 10px;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:thin}
+.states button{display:inline-flex;align-items:center;gap:5px;flex:none;min-height:24px;padding:3px 8px;border:1px solid var(--line);border-radius:2px;background:var(--card);color:var(--sub);font:11px/1.3 inherit;cursor:pointer;transition:border-color .12s,background .12s}
+.states button:hover{border-color:var(--tone);color:var(--fg)}
+.states button:focus-visible{outline:2px solid var(--tone);outline-offset:2px}
+.states button[aria-pressed=true]{border-color:var(--ok);box-shadow:inset 0 0 0 1px var(--ok);background:var(--tint);color:var(--fg)}
+.states b{font:600 11.5px/1 var(--mono);font-variant-numeric:tabular-nums;color:var(--fg)}
+.states button[data-empty=true]{opacity:.45}
+.states .dot{width:6px;height:6px;border-radius:100%;background:currentColor;flex:none}
+.states button[data-tone=ok] .dot{background:var(--ok)}
+.states button[data-tone=warn] .dot{background:var(--warn)}
+.states button[data-tone=bad] .dot{background:var(--error)}
 body{background:transparent}main{padding:0 2px;max-width:none}.top{max-width:none;margin:0;padding:0 3px;min-height:28px}
 .tools select,.tools input{font-size:12.5px}.row small{font-size:11.5px}
 header{background:transparent;border:0}.hero{margin:8px 0}.hero h1{font-size:19px;letter-spacing:-.2px}
@@ -294,7 +307,8 @@ html[data-view=forward] #forwardPage{display:grid;gap:10px;padding:10px 12px}
 <button type="button" class="tile warn" id="tileProxy" data-filter="proxy" aria-pressed="false" title="Tài khoản không đăng nhập được vì proxy. Bấm để chỉ xem các tài khoản này."><b id="dashProxy">0</b><span>Lỗi proxy</span><small id="dashProxyNote">không đăng nhập được</small></button>
 <button type="button" class="tile" id="tileSelected" data-clear="1" aria-pressed="false" title="Bỏ chọn tất cả tài khoản đang chọn"><b id="dashSelected">0</b><span>Đang chọn</span><small id="dashLabels">0 nhãn</small></button>
 </div>
-<div class="tools"><input type="search" id="accountSearch" placeholder="Tìm tên, nhãn hoặc @username" aria-label="Tìm tài khoản"><select id="accountFilter" aria-label="Lọc trạng thái"><option value="">Tất cả trạng thái</option><option value="live">Đang kết nối</option><option value="saved">Đã lưu</option><option value="attention">Cần chú ý</option><option value="reauth">Cần đăng nhập</option><option value="unknown">Chưa xác định</option><option value="ok">Sạch (SpamBot báo OK)</option><option value="spam">Spam / bị giới hạn gửi</option><option value="blocked">Tạm khoá</option><option value="dead">Die · thu hồi · khoá</option><option value="proxy">Lỗi proxy</option></select><select id="labelFilter" aria-label="Lọc theo nhãn"><option value="">Tất cả nhãn</option></select><button id="reload">Làm mới</button></div>
+<div class="states" id="states" role="group" aria-label="Hiển thị theo tình trạng kiểm tra"><span class="sub" id="statesNote">Chưa kiểm tra tài khoản nào.</span></div>
+<div class="tools"><input type="search" id="accountSearch" placeholder="Tìm tên, nhãn hoặc @username" aria-label="Tìm tài khoản"><select id="accountFilter" aria-label="Lọc trạng thái"><option value="">Tất cả trạng thái</option><option value="live">Đang kết nối</option><option value="saved">Đã lưu</option><option value="attention">Cần chú ý</option><option value="reauth">Cần đăng nhập</option><option value="unknown">Chưa xác định</option><option value="ok">Sạch (SpamBot báo OK)</option><option value="spam">Spam / bị giới hạn gửi</option><option value="blocked">Tạm khoá</option><option value="dead">Die · thu hồi · khoá</option><option value="proxy">Lỗi proxy</option><option value="h:ok">Sạch (SpamBot báo OK)</option><option value="h:limited">Chỉ giới hạn</option><option value="h:spam">Spam</option><option value="h:restricted">Bị hạn chế</option><option value="h:blocked">Tạm khoá</option><option value="h:banned">Bị khoá</option><option value="h:deleted">Đã xoá</option><option value="h:revoked">Thu hồi</option><option value="h:missing">Thiếu tệp</option><option value="h:proxy">Lỗi proxy</option><option value="h:error">Lỗi kiểm tra</option><option value="h:unknown">Chưa rõ</option></select><select id="labelFilter" aria-label="Lọc theo nhãn"><option value="">Tất cả nhãn</option></select><button id="reload">Làm mới</button></div>
 <div id="bulkBar" class="tools bulk" hidden>
 <div class="line">
 <label class="check"><input type="checkbox" id="selectAll"> Chọn trang này</label>
@@ -435,6 +449,32 @@ let data=null,slot=0,screen="",busy=false,polling=false,previous="",activeId="",
 const pageSize=100;
 const states={live:"Đang kết nối",saved:"Đã lưu",reauth:"Cần đăng nhập",unknown:"Chưa xác định"};
 const healths={ok:["Sạch","ok"],limited:["Chờ giới hạn","warn"],spam:["Spam","bad"],restricted:["Bị hạn chế","warn"],blocked:["Tạm khoá","warn"],banned:["Bị khoá","bad"],deleted:["Đã xoá","bad"],revoked:["Thu hồi","bad"],missing:["Thiếu tệp","bad"],error:["Lỗi kiểm tra","warn"],proxy:["Lỗi proxy","bad"],unknown:["Chưa rõ","warn"]};
+// The 12 verdicts a probe can leave, in the order an operator wants them:
+// clean first, then the send limits, then the dead sessions, then the ones that
+// need a person to look (proxy, error) or that were never probed.
+const STATE_ORDER=["ok","limited","spam","restricted","blocked","banned","deleted","revoked","missing","proxy","error","unknown"];
+function statesBar(){
+ const box=$("states"),hc=data?.health_counts||{},chosen=$("accountFilter").value;
+ // A verdict is only offered once something carries it, except the chosen one
+ // (which must stay visible so it can be switched off) and "unknown", which is
+ // the default for every account that was never probed.
+ const shown=STATE_ORDER.filter(k=>k==="unknown"||(hc[k]||0)>0||chosen==="h:"+k);
+ box.replaceChildren();
+ if(!shown.length){box.append(add("span","Chưa kiểm tra tài khoản nào.","sub"));return}
+ for(const key of shown){
+  const [text,tone]=healths[key],count=hc[key]||0;
+  const b=add("button"),dot=add("span","","dot");
+  b.type="button";b.dataset.filter="h:"+key;b.dataset.tone=tone;b.dataset.empty=String(!count);
+  b.setAttribute("aria-pressed",String(chosen===b.dataset.filter));
+  b.title=(count?count+" tài khoản":"Không có tài khoản")+" · "+text+". Bấm để chỉ xem nhóm này.";
+  b.append(dot,add("span",text),add("b",String(count)));
+  b.onclick=()=>{
+   const next=$("accountFilter").value===b.dataset.filter?"":b.dataset.filter;
+   $("accountFilter").value=next;offset=0;syncTiles();refresh();
+  };
+  box.append(b);
+ }
+}
 function healthLine(r,now){
  const info=healths[r.health];
  if(!info)return null;
@@ -588,6 +628,7 @@ function render(){
  $("tileProxy").hidden=!(hc.proxy||0);
  $("dashProxyNote").textContent=hc.proxy?"không đăng nhập được":"không có lỗi";
  $("dashPage").textContent=data.total?`trang ${Math.floor(data.offset/data.limit)+1}`:"trống";
+ statesBar();
  syncTiles();
  const labels=data.labels||[],current=$("labelFilter").value;
  $("labelFilter").replaceChildren(add("option","",""));$("labelFilter").children[0].value="";$("labelFilter").children[0].textContent="Tất cả nhãn";

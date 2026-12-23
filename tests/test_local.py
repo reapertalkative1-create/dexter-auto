@@ -700,6 +700,42 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.b.snapshot(state="live")["total"],1)
         self.assertEqual(self.b.snapshot(state="nonsense")["total"],5)
         self.assertEqual(self.b.registry.select(state="attention"),[3,4,5])
+
+    async def test_each_health_verdict_has_its_own_filter(self):
+        # The status strip is one button per verdict, so every button must land
+        # on exactly the accounts the summary counts. "unknown" is special: the
+        # column is either blank (never probed) or the literal word, and the
+        # summary adds both.
+        db=self.b.db
+        verdicts={"ok":2,"limited":3,"spam":4,"restricted":5,"blocked":6,
+                  "banned":7,"deleted":8,"revoked":9,"missing":10,"proxy":11,"error":12}
+        with db:
+            slot=0
+            for verdict,count in verdicts.items():
+                for _ in range(count):
+                    slot+=1
+                    db.execute("INSERT INTO accounts(slot,name,username,state,checked,health)"
+                               " VALUES(?,?,?,?,?,?)",(slot,f"Acc {slot}","","saved",0,verdict))
+            for health in ("","unknown"):
+                slot+=1
+                db.execute("INSERT INTO accounts(slot,name,username,state,checked,health)"
+                           " VALUES(?,?,?,?,?,?)",(slot,f"Acc {slot}","","saved",0,health))
+        summary=self.b.registry.health_summary()
+        for verdict,count in verdicts.items():
+            rows=self.b.snapshot(state="h:"+verdict)
+            self.assertEqual(rows["total"],count,verdict)
+            self.assertEqual({r["health"] for r in rows["accounts"]},{verdict},verdict)
+            self.assertEqual(len(self.b.registry.select(state="h:"+verdict)),count,verdict)
+            self.assertEqual(summary[verdict],count,verdict)
+        unknown=self.b.snapshot(state="h:unknown")
+        self.assertEqual(unknown["total"],summary["unknown"])
+        self.assertEqual(unknown["total"],2)
+        self.assertEqual(sorted(r["health"] for r in unknown["accounts"]),["","unknown"])
+        # A health filter must not swallow a state filter or a search.
+        with db:
+            db.execute("UPDATE accounts SET label='vip' WHERE health='ok'")
+        self.assertEqual(self.b.snapshot(state="h:ok",label="vip")["total"],2)
+        self.assertEqual(self.b.snapshot(state="h:ok",query="Acc 2")["total"],1)
     async def test_bulk_actions_and_labels(self):
         await self.config()
         db=self.b.db

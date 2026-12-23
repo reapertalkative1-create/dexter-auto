@@ -221,6 +221,15 @@ class Registry:
             clauses.append("health='proxy'")
         elif state == "blocked":
             clauses.append("health='blocked'")
+        elif state.startswith("h:") and state[2:] in HEALTH_ALL:
+            # One health verdict on its own. "unknown" is stored either blank
+            # (never probed) or literally, and the summary counts both, so the
+            # filter must agree with the number on the chip.
+            if state[2:] == "unknown":
+                clauses.append("health IN ('','unknown')")
+            else:
+                clauses.append("health=?")
+                args.append(state[2:])
         elif state in ("live", "saved", "reauth", "unknown"):
             clauses.append("state=?")
             args.append(state)
@@ -252,6 +261,12 @@ class Registry:
             clauses.append("health='proxy'")
         elif state == "blocked":
             clauses.append("health='blocked'")
+        elif state.startswith("h:") and state[2:] in HEALTH_ALL:
+            if state[2:] == "unknown":
+                clauses.append("health IN ('','unknown')")
+            else:
+                clauses.append("health=?")
+                args.append(state[2:])
         elif state in ("live", "saved", "reauth", "unknown"):
             clauses.append("state=?")
             args.append(state)
