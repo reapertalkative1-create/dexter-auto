@@ -802,6 +802,106 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.b.registry.proxy_bind(1,pid)
         row=self.b.snapshot()["accounts"][0]
         self.assertEqual(row["proxy"],"socks5://1.2.3.4:1080")
+    async def test_reimport_repairs_the_password_of_a_known_proxy(self):
+        # A Windows reset drops every DPAPI key, so every proxy keeps a blob the
+        # machine can no longer open. The account then connects with an empty
+        # password and the proxy answers "No acceptable authentication methods
+        # were offered" -- an error that names authentication while the real
+        # fault is the missing key. Re-importing proxy.txt must rewrite that
+        # secret in place, keeping the id and the account bound to it.
+        await self.config()
+        line="socks5://alice:first@1.2.3.4:1080"
+        await self.request("/proxy",{"do":"import","text":line+"\n"})
+        pid=self.b.registry.proxy_rows()[0]["id"]
+        self.b.registry.proxy_bind(7,pid)
+        # A password this machine wrote is readable, so nothing is "lost" yet.
+        self.assertFalse(self.b.registry.secrets_lost())
+        # Simulate the blob left behind by another Windows profile: unreadable.
+        self.b.db.execute("UPDATE proxies SET secret=? WHERE id=?",
+                          ("AQAAANCMnd8BFdERjHoAwE/Cl+sBAAAA",pid))
+        self.b.db.commit()
+        self.b.registry._memo.clear()
+        from backend import _proxy_lost
+        self.assertTrue(_proxy_lost(self.b.registry.proxy_rows()[0]))
+        self.assertTrue(self.b.registry.secrets_lost())
+        # The same address with its password again is a repair, not a duplicate.
+        fresh=line.replace("first","second")
+        code,res=await self.request("/proxy",{"do":"import","text":fresh+"\n"})
+        self.assertEqual(code,202,res)
+        self.assertEqual(res["added"],0)
+        self.assertEqual(res["repaired"],1)
+        self.assertEqual(res["duplicate"],0)
+        rows=self.b.registry.proxy_rows()
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0]["id"],pid)
+        self.assertEqual(self.b.registry.proxy_for(7),pid)
+        from backend import _proxy_secret
+        self.assertEqual(_proxy_secret(rows[0]),"second")
+        self.b.registry._memo.clear()
+        self.assertFalse(self.b.registry.secrets_lost())
+        # Importing the very same text again is a real duplicate: nothing to do.
+        code,again=await self.request("/proxy",{"do":"import","text":fresh+"\n"})
+        self.assertEqual((again["added"],again["repaired"]), (0,0))
+        self.assertEqual(again["duplicate"],1)
+
+    async def test_repaired_password_clears_verdicts_it_caused(self):
+        # Every proxy marked "chết" was judged without its password, and every
+        # account parked in "proxy" was waiting for exactly this repair. Both
+        # verdicts must go when the file brings the password back, or the pool
+        # stays dead forever and the accounts never get re-checked.
+        await self.config()
+        lines="\n".join(f"socks5://u:p{i}@10.0.0.{i}:1080" for i in range(1,4))+"\n"
+        await self.request("/proxy",{"do":"import","text":lines})
+        for row in self.b.registry.proxy_rows():
+            self.b.registry.proxy_state(row["id"],"dead","Sai tài khoản hoặc mật khẩu.")
+        with self.b.db:
+            self.b.db.execute("INSERT INTO accounts(slot,name,state,health,health_note)"
+                              " VALUES(1,'A','saved','proxy','Proxy chết.')")
+            self.b.db.execute("INSERT INTO accounts(slot,name,state,health,health_note)"
+                              " VALUES(2,'B','saved','ok','')")
+        self.b.registry._memo.clear()
+        self.assertEqual(self.b.registry.health_summary()["proxy"],1)
+        # Repair by re-importing with new passwords for the same addresses.
+        repaired=lines.replace("@10.0.0.1:1080","@10.0.0.1:1080").replace("p1@","p9@")
+        code,res=await self.request("/proxy",{"do":"import","text":repaired})
+        self.assertEqual(res["repaired"],1,res)
+        self.b.registry._memo.clear()
+        self.assertEqual([r["state"] for r in self.b.registry.proxy_rows()],[""]*3)
+        self.assertEqual(self.b.registry.health_summary()["proxy"],0)
+        # Only the proxy verdict is cleared: a healthy account keeps its result.
+        self.assertEqual(self.b.registry.health_summary()["ok"],1)
+
+    async def test_shared_proxy_carries_many_accounts_evenly(self):
+        # One proxy serving four or five accounts is normal and there is no cap.
+        # What must hold is the spread: an unbound account takes whichever proxy
+        # carries the fewest, so ten accounts over three proxies come out 4/3/3
+        # instead of piling six onto the last one in the list.
+        await self.config()
+        lines="\n".join(f"socks5://1.2.3.{i}:1080" for i in range(1,4))+"\n"
+        await self.request("/proxy",{"do":"import","text":lines})
+        ids=[row["id"] for row in self.b.registry.proxy_rows()]
+        for row in self.b.registry.proxy_rows():
+            self.b.registry.proxy_state(row["id"],"alive")
+        self.b.registry._memo.clear()
+        for slot in range(1,11):
+            self.b.proxy_pick(slot)
+        counts={}
+        for pid in self.b.registry.proxy_bindings().values():
+            counts[pid]=counts.get(pid,0)+1
+        self.assertEqual(sorted(counts.values()),[3,3,4])
+        self.assertEqual(len(counts),3)
+        # A bound account keeps its proxy: no hop between exit IPs per run.
+        first=self.b.registry.proxy_for(1)
+        for _ in range(5):
+            self.assertEqual(self.b.proxy_pick(1)["id"],first)
+        # No proxy cap: a pool of one has to carry the whole selection.
+        self.b.registry.proxy_release_all()
+        self.b.db.execute("DELETE FROM proxies WHERE id<>?",(ids[0],))
+        self.b.db.commit()
+        self.b.registry._memo.clear()
+        for slot in range(1,26):
+            self.assertEqual(self.b.proxy_pick(slot)["id"],ids[0])
+
     async def test_unbound_account_reports_no_proxy(self):
         # The panel prints "Mạng nhà" for an empty label, so an empty string is
         # the contract; it must not be None or a missing key.

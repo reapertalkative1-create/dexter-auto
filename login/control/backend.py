@@ -422,17 +422,48 @@ class Registry:
                 self.db.execute(f"ALTER TABLE proxies ADD COLUMN {extra} INTEGER NOT NULL DEFAULT 0")
 
     def proxy_add(self, rows):
-        """Insert parsed proxies, skipping exact duplicates. Returns new rows count."""
-        added = 0
+        """Insert parsed proxies, refreshing the password of a known address.
+
+        An address already in the pool is not a duplicate to skip: its stored
+        password may be unreadable (a Windows reset drops every DPAPI blob, and
+        the account then answers "No acceptable authentication methods were
+        offered"). Re-importing the same proxy.txt is the one action a user has
+        to repair that, so a matching row keeps its id and its bindings and only
+        its encrypted secret is rewritten.
+
+        Returns (added, repaired).
+        """
+        added = repaired = 0
+        # An address is identified by kind+host+port+user, never by the stored
+        # secret: the table's UNIQUE index includes the secret, but DPAPI turns
+        # the same password into a different blob on every call, so comparing
+        # blobs made a re-import look new every time. Passwords therefore arrive
+        # here in the clear and are compared in the clear; only the row keeps
+        # the encrypted copy.
         with self.db:
             for item in rows:
-                kind, host, port, user, secret = item[:5]
+                kind, host, port, user, password = item[:5]
                 name = item[5] if len(item) > 5 else ""
-                cur = self.db.execute(
-                    "INSERT OR IGNORE INTO proxies(kind,host,port,user,secret,name)"
-                    " VALUES(?,?,?,?,?,?)", (kind, host, port, user, secret, name))
-                added += cur.rowcount if cur.rowcount > 0 else 0
-        return added
+                port = int(port)
+                found = self.db.execute(
+                    "SELECT id, secret FROM proxies WHERE kind=? AND host=? AND port=?"
+                    " AND user=? ORDER BY id LIMIT 1", (kind, host, port, user)).fetchone()
+                if found is None:
+                    self.db.execute(
+                        "INSERT INTO proxies(kind,host,port,user,secret,name)"
+                        " VALUES(?,?,?,?,?,?)",
+                        (kind, host, port, user, _proxy_hide(password), name))
+                    added += 1
+                    continue
+                if (found[1] or "") and _proxy_secret({"secret": found[1]}) == (password or ""):
+                    continue    # the same proxy with the same password
+                # The file is the source of truth for that address, so its
+                # password replaces the one this machine can no longer open.
+                self.db.execute(
+                    "UPDATE proxies SET secret=?, name=CASE WHEN ?<>'' THEN ? ELSE name END"
+                    " WHERE id=?", (_proxy_hide(password), name, name, found[0]))
+                repaired += 1
+        return added, repaired
 
     def proxy_rows(self):
         return self._cached("proxy_rows", lambda: [dict(row) for row in self.db.execute(
@@ -446,6 +477,54 @@ class Registry:
         with self.db:
             self.db.execute("DELETE FROM proxies")
             self.db.execute("DELETE FROM bindings")
+
+    def proxy_reset(self, ids):
+        """Forget the last check of these proxies, keeping their bindings.
+
+        A repaired password invalidates every verdict that was reached without
+        one: "dead" was the answer of a proxy asked with an empty password, not
+        a fact about the proxy. The rows go back to "unchecked" so the next
+        sweep measures them again.
+        """
+        ids = [int(i) for i in ids if i]
+        if not ids:
+            return 0
+        with self.db:
+            changed = 0
+            for start in range(0, len(ids), 500):
+                chunk = ids[start:start + 500]
+                marks = ",".join("?" * len(chunk))
+                cur = self.db.execute(
+                    "UPDATE proxies SET state='', note='', ms=0, exit_ip='', checked=0"
+                    f" WHERE id IN ({marks})", chunk)
+                changed += cur.rowcount if cur.rowcount > 0 else 0
+        return changed
+
+    def health_clear_kind(self, health):
+        """Clear one verdict from every account carrying it.
+
+        Used when the cause is repaired outside the account: a proxy password
+        that could not be opened put accounts in the "proxy" group, and only a
+        fresh check should put them back.
+        """
+        with self.db:
+            cur = self.db.execute(
+                "UPDATE accounts SET health='', health_note='', health_at=0, health_until=0"
+                " WHERE health=?", (health,))
+        return cur.rowcount if cur.rowcount > 0 else 0
+
+    def secrets_lost(self):
+        """Whether the pool's saved passwords can no longer be opened here.
+
+        One DPAPI call answers for the whole pool, but it still costs ~24 ms, so
+        the answer is cached against db.total_changes like every other list.
+        """
+        def build():
+            for row in self.db.execute(
+                    "SELECT secret FROM proxies WHERE secret<>'' LIMIT 1"):
+                return _proxy_lost({"secret": row[0]})
+            return False
+        return self._cached("secrets_lost", build)
 
     def setting(self, key, default=""):
         row = self.db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
@@ -837,6 +916,31 @@ def _proxy_secret(row):
     return secret
 
 
+def _proxy_lost(row):
+    """True when a password is stored but this Windows account cannot open it.
+
+    DPAPI keys belong to the Windows user profile, so a reinstall (or a
+    restored profile) leaves every proxy password behind a key that no longer
+    exists. The blob is still in the database, which made the old code send an
+    empty password and get "No acceptable authentication methods were offered"
+    back from the proxy: a message that looks like a network fault, not like
+    something the user can fix by re-importing the file.
+    """
+    return bool((row or {}).get("secret")) and not _proxy_secret(row)
+
+
+def _secrets_lost(rows):
+    """Whether the pool's passwords are unreadable. One sample answers for all.
+
+    DPAPI keys are per Windows user, not per blob, so the first stored password
+    decides: if it opens, every password stored the same way opens too.
+    """
+    for row in rows:
+        if row.get("secret"):
+            return _proxy_lost(row)
+    return False
+
+
 def _proxy_hide(secret):
     if not secret:
         return ""
@@ -940,7 +1044,7 @@ async def _proxy_live(row, password, timeout=PROXY_TIMEOUT):
         except (ProxyError, ProxyConnectionError, ProxyTimeoutError, OSError,
                 ssl.SSLError, asyncio.TimeoutError) as exc:
             if (host, port) == PROXY_ECHO[-1]:
-                raise ValueError(_proxy_reason(exc))
+                raise ValueError(_proxy_reason(exc, row))
         finally:
             if sock is not None:
                 with suppress(Exception):
@@ -948,9 +1052,23 @@ async def _proxy_live(row, password, timeout=PROXY_TIMEOUT):
     raise ValueError("Không kết nối được.")
 
 
-def _proxy_reason(exc):
+def _proxy_failure(exc):
+    """The proxy client's own errors, as opposed to Telegram's answers."""
+    try:
+        from python_socks import ProxyError, ProxyConnectionError, ProxyTimeoutError
+    except Exception:  # a build without python-socks reports through OSError
+        return False
+    return isinstance(exc, (ProxyError, ProxyConnectionError, ProxyTimeoutError))
+
+
+def _proxy_reason(exc, row=None):
     text = str(exc).strip().lower()
     if "auth" in text or "credentials" in text or "407" in text or "401" in text:
+        if _proxy_lost(row):
+            # Naming the cause matters here: the proxy is fine, the saved
+            # password is gone, and only a re-import repairs it.
+            return ("Mật khẩu proxy lưu trên máy không đọc được nữa (do cài lại "
+                    "Windows). Nhập lại tệp proxy.txt để lưu mật khẩu mới.")
         return "Sai tài khoản hoặc mật khẩu."
     if "refused" in text or "unreachable" in text or "reset" in text:
         return "Proxy từ chối kết nối."
@@ -1390,11 +1508,25 @@ class Backend:
             raise Problem("Tệp proxy không có dòng nào đọc được.")
         if data.get("replace") is True:
             self.registry.proxy_clear()
-        added = self.registry.proxy_add([(kind, host, port, user, _proxy_hide(pw), name)
-                                        for kind, host, port, user, pw, name in rows])
-        self.notice = (f"Đã thêm {added} proxy mới, bỏ qua {len(rows) - added} proxy trùng."
-                       if added else "Không có proxy mới.")
-        return {"added": added, "read": len(rows), "duplicate": len(rows) - added,
+        added, repaired = self.registry.proxy_add(rows)
+        duplicate = len(rows) - added - repaired
+        parts = []
+        if added:
+            parts.append(f"Đã thêm {added} proxy mới")
+        if repaired:
+            parts.append(f"đã cập nhật mật khẩu cho {repaired} proxy có sẵn")
+            # The file replaced a password this machine could no longer open, so
+            # every "dead" verdict reached without that password is void: the
+            # rows go back to "unchecked" and the next sweep decides for real.
+            healed = self.registry.proxy_reset([row["id"] for row in self.registry.proxy_rows()])
+            # Accounts parked in "proxy" were waiting on exactly this repair.
+            self.registry.health_clear_kind("proxy")
+            if healed:
+                parts.append(f"đã xoá trạng thái cũ của {healed} proxy để kiểm tra lại")
+        self.notice = (", ".join(parts) + f", bỏ qua {duplicate} proxy trùng."
+                       if parts else "Không có proxy mới.")
+        return {"added": added, "repaired": repaired, "read": len(rows),
+                "duplicate": duplicate,
                 "errors": [{"line": n, "reason": why} for n, why in errors[:100]],
                 "error_count": len(errors)}
 
@@ -1423,7 +1555,7 @@ class Backend:
         except ValueError as exc:
             return pid, "dead", str(exc)[:120], 0, ""
         except Exception as exc:
-            return pid, "dead", _proxy_reason(exc), 0, ""
+            return pid, "dead", _proxy_reason(exc, row), 0, ""
         finally:
             password = None
         return (pid, "slow" if ms > PROXY_SLOW else "alive", "", ms, exit_ip)
@@ -1484,21 +1616,35 @@ class Backend:
                                f"{self.proxy_job['dead']} chết.")
 
     def proxy_pool(self):
-        """Unbound proxies first, then working over unchecked, then any spare."""
-        used = self.registry.proxy_in_use()
-        rows = self.registry.proxy_rows()
-        live = [row for row in rows if row["state"] in ("alive", "slow")]
-        unchecked = [row for row in rows if row["state"] == ""]
-        # Each account gets its own proxy while spares exist; a shared proxy is
-        # only used once every other candidate is already bound.
-        for group in (live or unchecked, live, unchecked, rows):
-            fresh = [row for row in group if row["id"] not in used]
-            if fresh:
-                return fresh
-        return [row for row in (live or unchecked or rows)]
+        """Every usable proxy, least loaded first.
+
+        Sharing is the rule, not the fallback: one proxy carrying four or five
+        accounts is normal, and Telethon does not care how many sessions come
+        out of one exit IP. There is no per-proxy cap and no "one account each"
+        preference, because with a hundred proxies and a thousand accounts the
+        old spare-first order left most of the pool idle and then piled every
+        leftover account onto the same last proxy.
+
+        Load is counted from the bindings table, so the order follows what is
+        actually in use rather than what this process happened to hand out.
+        Working proxies come first, then unchecked ones, then the rest; within a
+        group the least loaded is first and the id keeps ties stable.
+        """
+        loads = {}
+        for pid in self.registry.proxy_bindings().values():
+            loads[pid] = loads.get(pid, 0) + 1
+        def group(row):
+            return 0 if row["state"] in ("alive", "slow") else (1 if row["state"] == "" else 2)
+        return sorted(self.registry.proxy_rows(),
+                      key=lambda row: (group(row), loads.get(row["id"], 0), row["id"]))
 
     def proxy_pick(self, slot):
-        """The proxy an account should use, binding the first free working one."""
+        """The proxy an account should use, binding the least loaded one.
+
+        A bound proxy is kept as long as it is not dead, so an account does not
+        hop between exit IPs on every run. An unbound one takes the head of the
+        pool, which is the proxy carrying the fewest accounts.
+        """
         bound = self.registry.proxy_for(slot)
         if bound:
             for row in self.registry.proxy_rows():
@@ -1580,7 +1726,7 @@ class Backend:
             except Exception as exc:
                 last = (row, exc)
                 dead += 1
-                self.registry.proxy_state(row["id"], "dead", _proxy_reason(exc))
+                self.registry.proxy_state(row["id"], "dead", _proxy_reason(exc, row))
                 self.registry.proxy_bind(n, 0)
         label = proxy_label(last[0]) if last else "proxy"
         self.registry.health(n, "proxy", f"Proxy {label} không kết nối được.")
@@ -1808,13 +1954,16 @@ class Backend:
                     return "error", _probe_text(exc), 0
                 try:
                     await asyncio.wait_for(c.connect(), PROBE_TIMEOUT)
-                except OSError:
+                except OSError as exc:
                     if proxy:
                         # The account keeps the binding: the pool dialog is where
-                        # a dead proxy is replaced, not here.
+                        # a dead proxy is replaced, not here. The reason is the
+                        # proxy's own, so a lost password is not reported as a
+                        # dead network.
                         row = self.proxy_pick(n)
                         label = proxy_label(row) if row else "proxy"
-                        return "proxy", f"Proxy {label} không kết nối được.", 0
+                        reason = _proxy_reason(exc, row)
+                        return "proxy", f"Proxy {label}: {reason}", 0
                     raise
             if not await asyncio.wait_for(c.is_user_authorized(), PROBE_TIMEOUT):
                 verdict, note = "revoked", "Phiên đã bị thu hồi."
@@ -1846,6 +1995,15 @@ class Backend:
             verdict, note = "revoked", _probe_text(exc) or "Phiên đã bị thu hồi."
         except errors.RPCError as exc:
             verdict, note = "error", f"{type(exc).__name__}: {_probe_text(exc)}"
+        except Exception as exc:
+            # A proxy that refuses the handshake (wrong password, lost DPAPI
+            # secret) never reaches Telegram, so it is not an "error" to retry:
+            # it is the one verdict the Proxy dialog can fix.
+            if _proxy_failure(exc):
+                row = self.proxy_pick(n)
+                verdict, note = "proxy", _proxy_reason(exc, row)
+            else:
+                raise
         except asyncio.TimeoutError:
             verdict, note = "error", "Hết thời gian chờ Telegram."
         except OSError as exc:
@@ -2765,7 +2923,7 @@ class Backend:
             if (row["kind"], row["host"], int(row["port"]), row["user"]) == (
                     kind, host, int(port), user):
                 return row["id"]
-        self.registry.proxy_add([(kind, host, port, user, _proxy_hide(secret), name)])
+        self.registry.proxy_add([(kind, host, port, user, secret, name)])
         for row in self.registry.proxy_rows():
             if (row["kind"], row["host"], int(row["port"]), row["user"]) == (
                     kind, host, int(port), user):

@@ -926,12 +926,21 @@ $("proxyImport").onclick=async()=>{
   if(file.size>1024*1024)throw Error("Tệp proxy lớn hơn 1 MB.");
   const text=await file.text();
   const res=await api("/proxy",{do:"import",text},60000);
-  $("proxyNote").textContent="Đã thêm "+res.added+" proxy"+(res.duplicate?" · bỏ qua "+res.duplicate+" proxy trùng":"")
-   +(res.error_count?" · "+res.error_count+" dòng lỗi":"" )+".";
+  // "repaired" is a proxy the file already contained whose saved password this
+  // machine could not open; it is not a duplicate to wave away, because without
+  // that rewrite the account answers "no acceptable authentication methods".
+  const parts=[];
+  if(res.added)parts.push("Đã thêm "+res.added+" proxy");
+  if(res.repaired)parts.push("đã cập nhật mật khẩu "+res.repaired+" proxy có sẵn");
+  if(!parts.length)parts.push("Không có proxy mới");
+  if(res.duplicate)parts.push("bỏ qua "+res.duplicate+" proxy trùng");
+  if(res.error_count)parts.push(res.error_count+" dòng lỗi");
+  $("proxyNote").textContent=parts.join(" · ")+".";
   $("proxyFile").value="";
   await proxyRefresh();
-  // A picked file is checked at once so a working proxy is ready before login.
-  if(res.added>0)await api("/proxy",{do:"check"},30000);
+  // A picked file is checked at once so a working proxy is ready before login,
+  // and a repaired password has to be proven before any account uses it.
+  if(res.added>0||res.repaired>0)await api("/proxy",{do:"check"},30000);
   await proxyRefresh();
   if(runningTick())proxyTick();
  }catch(err){$("proxyNote").textContent=err.message}
