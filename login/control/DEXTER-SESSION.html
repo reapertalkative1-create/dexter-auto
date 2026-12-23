@@ -79,7 +79,15 @@ dialog button{min-height:32px}
 .method b:after{content:"›";float:right;color:var(--tone)}
 canvas{display:block;max-width:100%;width:min(240px,100%);height:auto;margin:auto;border:1px solid var(--line);image-rendering:pixelated}
 #qrBox{text-align:center}
-#ask .actions{justify-content:flex-end;margin-top:12px}
+#ask{width:min(392px,calc(100vw - 24px));padding:0;background:var(--card);border:1px solid var(--line-strong);border-radius:4px;box-shadow:0 18px 50px rgba(0,0,0,.62)}
+#ask h2{padding:15px 16px 0;font:500 11px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--sub)}
+#ask #question{padding:8px 16px 0;margin:0;font-size:13px;line-height:1.55;color:var(--fg)}
+#ask .actions{gap:6px;margin:0;padding:16px;border-top:1px solid var(--line);justify-content:flex-end}
+#ask .actions button{min-height:30px;padding:0 14px;border:1px solid var(--line-strong);background:none;border-radius:3px;font:12px var(--mono);color:var(--sub)}
+#ask .actions button:hover{border-color:var(--fg);color:var(--fg)}
+#ask .actions button:focus-visible{outline:1px solid var(--fg);outline-offset:1px}
+#ask .actions button.primary{background:var(--error);border-color:var(--error);color:#fff;font-weight:600}
+#ask .actions button.primary:hover{filter:brightness(1.14)}
 #question{overflow-wrap:anywhere;margin-top:8px}
 #error,#importError{color:var(--error);font-size:12.5px}
 #importError:empty{display:none}
@@ -961,7 +969,7 @@ $("proxyAssign").onclick=async()=>{
  }catch(err){$("proxyNote").textContent=err.message}
 };
 $("proxyClear").onclick=async()=>{
- if(!confirm("Xoá toàn bộ proxy đã nhập và bỏ gán cho mọi tài khoản?"))return;
+ if(!await confirmAction("Xoá toàn bộ proxy đã nhập và bỏ gán cho mọi tài khoản?"))return;
  try{await api("/proxy",{do:"clear"});proxyCache={items:[],running:false};data={...(data||{}),proxy:null};$("proxyNote").textContent="Đã xoá proxy.";drawProxy()}catch(err){$("proxyNote").textContent=err.message}
 };
 function runningTick(){return !!(data?.proxy?.job&&data.proxy.job.running)}
