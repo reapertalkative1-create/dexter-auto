@@ -419,7 +419,7 @@ class Registry:
             exit_ip TEXT NOT NULL DEFAULT '', checked INTEGER NOT NULL DEFAULT 0,
             UNIQUE(kind, host, port, user, secret))""")
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(proxies)")}
-        for extra in ("state", "note", "exit_ip", "name", "country"):
+        for extra in ("state", "note", "exit_ip", "name", "country", "shape"):
             if extra not in columns:
                 self.db.execute(f"ALTER TABLE proxies ADD COLUMN {extra} TEXT NOT NULL DEFAULT ''")
         for extra in ("ms", "checked"):
@@ -449,15 +449,18 @@ class Registry:
             for item in rows:
                 kind, host, port, user, password = item[:5]
                 name = item[5] if len(item) > 5 else ""
+                # The file's own shape is remembered so an export gives the
+                # address back in the form the user sent it in.
+                shape = item[6] if len(item) > 6 else ""
                 port = int(port)
                 found = self.db.execute(
                     "SELECT id, secret FROM proxies WHERE kind=? AND host=? AND port=?"
                     " AND user=? ORDER BY id LIMIT 1", (kind, host, port, user)).fetchone()
                 if found is None:
                     self.db.execute(
-                        "INSERT INTO proxies(kind,host,port,user,secret,name)"
-                        " VALUES(?,?,?,?,?,?)",
-                        (kind, host, port, user, _proxy_hide(password), name))
+                        "INSERT INTO proxies(kind,host,port,user,secret,name,shape)"
+                        " VALUES(?,?,?,?,?,?,?)",
+                        (kind, host, port, user, _proxy_hide(password), name, shape))
                     added += 1
                     continue
                 if (found[1] or "") and _proxy_secret({"secret": found[1]}) == (password or ""):
@@ -465,8 +468,10 @@ class Registry:
                 # The file is the source of truth for that address, so its
                 # password replaces the one this machine can no longer open.
                 self.db.execute(
-                    "UPDATE proxies SET secret=?, name=CASE WHEN ?<>'' THEN ? ELSE name END"
-                    " WHERE id=?", (_proxy_hide(password), name, name, found[0]))
+                    "UPDATE proxies SET secret=?, name=CASE WHEN ?<>'' THEN ? ELSE name END,"
+                    " shape=CASE WHEN ?<>'' THEN ? ELSE shape END"
+                    " WHERE id=?",
+                    (_proxy_hide(password), name, name, shape, shape, found[0]))
                 repaired += 1
         return added, repaired
 
@@ -899,10 +904,67 @@ def parse_proxies(text):
         if key in seen:
             continue
         seen.add(key)
-        rows.append(row + (name,))
+        # The shape travels with the row so an export hands the file back in the
+        # form it arrived in.
+        rows.append(row + (name, proxy_shape(label)))
     if len(errors) > 200:
         errors = errors[:200]
     return rows, errors
+
+
+def proxy_shape(line):
+    """The shape one proxy.txt line was written in, so the export can echo it.
+
+    Sellers ship both "socks5://user:pass@host:port" and "host:port:user:pass",
+    and a file that comes back in a different shape from the one it went in is
+    a file the user has to edit by hand before using it again.
+    """
+    text = (line or "").strip()
+    if not text:
+        return ""
+    head, bar, tail = text.partition("://")
+    has_scheme = bool(bar) and " " not in head
+    if not has_scheme:
+        tail = text
+    if "@" in tail:
+        userinfo, _ = tail.rsplit("@", 1)
+        user, colon, password = userinfo.partition(":")
+        if colon and password:
+            return "url" if has_scheme else "url-bare"
+        return "user-url" if has_scheme else "user-bare"
+    if not has_scheme:
+        parts = tail.split(":")
+        if len(parts) >= 4:
+            return "bare"
+        if len(parts) == 3:
+            return "bare-user"
+    return "url"
+
+
+def proxy_line(shape, kind, host, port, user, password):
+    """Write one proxy back in the shape its file used.
+
+    The bare "host:port:user:pass" form keeps its punctuation as typed (a
+    password there may hold a colon), while a URL form is percent-encoded so a
+    password with "@" or "/" still reads as one address.
+    """
+    if not user:
+        return f"{kind}://{host}:{port}"
+    if shape in ("bare", "bare-user"):
+        if not password:
+            return f"{host}:{port}:{user}"
+        return f"{host}:{port}:{user}:{password}"
+    if shape == "url-bare":
+        return f"{quote(user, safe='')}" + (f":{quote(password, safe='')}" if password else "") \
+               + f"@{host}:{port}"
+    if shape == "user-bare":
+        return f"{user}@{host}:{port}"
+    if shape == "user-url":
+        return f"{kind}://{user}@{host}:{port}"
+    who = quote(user, safe="")
+    if password:
+        who += ":" + quote(password, safe="")
+    return f"{kind}://{who}@{host}:{port}"
 
 
 def proxy_tuple(row):
@@ -1612,12 +1674,16 @@ class Backend:
                 "dead": counts.get("dead", 0)}
 
     def proxy_export(self, data=None):
-        """The pool as proxy.txt text: kind://user:pass@host:port, one per line.
+        """The pool as proxy.txt text, one line per proxy, in the file's own shape.
 
         The file is written to be importable again, so the password travels in
         the clear and the caller decides where the file goes. Dead rows are
         skipped unless the caller asked for them, because exporting a file full
         of proxies that do not answer is not what "xuất tệp" means.
+
+        Each line keeps the form it was imported in. A row imported before the
+        shape was remembered falls back to "host:port:user:pass", the form the
+        file arrived in, instead of being rebuilt as a URL.
         """
         data = data or {}
         state = str(data.get("state") or "")
@@ -1633,14 +1699,9 @@ class Backend:
             if not self.proxy_match(row, state, country, query):
                 continue
             password = _proxy_secret(row)
-            if row["user"]:
-                who = quote(row["user"], safe="")
-                if password:
-                    who += ":" + quote(password, safe="")
-                address = f'{row["kind"]}://{who}@{row["host"]}:{row["port"]}'
-            else:
-                address = f'{row["kind"]}://{row["host"]}:{row["port"]}'
-            lines.append(address)
+            shape = row.get("shape") or "bare"
+            lines.append(proxy_line(shape, row["kind"], row["host"], int(row["port"]),
+                                    row["user"], password))
         return "\n".join(lines) + ("\n" if lines else "")
 
     async def _proxy_check(self, pid, row):
@@ -1911,7 +1972,8 @@ class Backend:
         # Each parsed proxy becomes a candidate with the id it already has in the
         # pool, or 0 when importing would create it.
         candidates = []
-        for kind, host, port, user, secret, name in rows:
+        for item in rows:
+            kind, host, port, user, secret, name = item[:6]
             pid = 0
             for row in known.values():
                 if (row["kind"], row["host"], int(row["port"]), row["user"]) == (
@@ -3004,7 +3066,7 @@ class Backend:
             rows, _ = parse_proxies(item["proxy_text"])
             line = None
             if pick < len(rows):
-                kind, host, port, user, secret, name = rows[pick]
+                kind, host, port, user, secret, name = rows[pick][:6]
                 line = f"{kind}://{host}:{port}"
                 return self._proxy_ensure(kind, host, port, user, secret, name)
         if not isinstance(line, str) or not line.strip():
@@ -3012,7 +3074,9 @@ class Backend:
         rows, _ = parse_proxies(line)
         if not rows:
             return 0
-        return self._proxy_ensure(*rows[0])
+        # A parsed row carries its file shape as a seventh field; the pool does
+        # not store it for a single-line pairing.
+        return self._proxy_ensure(*rows[0][:6])
 
     def _proxy_ensure(self, kind, host, port, user, secret, name):
         """Return the id of this proxy, adding it to the pool when it is new."""

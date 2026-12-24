@@ -785,11 +785,15 @@ class Local(unittest.IsolatedAsyncioTestCase):
                                   "ftp://11.0.0.1:21\n")
         self.assertEqual([r[:3] for r in rows],[("socks5","1.2.3.4",1080),("socks5","5.6.7.8",8080),
                                                 ("socks5","9.9.9.9",3128),("http","10.0.0.1",80)])
-        # Each row now ends with the optional name a line may carry; these lines
-        # have none, so it is empty.
-        self.assertEqual(rows[0][3:],("bob","pw",""))
-        self.assertEqual(rows[2][3:],("ann","secret",""))
-        self.assertEqual(rows[1][3:],("","",""))
+        # Fields 4-6 are the user, the password and the optional name a line
+        # may carry; none of these lines carry a name.
+        self.assertEqual(rows[0][3:6],("bob","pw",""))
+        self.assertEqual(rows[2][3:6],("ann","secret",""))
+        self.assertEqual(rows[1][3:6],("","",""))
+        # The seventh field is the shape the line was written in, so an export
+        # can hand the file back the way it arrived.
+        self.assertEqual(rows[0][6],"url")
+        self.assertEqual(rows[2][6],"bare")
         self.assertEqual(len(errors),2)
         self.assertIsNone(parse_proxy(""))
         self.assertIsNone(parse_proxy("1.2.3.4:70000"))
