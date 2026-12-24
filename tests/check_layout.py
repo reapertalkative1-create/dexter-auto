@@ -17,6 +17,7 @@ const {createRequire} = await import("node:module");
 const require = createRequire(process.env.PW_PATH + "/node_modules/");
 const {chromium} = require("playwright-core");
 const {handle} = await import(process.env.WORKER_URL);
+const {attachLocal} = await import(process.env.HOP_URL);
 const {strict: assert} = require("node:assert");
 const origin = "https://dexter-auto.finnhr.workers.dev";
 const browser = await chromium.launch({channel: "chrome", headless: true});
@@ -38,6 +39,7 @@ try {
   const r = await handle(new Request(u), {});
   await route.fulfill({status: r.status, headers: Object.fromEntries(r.headers), body: await r.text()});
  });
+ await attachLocal(context, {origin, port: Number(process.env.TEST_PORT)});
  await page.goto(origin + "/#attach/" + process.env.KEY);
  const panel = page.frameLocator("#desktopFrame");
  await panel.locator("#accounts .row").first().waitFor({timeout: 20000});
@@ -124,11 +126,12 @@ async def main():
         subprocess.run([shutil.which("npm.cmd") or "npm", "install", "--prefix", temp,
                         "--ignore-scripts", "--no-audit", "--no-fund", "--no-save",
                         "playwright-core@1.51.1"], check=True, timeout=180)
-        c = Controller(Path(temp) / "home")
+        c = Controller(Path(temp) / "home", 0, public="127.0.0.1:18769")
         await c.open(True, Fake)
         try:
             seed(c)
-            env = dict(os.environ, PW_PATH=temp,
+            env = dict(os.environ, PW_PATH=temp, TEST_PORT=str(c.port),
+                       HOP_URL=Path(__file__).with_name("localhop.mjs").as_uri(),
                        WORKER_URL=Path(__file__).resolve().parent.parent.joinpath(
                            "cloudflare", "worker.mjs").as_uri(),
                        KEY=dashboard_url(c.authority).split("#attach/")[1])

@@ -10,7 +10,8 @@ const markup=await new Promise((resolve,reject)=>{
  }).on("error",reject);
 });
 class Element {
- constructor(){this.value="";this.dataset={};this.children=[];this.open=false;this.hidden=false;this.textContent="";this.style={}}
+ constructor(){this.value="";this.dataset={};this.children=[];this.open=false;this.hidden=false;this.textContent="";this.style={};this.classList=new Set();
+  this.classList.toggle=(name,on)=>on?this.classList.add(name):this.classList.delete(name)}
  append(...nodes){this.children.push(...nodes)}
  replaceChildren(...nodes){this.children=nodes}
  setAttribute(key,value){this[key]=String(value)}
@@ -77,25 +78,40 @@ for(const id of ["importResults","importSummary","importList"])assert(id in ids,
 assert(/id="importStop"/.test(markup)&&/id="importCap"/.test(markup),"import ceiling shown");
 assert(/id="proxyPool"[^>]*>Proxy</.test(markup),"proxy button");
 assert(/id="proxyFile"[^>]*type="file"/.test(markup),"proxy file picker");
-// The dialog is a checker: a tally strip, a filter row, one paged table and two
-// export buttons. Nothing that binds a proxy to an account belongs in it.
-for(const id of ["proxyTable","proxyTally","proxySummary","proxyCheck","proxyStop","proxyClear",
-                 "proxyState","proxyCountry","proxyQuery","proxyPager","proxyPrev","proxyNext",
-                 "proxyExportAll","proxyExportPick","proxyLost"])assert(id in ids,id);
-assert(!("proxyAssign" in ids),"no assign button in the checking dialog");
+// The hub is one dialog for two jobs: a tab per job, and each tab carries its
+// own progress. Nothing that binds a proxy to an account belongs in it.
+for(const id of ["hubModal","hubTabSessions","hubTabProxy","hubSessions","hubProxy","hubClose",
+                 "importProgress","importBar"])assert(id in ids,id);
+assert(!("proxyAssign" in ids),"no assign button in the hub dialog");
+assert.equal((markup.match(/<dialog id="hubModal"/g)||[]).length,1,"one dialog, not two");
+assert(!/id="importModal"|id="proxyModal"/.test(markup),"the old dialogs are gone");
+assert(/class="primary" id="importGo"/.test(markup)&&/class="primary" id="proxyCheck"/.test(markup),
+ "each tab keeps one primary button");
+assert(/role="tabpanel"[^>]*hidden|id="hubProxy"[^>]*hidden/.test(markup),"the proxy tab starts hidden");
 assert(/socks5:\/\/user:pass@host:port/.test(markup),"proxy format hint");
 assert(/Xoá tất cả/.test(markup),"wipe keeps its red confirmation");
-assert(!$("proxyModal").open);
+assert(!$("hubModal").open);
 $("proxyPool").onclick();
-assert($("proxyModal").open);
+assert($("hubModal").open);
+// Opening from the proxy button lands on the proxy tab, and the other one is
+// hidden rather than merely unselected.
+assert.equal($("hubTabProxy").getAttribute("aria-selected"),"true");
+assert.equal($("hubTabSessions").getAttribute("aria-selected"),"false");
+assert($("hubProxy").hidden===false&&$("hubSessions").hidden===true);
 // Nothing to check before a file is picked, and no export without rows.
 assert($("proxyCheck").disabled,"nothing to check before a file is picked");
 assert($("proxyExportAll").disabled&&$("proxyExportPick").disabled,"nothing to export");
-$("proxyClose").onclick();
-assert(!$("proxyModal").open);
-assert(!$("importModal").open);
+$("hubTabSessions").onclick();
+assert($("hubSessions").hidden===false&&$("hubProxy").hidden===true);
+assert.equal($("hubTabSessions").getAttribute("aria-selected"),"true");
+$("hubTabProxy").onclick();
+assert($("hubProxy").hidden===false&&$("hubSessions").hidden===true);
+$("hubClose").onclick();
+assert(!$("hubModal").open);
 $("importSession").onclick();
-assert($("importModal").open&&!$("importForm").hidden);
+assert($("hubModal").open&&!$("importForm").hidden);
+// The import button lands on the session tab, not on whichever tab was open.
+assert($("hubSessions").hidden===false&&$("hubProxy").hidden===true);
 // The pairing table: a picked proxy.txt becomes a per-file choice before the
 // import starts, and a hand-picked row is labelled so a later preview keeps it.
 for(const id of ["proxyPairFile","pairTable","pairGo","pairSplit","pairClear","pairHint"])
@@ -127,8 +143,8 @@ $("pairClear").onclick();
 assert($("pairTable").hidden,"cleared table hides again");
 $("importFile").files=[];
 $("importResults").hidden=true;
-$("importClose").onclick();
-assert(!$("importModal").open);
+$("hubClose").onclick();
+assert(!$("hubModal").open);
 await $("tgPhone").onclick();
 await until(()=>$("value").type==="tel");
 $("value").value="12025550199";$("value").oninput();

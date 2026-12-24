@@ -93,11 +93,15 @@ class Monitor:
 
 
 class Controller:
-    def __init__(self,home,port=PORT,opener=webbrowser.open):
+    def __init__(self,home,port=PORT,opener=webbrowser.open,public=None):
         self.home=Path(home)
         self.home.mkdir(parents=True,exist_ok=True,mode=0o700)
         self.marker=self.home/"controller.key"
         self.port=port
+        # A test binds a throwaway port but must answer on the address the
+        # dashboard asks for, so the host it validates is settable. Production
+        # leaves this empty and the bound port is the only address it accepts.
+        self.public=public
         self.opener=opener
         self.token=self.control_token()
         self.nonce=secrets.token_hex(16)
@@ -127,7 +131,7 @@ class Controller:
     async def open(self,background=False,factory=None):
         self.http=await asyncio.start_server(self.handle,"127.0.0.1",self.port,limit=16384,start_serving=False)
         self.port=self.http.sockets[0].getsockname()[1]
-        self.host=f"127.0.0.1:{self.port}"
+        self.host=self.public or f"127.0.0.1:{self.port}"
         self.origin="http://"+self.host
         page=Path(__file__).with_name("DEXTER-SESSION.html").read_text(encoding="utf-8")
         self.page=page.replace("<script>",f'<script nonce="{self.nonce}">').replace("<style>",f'<style nonce="{self.nonce}">').encode()
@@ -274,7 +278,10 @@ class Controller:
             data=b"" if code==204 else json.dumps(payload).encode()
         is_panel=mime=="text/html"
         corp="cross-origin" if is_panel else "same-origin"
+        # The panel talks to this very origin, so its policy follows the address
+        # the controller answers on rather than a fixed loopback port.
         ancestors=WEB_ORIGIN if is_panel else "'none'"
+        connect="'self'"+(" "+self.origin if is_panel else "")
         with suppress(OSError):
             writer.write((f"HTTP/1.1 {code} Response\r\n{cors}Connection: close\r\nContent-Type: {mime}; charset=utf-8\r\n"
                           f"Content-Length: {len(data)}\r\n{extra}Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n"

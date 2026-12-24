@@ -3,6 +3,7 @@ import {handle} from "../cloudflare/worker.mjs";
 import {createRequire} from "node:module";
 import {strict as assert} from "node:assert";
 import {join} from "node:path";
+import {attachLocal} from "./localhop.mjs";
 const {chromium}=createRequire(import.meta.url)(join(process.env.PW_PATH,"node_modules","playwright-core"));
 const browser=await chromium.launch({channel:"chrome",headless:true});
 try{
@@ -32,6 +33,7 @@ try{
    const r=await handle(new Request(u),{});
    await route.fulfill({status:r.status,headers:Object.fromEntries(r.headers),body:await r.text()});
  });
+ await attachLocal(context,{origin,port:Number(process.env.TEST_PORT)});
  await page.goto(origin+"/#attach/"+process.env.TEST_KEY);
  const panel=page.frameLocator("#desktopFrame");
  try{
@@ -95,7 +97,10 @@ try{
  assert.equal(await panel.locator("#bulkForget").isDisabled(),true);
  assert.equal(await panel.locator("#teleLogin, #importSession").count(),2);
  await panel.locator("#proxyPool").click();
- await panel.locator("#proxyModal[open]").waitFor({timeout:4000});
+ await panel.locator("#hubModal[open]").waitFor({timeout:4000});
+ // The proxy button lands on the proxy tab; the session tab is the hidden one.
+ assert.equal(await panel.locator("#hubProxy").isHidden(),false);
+ assert.equal(await panel.locator("#hubSessions").isHidden(),true);
  assert.equal(await panel.locator("#proxyFile").count(),1);
  assert.equal(await panel.locator("#proxyCheck").isDisabled(),true);
  await panel.locator("#proxyFile").setInputFiles({name:"proxy.txt",mimeType:"text/plain",buffer:Buffer.from("socks5://127.0.0.1:9\nnot a proxy\n")});
@@ -109,8 +114,14 @@ try{
  // innerText applies the CSS uppercase, so the label arrives as TỔNG.
  assert.match(await panel.locator("#proxyTally").innerText(),/TỔNG\s*1/i);
  assert.equal(await panel.locator("#proxyExportAll").isDisabled(),false);
- await panel.locator("#proxyClose").click();
- await panel.locator("#proxyModal").waitFor({state:"hidden",timeout:4000});
+ // Switching tabs inside the hub keeps the frame and hides only the other pane.
+ await panel.locator("#hubTabSessions").click();
+ assert.equal(await panel.locator("#hubSessions").isHidden(),false);
+ assert.equal(await panel.locator("#hubProxy").isHidden(),true);
+ await panel.locator("#hubTabProxy").click();
+ assert.equal(await panel.locator("#hubProxy").isHidden(),false);
+ await panel.locator("#hubClose").click();
+ await panel.locator("#hubModal").waitFor({state:"hidden",timeout:4000});
  // API credentials come first: a batch import refuses to start without them,
  // so the dialog is opened only once the backend is configured.
  await page.locator('nav a[href="#settings"]').click();
@@ -121,7 +132,10 @@ try{
  // The view message closes the settings section inside the frame; wait for that layout shift before clicking the toolbar.
  await panel.locator("#settings").waitFor({state:"hidden",timeout:6000});
  await panel.locator("#importSession").click();
- await panel.locator("#importModal[open]").waitFor({timeout:4000});
+ await panel.locator("#hubModal[open]").waitFor({timeout:4000});
+ // The import button lands on the session tab, so the file picker is on screen.
+ assert.equal(await panel.locator("#hubSessions").isHidden(),false);
+ assert.equal(await panel.locator("#hubProxy").isHidden(),true);
  assert.equal(await panel.locator("#importFile").count(),1);
  assert.equal(await panel.locator("#importFile[multiple]").count(),1);
  await panel.locator("#importFile").setInputFiles({name:"bad.session",mimeType:"application/octet-stream",buffer:Buffer.from("not a session")});
@@ -129,8 +143,8 @@ try{
  await panel.locator("#importResults li.bad").first().waitFor({timeout:9000});
  assert.match(await panel.locator("#importList li.bad").first().innerText(),/bad.session/);
  assert.match(await panel.locator("#importSummary").innerText(),/0 tệp thành công · 1 tệp lỗi/);
- await panel.locator("#importClose").click();
- await panel.locator("#importModal").waitFor({state:"hidden",timeout:4000});
+ await panel.locator("#hubClose").click();
+ await panel.locator("#hubModal").waitFor({state:"hidden",timeout:4000});
  await panel.locator("#teleLogin").click({timeout:6000});
  try{await panel.locator("#tgModal[open]").waitFor({timeout:5000})}catch{
   console.log("Panel state:",await panel.locator("body").evaluate(el=>[el.innerText.slice(0,270),el.querySelector("#tgModal").open,el.querySelector("#methods").hidden]));

@@ -130,6 +130,19 @@ canvas{display:block;max-width:100%;width:min(240px,100%);height:auto;margin:aut
    scrolling table and two export buttons. Everything inside the dialog stays
    flat and hairline-bordered, and the only strong colour is the state dot. */
 .dialog-wide{width:min(760px,calc(100vw - 24px))}
+/* The hub is one frame for two jobs: files in, proxies checked. The tab strip
+   carries the state of both, so a run in the other tab is never invisible. */
+.hub-tabs{display:flex;gap:2px;padding:0 12px;border-bottom:1px solid var(--line);background:var(--tint)}
+.hub-tab{min-height:34px;padding:0 14px;border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;color:var(--sub);font:11px var(--mono);letter-spacing:.1em;text-transform:uppercase;display:flex;align-items:center;gap:7px}
+.hub-tab:hover{color:var(--fg)}
+.hub-tab[aria-selected="true"]{color:var(--fg);border-bottom-color:var(--fg)}
+.hub-tab .dot{width:6px;height:6px;border-radius:50%;background:var(--line-strong)}
+.hub-tab.live .dot{background:var(--tone);animation:hubPulse 1s ease-in-out infinite}
+@keyframes hubPulse{50%{opacity:.25}}
+.hub-pane{display:grid;gap:10px}
+.hub-row{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:8px;align-items:start}
+.hub-actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding-top:9px;border-top:1px solid var(--line)}
+.hub-actions .grow{flex:1 1 auto}
 .tally{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:4px;overflow:hidden}
 .tally div{background:var(--base);padding:9px 11px;display:grid;gap:2px;min-width:0}
 .tally span{font:10px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--sub)}
@@ -444,32 +457,41 @@ html[data-view=forward] #forwardPage{display:grid;gap:10px;padding:10px 12px}
 </section>
 <footer class="bar"><span>Đóng tab vẫn giữ kết nối.</span></footer>
 </main>
-<dialog id="importModal" aria-labelledby="importTitle"><div class="bar"><h2 id="importTitle">Nhập tệp phiên</h2><button class="ghost" id="importClose" aria-label="Đóng">×</button></div>
+<dialog id="hubModal" class="dialog-wide" aria-labelledby="hubTitle">
+<div class="bar"><h2 id="hubTitle">Nhập và kiểm tra</h2><button class="ghost" id="hubClose" aria-label="Đóng">×</button></div>
+<div class="hub-tabs" role="tablist" aria-label="Chọn phần việc">
+<button class="hub-tab" id="hubTabSessions" role="tab" aria-selected="true" aria-controls="hubSessions"><span class="dot"></span>Tệp phiên</button>
+<button class="hub-tab" id="hubTabProxy" role="tab" aria-selected="false" aria-controls="hubProxy"><span class="dot"></span>Proxy</button>
+</div>
 <div class="body">
+<section class="hub-pane" id="hubSessions" role="tabpanel" aria-labelledby="hubTabSessions">
 <form id="importForm">
 <label><span>Tệp phiên (chọn được nhiều tệp)</span><input id="importFile" type="file" accept=".session,.txt" multiple required></label>
 <p class="sub">Chọn một hoặc nhiều tệp <b>.session</b> của DEXTER hoặc Telethon, tối đa <span id="importCap">1000</span> tệp mỗi lượt. Tệp nào lỗi vẫn hiện trong danh sách kèm lý do; các tệp còn lại vẫn được nhập. Tài khoản vẫn đăng nhập bình thường trên điện thoại.</p>
 <label class="check"><input id="importCloseAfter" type="checkbox" checked><span>Kiểm tra xong thì tắt kết nối</span></label>
 <p class="sub">Mỗi tệp được đăng nhập thử, ghi kết quả sống hoặc bị hạn chế vào cột sức khoẻ, rồi tắt ngay. Tài khoản chỉ mở lại khi bạn chạy forward.</p>
-<div class="pair">
-<label><span>Proxy.txt cho từng phiên (không bắt buộc)</span><input id="proxyPairFile" type="file" accept=".txt,text/plain"></label>
+<details class="pair" id="pairBox"><summary>Ghép proxy riêng cho từng phiên (không bắt buộc)</summary>
+<label><span>Proxy.txt cho từng phiên</span><input id="proxyPairFile" type="file" accept=".txt,text/plain"></label>
 <p class="sub">Mỗi dòng có thể ghi tên trước địa chỉ: <b>acc01|socks5://host:port</b>. Tên trùng tên tệp phiên thì phiên đó đi đúng proxy ấy ngay lần đăng nhập đầu tiên. Không ghi tên thì ghép theo thứ tự.</p>
 <div class="bar"><button id="pairGo" type="button">Xem trước cặp</button><button id="pairSplit" type="button" disabled>Chia đều</button><button id="pairClear" type="button" disabled>Bỏ ghép tất cả</button></div>
 <p class="sub" id="pairHint" role="status"></p>
 <div id="pairTable" hidden></div>
-</div>
-<div class="bar"><button class="primary" id="importGo">Nhập và đăng nhập</button><button id="importStop" type="button" hidden>Dừng nhập</button></div>
-</form>
+</details>
+<div class="meter" id="importProgress" hidden><span id="importBar"></span></div>
+<p class="sub" id="importSummary" role="status"></p>
+<div id="importResults" hidden><ul id="importList"></ul></div>
 <p id="importError" role="alert"></p>
-<div id="importResults" hidden><p class="sub" id="importSummary" role="status"></p><ul id="importList"></ul></div>
-</div></dialog>
-<dialog id="proxyModal" class="dialog-wide" aria-labelledby="proxyTitle"><div class="bar"><h2 id="proxyTitle">Kiểm tra proxy</h2><button class="ghost" id="proxyClose" aria-label="Đóng">×</button></div>
-<div class="body">
+<div class="hub-actions"><button class="primary" id="importGo">Nhập và đăng nhập</button><button id="importStop" type="button" hidden>Dừng nhập</button></div>
+</form>
+</section>
+<section class="hub-pane" id="hubProxy" role="tabpanel" aria-labelledby="hubTabProxy" hidden>
+<div class="hub-row">
 <label><span>Tệp proxy.txt</span><input id="proxyFile" type="file" accept=".txt,text/plain"></label>
-<p class="sub">Mỗi dòng một proxy: <b>socks5://user:pass@host:port</b>, <b>socks5://host:port</b> hoặc <b>host:port:user:pass</b>. Tối đa 50.000 dòng. Mật khẩu được mã hoá trên máy này và không hiện lại trên màn hình.</p>
 <label><span>Mạng dùng cho mọi thao tác</span><select id="proxyMode"><option value="shared">Proxy (nếu có)</option><option value="direct">Mạng nhà</option></select></label>
+</div>
+<p class="sub">Mỗi dòng một proxy: <b>socks5://user:pass@host:port</b>, <b>socks5://host:port</b> hoặc <b>host:port:user:pass</b>. Tối đa 50.000 dòng. Mật khẩu được mã hoá trên máy này và không hiện lại trên màn hình. Tệp được xuất đúng dạng đã nhập.</p>
 <p class="sub" id="proxyModeNote"></p>
-<div class="bar"><button class="primary" id="proxyCheck" type="button" disabled>Kiểm tra</button><button id="proxyStop" type="button" hidden>Dừng</button><button id="proxyImport" type="button" disabled>Nhập danh sách</button><button id="proxyClear" type="button" class="danger">Xoá tất cả</button></div>
+<div class="hub-actions"><button class="primary" id="proxyCheck" type="button" disabled>Kiểm tra</button><button id="proxyStop" type="button" hidden>Dừng</button><button id="proxyImport" type="button" disabled>Nhập danh sách</button><span class="grow"></span><button id="proxyExportAll" type="button">Xuất tất cả</button><button id="proxyExportPick" type="button">Xuất theo lọc</button><button id="proxyClear" type="button" class="danger">Xoá tất cả</button></div>
 <p id="proxyNote" role="status"></p>
 <div class="meter" id="proxyProgress" hidden><span id="proxyBar"></span></div>
 <p class="sub" id="proxySummary" role="status"></p>
@@ -480,9 +502,9 @@ html[data-view=forward] #forwardPage{display:grid;gap:10px;padding:10px 12px}
 <select id="proxyCountry" aria-label="Lọc theo khu vực"><option value="">Mọi khu vực</option></select>
 <input id="proxyQuery" type="search" placeholder="Tìm host, IP, ghi chú…" aria-label="Tìm proxy">
 </div>
-<div class="bar"><button id="proxyExportAll" type="button">Xuất tất cả</button><button id="proxyExportPick" type="button">Xuất theo lọc</button></div>
 <ul id="proxyTable" class="proxy-table"></ul>
 <div class="bar pager" id="proxyPager" hidden><span class="sub" id="proxyPage"></span><span class="grow"></span><button id="proxyPrev" type="button">‹ Trước</button><button id="proxyNext" type="button">Sau ›</button></div>
+</section>
 </div></dialog>
 <dialog id="tgModal" aria-labelledby="title"><div class="bar"><h2 id="title">Đăng nhập Telegram</h2><button class="ghost" id="tgClose" aria-label="Đóng">×</button></div>
 <div class="body">
@@ -790,10 +812,10 @@ async function refresh(){
   if($("health").className==="status reauth"){$("banner").hidden=true;$("error").textContent=""}
   $("health").textContent="Backend đang chạy";$("health").className="status live";
   $("teleLogin").disabled=saving;$("importSession").disabled=saving||!!data.login;$("proxyPool").disabled=false;$("teleNote").textContent=data.note;
-  if(data.login&&data.login.method!=="import"&&$("importModal").open)$("importModal").close();
   settingsView();
-  if($("importModal").open)drawImportResults();
-  if($("proxyModal").open)drawProxy();
+  // The hub holds both jobs; a login started elsewhere closes the session tab's
+  // form job by itself, so the dialog only redraws whatever is on screen.
+  if($("hubModal").open){drawImportResults();drawProxy()}
   const signature=JSON.stringify([data.accounts,data.total,data.offset,data.counts,data.bulk,data.labels]);
   if(signature!==previous){previous=signature;render()}
   if(data.login&&data.login.method!=="import")displayLogin(data.login);
@@ -880,6 +902,29 @@ $("aliasSave").onclick=async()=>{
 };
 $("aliasCancel").onclick=()=>{aliasOpen=false;$("aliasNote").textContent="";render()};
 $("teleLogin").onclick=()=>openLogin();
+// --- hub: one dialog, two tabs ---------------------------------------
+// The tab a user arrives on decides the dialog; both jobs can run at once and
+// each tab shows its own progress, so a check never hides an import.
+function hubTab(name){
+ const sessions=name!=="proxy";
+ $("hubTabSessions").setAttribute("aria-selected",String(sessions));
+ $("hubTabProxy").setAttribute("aria-selected",String(!sessions));
+ $("hubSessions").hidden=!sessions;
+ $("hubProxy").hidden=sessions;
+ if(!sessions&&!proxyCache.items.length&&!proxyCache.total)proxyRefresh().catch(()=>{});
+}
+function hubLive(){
+ // A local run flag is set the moment a chunk is queued, so the dot shows up
+ // before the first backend poll can answer.
+ $("hubTabSessions").classList.toggle("live",!!(importRun||localImport?.running||data?.imports?.running));
+ const job=data?.proxy?.job;
+ $("hubTabProxy").classList.toggle("live",!!(job&&job.running));
+}
+function hubOpen(tab){
+ $("hubModal").open||$("hubModal").showModal();
+ hubTab(tab);
+ hubLive();
+}
 function openImport(){
  $("importFile").value="";$("importError").textContent="";
  // The box starts ticked; only a choice the user actually saved overrides it.
@@ -887,8 +932,11 @@ function openImport(){
  $("importForm").hidden=false;
  $("importCap").textContent=importMax().toLocaleString("vi-VN");
  drawImportResults();
- if(!$("importModal").open)$("importModal").showModal();
+ hubOpen("sessions");
 }
+$("hubTabSessions").onclick=()=>hubTab("sessions");
+$("hubTabProxy").onclick=()=>hubTab("proxy");
+$("hubClose").onclick=()=>$("hubModal").close();
 const row=(name,cls,note)=>{
  const li=document.createElement("li");li.className=cls;
  li.append(add("b",name),add("small",note||""));
@@ -914,10 +962,18 @@ function showImport(res){
 function drawImportResults(){
  const box=$("importResults"),list=$("importList"),state=localImport||data?.imports;
  while(list.firstChild)list.removeChild(list.firstChild);
+ // The bar belongs to the run, so it stays on screen even before the first row
+ // arrives; the summary line then carries the counts alone.
+ const progress=$("importProgress");
+ const live=!!(state&&state.running);
+ progress.hidden=!state||!live;
+ $("importBar").style.width=live&&state.total?Math.round(100*state.done/state.total)+"%":"0";
+ $("importSummary").textContent=!state?"":live
+  ?("Đang nhập "+state.done+" / "+state.total+" tệp…")
+  :(state.ok+" tệp thành công · "+state.failed+" tệp lỗi");
+ hubLive();
  if(!state||!state.items.length){box.hidden=true;return}
  box.hidden=false;
- $("importSummary").textContent=state.running?("Đang nhập "+state.done+" / "+state.total+" tệp…"):
-  (state.ok+" tệp thành công · "+state.failed+" tệp lỗi");
  const shown=state.items.slice(0,importShow);
  for(const it of shown)
   list.append(it.error?row(it.name,"bad",it.error):row(it.name,"ok","Đã nhập vào phiên "+String(it.slot).padStart(2,"0")));
@@ -935,7 +991,7 @@ let proxyCache={items:[],total:0,offset:0,limit:200,regions:{},state:"",country:
 function proxyOpen(){
  $("proxyFile").value="";$("proxyNote").textContent="";
  proxyCache.offset=0;
- if(!$("proxyModal").open)$("proxyModal").showModal();
+ hubOpen("proxy");
  drawProxy();
  proxyRefresh().then(()=>{if(runningTick())proxyTick()});
 }
@@ -1052,7 +1108,6 @@ async function proxyRefresh(){
  }catch{}
 }
 $("proxyPool").onclick=proxyOpen;
-$("proxyClose").onclick=()=>$("proxyModal").close();
 $("proxyMode").onchange=async()=>{
  const value=$("proxyMode").value;
  try{
@@ -1153,11 +1208,10 @@ function runningTick(){return !!(data?.proxy?.job&&data.proxy.job.running)}
 function proxyTick(){
  clearInterval(proxyTimer);
  proxyTimer=setInterval(async()=>{
-  if(!$("proxyModal").open||!runningTick()){clearInterval(proxyTimer);return}
+  if(!$("hubModal").open||!runningTick()){clearInterval(proxyTimer);return}
   await proxyRefresh();
  },1500);
 }
-$("importClose").onclick=()=>$("importModal").close();
 $("importFile").onchange=()=>{
  const n=($("importFile").files||[]).length;
  $("importError").textContent=n>importMax()?("Mỗi lượt nhập tối đa "+importMax()+" tệp. Bạn đang chọn "+n+" tệp."):"";
