@@ -126,15 +126,43 @@ canvas{display:block;max-width:100%;width:min(240px,100%);height:auto;margin:aut
 #importResults li.bad{color:var(--error)}
 .meter{height:4px;border-radius:2px;background:var(--tint);overflow:hidden}
 .meter span{display:block;height:100%;width:0;background:var(--tone);border-radius:2px;transition:width .2s}
-#proxyList{list-style:none;margin:0;padding:0;display:grid;gap:4px;max-height:300px;overflow:auto}
-#proxyList li{padding:6px 8px;border:1px solid var(--line);border-radius:2px;background:var(--base);font-size:11.5px;display:grid;gap:2px}
-#proxyList li b{overflow-wrap:anywhere;font-weight:600;font-family:var(--mono);font-size:11px}
-#proxyList li small{color:var(--sub);font-size:11px;overflow-wrap:anywhere}
-#proxyList li.alive{border-left:2px solid var(--ok)}
-#proxyList li.slow{border-left:2px solid var(--warn)}
-#proxyList li.dead{border-left:2px solid var(--error);opacity:.72}
-#proxyList li.dead b{text-decoration:line-through}
-#proxyList li.unchecked{border-left:2px solid var(--line)}
+/* The proxy dialog is a checking tool: one tally strip, one filter row, one
+   scrolling table and two export buttons. Everything inside the dialog stays
+   flat and hairline-bordered, and the only strong colour is the state dot. */
+.dialog-wide{width:min(760px,calc(100vw - 24px))}
+.tally{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:4px;overflow:hidden}
+.tally div{background:var(--base);padding:9px 11px;display:grid;gap:2px;min-width:0}
+.tally span{font:10px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--sub)}
+.tally b{font:600 15px var(--mono);font-variant-numeric:tabular-nums;color:var(--fg)}
+.tally div.ok b{color:var(--ok)}
+.tally div.bad b{color:var(--error)}
+.tally div.warn b{color:var(--warn)}
+.filters{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.4fr);gap:6px}
+.filters select,.filters input{min-height:30px;font-size:12px}
+.proxy-table{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:4px;max-height:min(46dvh,380px);overflow:auto;background:var(--base)}
+.proxy-table li{display:grid;grid-template-columns:8px minmax(0,1fr) 52px 62px;gap:8px;align-items:center;padding:7px 10px;border-top:1px solid var(--line);font-size:11.5px}
+.proxy-table li:first-child{border-top:0}
+.proxy-table .dot{width:6px;height:6px;border-radius:50%;background:var(--line-strong);justify-self:center}
+.proxy-table li.alive .dot{background:var(--ok)}
+.proxy-table li.slow .dot{background:var(--warn)}
+.proxy-table li.dead .dot{background:var(--error)}
+.proxy-table .who{min-width:0;display:grid;gap:1px}
+.proxy-table .who b{font:11px var(--mono);font-weight:600;overflow-wrap:anywhere;color:var(--fg)}
+.proxy-table .who small{font:10.5px var(--mono);color:var(--sub);overflow-wrap:anywhere}
+.proxy-table li.dead .who b{color:var(--sub);text-decoration:line-through}
+.proxy-table .geo{font:10.5px var(--mono);letter-spacing:.06em;color:var(--sub);text-align:center;white-space:nowrap}
+.proxy-table .ms{font:10.5px var(--mono);font-variant-numeric:tabular-nums;color:var(--sub);text-align:right;white-space:nowrap}
+.proxy-table li.dead .ms{color:var(--error)}
+.proxy-table .empty{padding:16px 10px;color:var(--sub);font-size:11.5px;text-align:center;display:block} /* grid would centre the dot column */
+.pager .grow{flex:1}
+.pager button{min-height:26px;padding:3px 10px;font-size:11.5px}
+#proxyTally:empty,#proxyPager:empty{display:none}
+@media (max-width:520px){
+.tally{grid-template-columns:repeat(2,minmax(0,1fr))}
+.filters{grid-template-columns:1fr}
+.proxy-table li{grid-template-columns:8px minmax(0,1fr) 46px}
+.proxy-table .ms{display:none}
+}
 #proxyNote{font-size:12px;color:var(--tone);overflow-wrap:anywhere}
 #proxyNote:empty{display:none}
 #importResults li small{color:var(--sub);font-size:11px}
@@ -435,17 +463,26 @@ html[data-view=forward] #forwardPage{display:grid;gap:10px;padding:10px 12px}
 <p id="importError" role="alert"></p>
 <div id="importResults" hidden><p class="sub" id="importSummary" role="status"></p><ul id="importList"></ul></div>
 </div></dialog>
-<dialog id="proxyModal" aria-labelledby="proxyTitle"><div class="bar"><h2 id="proxyTitle">Proxy</h2><button class="ghost" id="proxyClose" aria-label="Đóng">×</button></div>
+<dialog id="proxyModal" class="dialog-wide" aria-labelledby="proxyTitle"><div class="bar"><h2 id="proxyTitle">Kiểm tra proxy</h2><button class="ghost" id="proxyClose" aria-label="Đóng">×</button></div>
 <div class="body">
 <label><span>Tệp proxy.txt</span><input id="proxyFile" type="file" accept=".txt,text/plain"></label>
-<p class="sub">Mỗi dòng một proxy: <b>socks5://user:pass@host:port</b>, <b>socks5://host:port</b> hoặc <b>host:port:user:pass</b>. Mật khẩu được mã hoá trên máy này và không hiện lại trên màn hình.</p>
+<p class="sub">Mỗi dòng một proxy: <b>socks5://user:pass@host:port</b>, <b>socks5://host:port</b> hoặc <b>host:port:user:pass</b>. Tối đa 50.000 dòng. Mật khẩu được mã hoá trên máy này và không hiện lại trên màn hình.</p>
 <label><span>Mạng dùng cho mọi thao tác</span><select id="proxyMode"><option value="shared">Proxy (nếu có)</option><option value="direct">Mạng nhà</option></select></label>
 <p class="sub" id="proxyModeNote"></p>
-<div class="bar"><button class="primary" id="proxyImport" type="button" disabled>Nhập proxy</button><button id="proxyCheck" type="button" disabled>Kiểm tra proxy</button><button id="proxyStop" type="button" hidden>Dừng kiểm tra</button><button id="proxyAssign" type="button" disabled>Gán cho tài khoản đang chọn</button><button id="proxyClear" type="button" class="danger">Xoá tất cả proxy</button></div>
+<div class="bar"><button class="primary" id="proxyCheck" type="button" disabled>Kiểm tra</button><button id="proxyStop" type="button" hidden>Dừng</button><button id="proxyImport" type="button" disabled>Nhập danh sách</button><button id="proxyClear" type="button" class="danger">Xoá tất cả</button></div>
 <p id="proxyNote" role="status"></p>
 <div class="meter" id="proxyProgress" hidden><span id="proxyBar"></span></div>
 <p class="sub" id="proxySummary" role="status"></p>
-<ul id="proxyList" class="list"></ul>
+<div class="tally" id="proxyTally" aria-live="polite"></div>
+<p class="sub" id="proxyLost" hidden></p>
+<div class="filters">
+<select id="proxyState" aria-label="Lọc theo trạng thái"><option value="">Mọi trạng thái</option><option value="alive">Sống</option><option value="slow">Sống · chậm</option><option value="dead">Chết</option><option value="unchecked">Chưa kiểm tra</option></select>
+<select id="proxyCountry" aria-label="Lọc theo khu vực"><option value="">Mọi khu vực</option></select>
+<input id="proxyQuery" type="search" placeholder="Tìm host, IP, ghi chú…" aria-label="Tìm proxy">
+</div>
+<div class="bar"><button id="proxyExportAll" type="button">Xuất tất cả</button><button id="proxyExportPick" type="button">Xuất theo lọc</button></div>
+<ul id="proxyTable" class="proxy-table"></ul>
+<div class="bar pager" id="proxyPager" hidden><span class="sub" id="proxyPage"></span><span class="grow"></span><button id="proxyPrev" type="button">‹ Trước</button><button id="proxyNext" type="button">Sau ›</button></div>
 </div></dialog>
 <dialog id="tgModal" aria-labelledby="title"><div class="bar"><h2 id="title">Đăng nhập Telegram</h2><button class="ghost" id="tgClose" aria-label="Đóng">×</button></div>
 <div class="body">
@@ -892,21 +929,35 @@ $("importSession").onclick=openImport;
 // --- proxy pool -------------------------------------------------------
 const proxyStates={alive:["Sống","alive"],slow:["Sống · chậm","slow"],dead:["Chết","dead"],unchecked:["Chưa kiểm tra","unchecked"]};
 let proxyTimer=null;
-let proxyCache={items:[],running:false};
+// The dialog keeps one page of rows, not the pool: fifty thousand rows can only
+// be browsed a page at a time, and the filter runs on the server.
+let proxyCache={items:[],total:0,offset:0,limit:200,regions:{},state:"",country:"",q:"",running:false};
 function proxyOpen(){
  $("proxyFile").value="";$("proxyNote").textContent="";
+ proxyCache.offset=0;
  if(!$("proxyModal").open)$("proxyModal").showModal();
  drawProxy();
  proxyRefresh().then(()=>{if(runningTick())proxyTick()});
 }
+function proxyPages(){
+ const shown=Math.min(proxyCache.limit,proxyCache.total-proxyCache.offset);
+ return "Dòng "+(proxyCache.total?proxyCache.offset+1:0)+"–"+Math.max(proxyCache.offset,proxyCache.offset+shown)+" / "+proxyCache.total;
+}
+function proxyFilter(){
+ // One filter object for the list and for the export, so "Xuất theo lọc" writes
+ // exactly the rows the table is showing.
+ return {state:proxyCache.state,country:proxyCache.country,q:proxyCache.q.trim()};
+}
 function drawProxy(){
  const pool=data?.proxy||{};
  const job=pool.job||null,running=!!(job&&job.running);
- $("proxyCheck").disabled=!pool.total||running||busy;
+ const counts=pool.counts||{};
+ const alive=pool.alive||0,slow=counts.slow||0,dead=pool.dead||0;
+ const unchecked=counts.unchecked||0,total=pool.total||0;
+ $("proxyCheck").disabled=!total||running||busy;
  $("proxyImport").disabled=busy;
  $("proxyStop").hidden=!running;
- $("proxyAssign").disabled=!selection.size||!(pool.alive||0)||busy;
- $("proxyClear").disabled=busy||!pool.total;
+ $("proxyClear").disabled=busy||!total;
  $("proxyMode").value=pool.mode||"shared";
  $("proxyModeNote").textContent=pool.mode==="direct"
   ?"Đăng nhập, nhập phiên và kiểm tra đều dùng mạng nhà; proxy được bỏ qua."
@@ -914,32 +965,91 @@ function drawProxy(){
  $("proxyProgress").hidden=!job;
  $("proxyBar").style.width=job&&job.total?Math.round(100*job.done/job.total)+"%":"0";
  $("proxySummary").textContent=job?(running?("Đang kiểm tra "+job.done+" / "+job.total+" proxy…"):("Đã kiểm tra "+job.total+" proxy"))
-  :(pool.total?("Đang có "+pool.total+" proxy · "+(pool.alive||0)+" sống · "+(pool.dead||0)+" chết"):"Chưa nhập proxy nào.");
- const list=$("proxyList");
- while(list.firstChild)list.removeChild(list.firstChild);
- if(!pool.total)return;
- const items=pool.items||proxyCache.items||[];
+  :"";
+ const tally=$("proxyTally");
+ tally.innerHTML="";
+ const cells=[["Tổng","",total],["Sống","ok",alive],["Chết","bad",dead],["Chưa kiểm tra","warn",unchecked]];
+ for(const [name,cls,value] of cells){
+  const box=document.createElement("div");
+  if(cls)box.className=cls;
+  box.append(add("span",name),add("b",String(value)));
+  tally.append(box);
+ }
+ // A password this machine can no longer open is the one fault that looks like
+ // a network error, so it gets its own line instead of being folded into "chết".
+ const lostRows=proxyCache.items.filter(it=>it.lost).length;
+ const lostLine=$("proxyLost");
+ lostLine.hidden=!lostRows;
+ lostLine.textContent=lostRows?("Có proxy còn mật khẩu nhưng máy này không mở được (thường sau khi cài lại Windows). Nhập lại tệp proxy.txt để sửa mật khẩu."):"";
+ // The region filter is built from the whole pool, so a region that only lives
+ // on page 40 is still selectable.
+ const geo=$("proxyCountry");
+ const want=proxyCache.country;
+ geo.innerHTML="";
+ geo.append(new Option("Mọi khu vực",""));
+ for(const [code,n] of Object.entries(proxyCache.regions||{}).sort()){
+  geo.append(new Option(code+" · "+n,code));
+ }
+ geo.value=want;
+ $("proxyState").value=proxyCache.state;
+ $("proxyQuery").value=proxyCache.q;
+ const exportAll=total>0,exportPick=proxyCache.total>0;
+ $("proxyExportAll").disabled=!exportAll;
+ $("proxyExportPick").disabled=!exportPick;
+ const table=$("proxyTable");
+ table.innerHTML="";
+ const items=proxyCache.items||[];
+ if(!items.length){
+  table.append(add("li","empty",total?"Không có proxy nào khớp bộ lọc.":"Chưa nhập proxy nào. Chọn tệp proxy.txt rồi bấm Nhập danh sách."));
+ }else{
+  for(const it of items){
+   const li=document.createElement("li");
+   li.className=it.state||"unchecked";
+   li.append(add("span","","dot"));
+   const who=document.createElement("span");who.className="who";
+   who.append(add("b",it.label));
+   const bits=[];
+   if(it.ms)bits.push(it.ms+" ms");
+   if(it.exit_ip)bits.push("IP "+it.exit_ip);
+   if(it.used)bits.push(it.used+" tài khoản");
+   if(it.note)bits.push(it.note);
+   if(it.lost)bits.push("mất mật khẩu");
+   who.append(add("small",bits.length?bits.join(" · "):"chưa kiểm tra"));
+   li.append(who,add("span",it.country||"—","geo"),add("span",it.state==="dead"?"chết":(it.ms?it.ms+" ms":"—"),"ms"));
+   table.append(li);
+  }
+ }
+ $("proxyPager").hidden=proxyCache.total<=proxyCache.limit;
+ $("proxyPage").textContent=proxyPages();
+ $("proxyPrev").disabled=proxyCache.offset<=0;
+ $("proxyNext").disabled=proxyCache.offset+proxyCache.limit>=proxyCache.total;
  // The 1.5 s account refresh carries the pool counts but not the detail rows,
- // so a finished check asks for the detail list exactly once.
+ // so a finished check asks for the detail page exactly once.
  const jobRunning=!!(job&&job.running);
  if(proxyCache.running&&!jobRunning){proxyCache.running=false;proxyRefresh()}
  if(jobRunning)proxyCache.running=true;
- for(const it of items.slice(0,300)){
-  const info=proxyStates[it.state]||proxyStates.unchecked;
-  const li=document.createElement("li");li.className=it.state||"unchecked";
-  const bits=[];
-  if(it.user)bits.push("user "+it.user);
-  if(it.ms)bits.push(it.ms+" ms");
-  if(it.exit_ip)bits.push("IP thoát "+it.exit_ip);
-  if(it.used)bits.push(it.used+" tài khoản");
-  if(it.note)bits.push(it.note);
-  li.append(add("b",it.label),add("small",info[0]+(bits.length?" · "+bits.join(" · "):"")));
-  list.append(li);
- }
- if(items.length>300)list.append(row("Còn "+(items.length-300)+" proxy nữa","","Chỉ hiện 300 proxy đầu tiên để trang không bị nặng."));
 }
 async function proxyRefresh(){
- try{const res=await api("/proxy",{do:"list"});proxyCache.items=res.items||[];const pool=data?.proxy||{};data={...(data||{}),proxy:{...pool,items:proxyCache.items}};drawProxy()}catch{}
+ try{
+  const f=proxyFilter();
+  const res=await api("/proxy",{do:"list",...f,offset:proxyCache.offset});
+  proxyCache.items=res.items||[];
+  proxyCache.total=res.total||0;
+  proxyCache.limit=res.limit||200;
+  proxyCache.regions=res.regions||{};
+  // A filter that shrank the pool can leave the offset past the last page.
+  if(proxyCache.offset>=proxyCache.total&&proxyCache.offset>0){
+   proxyCache.offset=Math.max(0,Math.floor((proxyCache.total-1)/proxyCache.limit)*proxyCache.limit);
+   return proxyRefresh();
+  }
+  // The strip comes with the page, so the tally and the table are never one
+  // import behind each other.
+  const pool=data?.proxy||{};
+  data={...(data||{}),proxy:{...pool,items:proxyCache.items,
+   counts:res.counts??pool.counts??{},total:res.pool??pool.total??0,
+   alive:res.alive??pool.alive??0,dead:res.dead??pool.dead??0}};
+  drawProxy();
+ }catch{}
 }
 $("proxyPool").onclick=proxyOpen;
 $("proxyClose").onclick=()=>$("proxyModal").close();
@@ -959,7 +1069,7 @@ $("proxyImport").onclick=async()=>{
  if(!file)return;
  $("proxyNote").textContent="Đang đọc tệp…";$("proxyImport").disabled=true;
  try{
-  if(file.size>1024*1024)throw Error("Tệp proxy lớn hơn 1 MB.");
+  if(file.size>4*1024*1024)throw Error("Tệp proxy lớn hơn 4 MB.");
   const text=await file.text();
   const res=await api("/proxy",{do:"import",text},60000);
   // "repaired" is a proxy the file already contained whose saved password this
@@ -988,17 +1098,56 @@ $("proxyCheck").onclick=async()=>{
 $("proxyStop").onclick=async()=>{
  try{await api("/proxy",{do:"stop"});$("proxyNote").textContent="Đã dừng kiểm tra.";await proxyRefresh()}catch(err){$("proxyNote").textContent=err.message}
 };
-$("proxyAssign").onclick=async()=>{
- if(!selection.size)return;
- try{
-  const res=await api("/proxy",{do:"assign",slots:[...selection]});
-  $("proxyNote").textContent="Đã gán proxy cho "+res.assigned+" tài khoản.";
-  await proxyRefresh();
- }catch(err){$("proxyNote").textContent=err.message}
+// --- filters, paging and export --------------------------------------
+// A filter change always returns to the first page: keeping the offset would
+// show "Dòng 401–600 / 220" after narrowing the pool.
+function proxyFilterChanged(){
+ proxyCache.offset=0;
+ return proxyRefresh();
+}
+$("proxyState").onchange=()=>{proxyCache.state=$("proxyState").value;proxyFilterChanged()};
+$("proxyCountry").onchange=()=>{proxyCache.country=$("proxyCountry").value;proxyFilterChanged()};
+let proxyQueryTimer=null;
+$("proxyQuery").oninput=()=>{
+ clearTimeout(proxyQueryTimer);
+ proxyQueryTimer=setTimeout(()=>{proxyCache.q=$("proxyQuery").value;proxyFilterChanged()},220);
 };
+$("proxyPrev").onclick=()=>{proxyCache.offset=Math.max(0,proxyCache.offset-proxyCache.limit);proxyRefresh()};
+$("proxyNext").onclick=()=>{proxyCache.offset+=proxyCache.limit;proxyRefresh()};
+async function proxyExport(filtered){
+ // The file is built by the backend so fifty thousand lines never pass through
+ // the panel, and the download keeps the password: the file must import again.
+ const body={do:"export",...(filtered?proxyFilter():{})};
+ try{
+  const r=await fetch("/proxy",{method:"POST",headers:{"X-Dexter":token,"Content-Type":"application/json"},
+   body:JSON.stringify(body),cache:"no-store",credentials:"omit",redirect:"error"});
+  if(!r.ok){
+   const d=await r.json().catch(()=>null);
+   throw Error((d&&d.error)||"Không thể xuất tệp proxy.");
+  }
+  const text=await r.text();
+  if(!text.trim())throw Error("Không có proxy nào để xuất.");
+  const lines=text.trimEnd().split("\n").length;
+  const url=URL.createObjectURL(new Blob([text],{type:"text/plain;charset=utf-8"}));
+  const link=document.createElement("a");
+  link.href=url;link.download="proxy.txt";
+  document.body.append(link);link.click();link.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),20000);
+  $("proxyNote").textContent="Đã xuất "+lines+" proxy.";
+ }catch(err){$("proxyNote").textContent=err.message}
+}
+$("proxyExportAll").onclick=()=>proxyExport(false);
+$("proxyExportPick").onclick=()=>proxyExport(true);
 $("proxyClear").onclick=async()=>{
  if(!await confirmAction("Xoá toàn bộ proxy đã nhập và bỏ gán cho mọi tài khoản?"))return;
- try{await api("/proxy",{do:"clear"});proxyCache={items:[],running:false};data={...(data||{}),proxy:null};$("proxyNote").textContent="Đã xoá proxy.";drawProxy()}catch(err){$("proxyNote").textContent=err.message}
+ try{
+  await api("/proxy",{do:"clear"});
+  proxyCache={items:[],total:0,offset:0,limit:200,regions:{},state:"",country:"",q:"",running:false};
+  data={...(data||{}),proxy:null};
+  $("proxyState").value="";$("proxyCountry").value="";$("proxyQuery").value="";
+  $("proxyNote").textContent="Đã xoá proxy.";
+  drawProxy();
+ }catch(err){$("proxyNote").textContent=err.message}
 };
 function runningTick(){return !!(data?.proxy?.job&&data.proxy.job.running)}
 function proxyTick(){

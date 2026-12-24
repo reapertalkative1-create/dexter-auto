@@ -38,7 +38,9 @@ const parent={postMessage(event,to){assert.equal(to,"https://dexter-auto.finnhr.
 const window={addEventListener(name,fn){if(name==="message")listener=fn}};
 const tiles=["tileTotal","tileLive","tileSaved","tileAttention","tileSelected"];
 tiles.forEach(id=>$(id).dataset[id==="tileTotal"?"filter":id==="tileSelected"?"clear":"filter"]=id==="tileTotal"?"":id==="tileLive"?"live":id==="tileSaved"?"saved":id==="tileAttention"?"attention":"1");
-const ctx={window,parent,setTimeout,clearTimeout,document:{getElementById:$,createElement:()=>new Element(),documentElement:new Element(),querySelectorAll:(sel)=>sel.startsWith(".dash .tile")?tiles.map($).filter(el=>sel.includes("[data-filter]")?"filter" in el.dataset:true):[]},location:{hash:"#"+process.env.TEST_KEY,pathname:"/"},history:{replaceState(){}},localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},AbortSignal,setInterval(fn){tick=fn},fetch:(path,opts)=>{
+// The page builds <option> nodes for the region filter, so the shim needs one.
+class Option {constructor(text,value){this.text=text;this.value=value;this.textContent=text}}
+const ctx={window,parent,setTimeout,clearTimeout,Option,document:{getElementById:$,createElement:()=>new Element(),documentElement:new Element(),querySelectorAll:(sel)=>sel.startsWith(".dash .tile")?tiles.map($).filter(el=>sel.includes("[data-filter]")?"filter" in el.dataset:true):[]},location:{hash:"#"+process.env.TEST_KEY,pathname:"/"},history:{replaceState(){}},localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},AbortSignal,setInterval(fn){tick=fn},fetch:(path,opts)=>{
  if(path==="/configure")writes++;
  return fetch(origin+path,{...opts,headers:{...opts.headers,Origin:origin}});
 }};
@@ -75,12 +77,20 @@ for(const id of ["importResults","importSummary","importList"])assert(id in ids,
 assert(/id="importStop"/.test(markup)&&/id="importCap"/.test(markup),"import ceiling shown");
 assert(/id="proxyPool"[^>]*>Proxy</.test(markup),"proxy button");
 assert(/id="proxyFile"[^>]*type="file"/.test(markup),"proxy file picker");
-for(const id of ["proxyList","proxySummary","proxyCheck","proxyStop","proxyAssign","proxyClear"])assert(id in ids,id);
+// The dialog is a checker: a tally strip, a filter row, one paged table and two
+// export buttons. Nothing that binds a proxy to an account belongs in it.
+for(const id of ["proxyTable","proxyTally","proxySummary","proxyCheck","proxyStop","proxyClear",
+                 "proxyState","proxyCountry","proxyQuery","proxyPager","proxyPrev","proxyNext",
+                 "proxyExportAll","proxyExportPick","proxyLost"])assert(id in ids,id);
+assert(!("proxyAssign" in ids),"no assign button in the checking dialog");
 assert(/socks5:\/\/user:pass@host:port/.test(markup),"proxy format hint");
+assert(/Xoá tất cả/.test(markup),"wipe keeps its red confirmation");
 assert(!$("proxyModal").open);
 $("proxyPool").onclick();
 assert($("proxyModal").open);
-assert($("proxyCheck").disabled&&$("proxyAssign").disabled,"nothing to check before a file is picked");
+// Nothing to check before a file is picked, and no export without rows.
+assert($("proxyCheck").disabled,"nothing to check before a file is picked");
+assert($("proxyExportAll").disabled&&$("proxyExportPick").disabled,"nothing to export");
 $("proxyClose").onclick();
 assert(!$("proxyModal").open);
 assert(!$("importModal").open);

@@ -5,6 +5,7 @@ node_modules/
 .wrangler/
 __pycache__/
 *.pyc
+.venv/
 data/
 *.session*
 *.db

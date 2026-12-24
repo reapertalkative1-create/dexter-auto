@@ -56,7 +56,8 @@ class ProxyQueue(unittest.IsolatedAsyncioTestCase):
             state["peak"] = max(state["peak"], state["active"])
             try:
                 await asyncio.sleep(.02)
-                return 200, "203.0.113.9"
+                # The third field is the exit region the panel now shows.
+                return 200, "203.0.113.9", "VN"
             finally:
                 state["active"] -= 1
 

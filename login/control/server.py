@@ -228,7 +228,8 @@ class Controller:
             elif action=="assign":reply={"ok":True,"assigned":self.backend.proxy_assign(data)}
             elif action=="mode":reply={"ok":True,"mode":self.backend.proxy_set_mode(data.get("value"))}
             elif action=="plan":reply={"ok":True,**self.backend.proxy_plan(data)}
-            else:reply={"ok":True,**self.backend.proxy_list()}
+            elif action=="export":return 200,self.backend.proxy_export(data),""
+            else:reply={"ok":True,**self.backend.proxy_list(data)}
         elif m:
             if m[1]=="forget":
                 if data.get("confirm") is not True:raise Problem("Hãy xác nhận xoá tài khoản.")
@@ -261,13 +262,22 @@ class Controller:
         except (OSError,PermissionError):code,payload,cors=500,{"error":"Kiểm tra quyền ghi thư mục dữ liệu."},""
         except Exception:code,payload,cors=400,{"error":"Yêu cầu không hợp lệ."},""
         mime="text/html" if isinstance(payload,bytes) else "application/json"
-        data=payload if isinstance(payload,bytes) else (b"" if code==204 else json.dumps(payload).encode())
+        extra=""
+        if isinstance(payload,str):
+            # A plain-text export: the panel downloads it straight to the disk,
+            # so the body is text and the filename is fixed server-side.
+            mime,data="text/plain",payload.encode("utf-8")
+            extra=('Content-Disposition: attachment; filename="proxy.txt"\r\n')
+        elif isinstance(payload,bytes):
+            data=payload
+        else:
+            data=b"" if code==204 else json.dumps(payload).encode()
         is_panel=mime=="text/html"
         corp="cross-origin" if is_panel else "same-origin"
         ancestors=WEB_ORIGIN if is_panel else "'none'"
         with suppress(OSError):
             writer.write((f"HTTP/1.1 {code} Response\r\n{cors}Connection: close\r\nContent-Type: {mime}; charset=utf-8\r\n"
-                          f"Content-Length: {len(data)}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n"
+                          f"Content-Length: {len(data)}\r\n{extra}Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n"
                           f"X-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: {corp}\r\n"
                           f"Content-Security-Policy: default-src 'none'; script-src 'nonce-{self.nonce}'; style-src 'nonce-{self.nonce}'; connect-src 'self'; frame-ancestors {ancestors}; base-uri 'none'; form-action 'none'\r\n\r\n").encode()+data)
             await writer.drain()

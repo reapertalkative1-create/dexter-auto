@@ -61,7 +61,7 @@ class ContextReuse(unittest.IsolatedAsyncioTestCase):
         self.count_contexts()
         try:
             for _ in range(3):
-                ms, ip = await backend._proxy_live(self.row, "")
+                ms, ip, country = await backend._proxy_live(self.row, "")
                 # Loopback can finish under 1 ms, which rounds to zero; the
                 # contract is a non-negative latency and the real exit IP.
                 self.assertGreaterEqual(ms, 0)

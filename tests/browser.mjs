@@ -100,9 +100,15 @@ try{
  assert.equal(await panel.locator("#proxyCheck").isDisabled(),true);
  await panel.locator("#proxyFile").setInputFiles({name:"proxy.txt",mimeType:"text/plain",buffer:Buffer.from("socks5://127.0.0.1:9\nnot a proxy\n")});
  await panel.locator("#proxyImport").click();
- await panel.locator("#proxyList li").first().waitFor({timeout:20000});
+ // The dialog is a checker now: an import lands in a paged table, and the bad
+ // line is reported in the note instead of living as a list row.
+ await panel.locator("#proxyTable li").first().waitFor({timeout:20000});
  assert.match(await panel.locator("#proxyNote").innerText(),/Đã thêm 1 proxy/);
- assert.equal(await panel.locator("#proxyList li").count(),1);
+ assert.equal(await panel.locator("#proxyTable li").count(),1);
+ // The tally counts the whole pool, so one row must read as one proxy in total.
+ // innerText applies the CSS uppercase, so the label arrives as TỔNG.
+ assert.match(await panel.locator("#proxyTally").innerText(),/TỔNG\s*1/i);
+ assert.equal(await panel.locator("#proxyExportAll").isDisabled(),false);
  await panel.locator("#proxyClose").click();
  await panel.locator("#proxyModal").waitFor({state:"hidden",timeout:4000});
  // API credentials come first: a batch import refuses to start without them,

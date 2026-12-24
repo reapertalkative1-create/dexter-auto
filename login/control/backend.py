@@ -13,6 +13,7 @@ import tempfile
 import time
 from collections import deque
 from contextlib import suppress
+from urllib.parse import quote
 
 MAX_SLOTS = 50000
 PAGE_SIZE = 100
@@ -20,7 +21,10 @@ PAGE_SIZE = 100
 BULK_LIMIT = MAX_SLOTS
 BULK_WORKERS = 4
 MAX_LABEL = 24
-MAX_IMPORT = 1024 * 1024
+# A proxy.txt of fifty thousand lines is about 3 MB, so the ceiling has to sit
+# above that; session files are still capped by the same constant because a
+# single .session above it is not a session file.
+MAX_IMPORT = 4 * 1024 * 1024
 # A selection is no longer capped at a thousand files: the panel sends the whole
 # batch and the backend runs it at a bounded width.
 IMPORT_LIMIT = MAX_SLOTS
@@ -83,7 +87,8 @@ FORWARD_RETRY = 1        # one retry when the network drops a single send
 FORWARD_RETRY_WAIT = 30  # seconds to wait before that one retry
 FORWARD_STATE = ("idle", "ready", "running", "paused", "done")
 SESSION_COLUMNS = ("dc_id","server_address","port","auth_key","takeout_id")
-PROXY_LIMIT = 20000      # lines accepted from one proxy.txt
+PROXY_LIMIT = 50000      # lines accepted from one proxy.txt
+PROXY_PAGE = 200         # rows the proxy dialog shows per page
 PROXY_BATCH = 200        # check results written per transaction
 PROXY_TIMEOUT = 8        # seconds to open the proxy socket
 PROXY_ATTEMPTS = 3       # proxies tried for one login/import/connect
@@ -414,7 +419,7 @@ class Registry:
             exit_ip TEXT NOT NULL DEFAULT '', checked INTEGER NOT NULL DEFAULT 0,
             UNIQUE(kind, host, port, user, secret))""")
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(proxies)")}
-        for extra in ("state", "note", "exit_ip", "name"):
+        for extra in ("state", "note", "exit_ip", "name", "country"):
             if extra not in columns:
                 self.db.execute(f"ALTER TABLE proxies ADD COLUMN {extra} TEXT NOT NULL DEFAULT ''")
         for extra in ("ms", "checked"):
@@ -545,11 +550,16 @@ class Registry:
         per proxy made the queue spend most of its time waiting for the disk.
         """
         now = int(time.time())
+        # A result may carry the exit region as a sixth field (the country the
+        # echo endpoint reported); the older five-field callers keep working.
+        def row(item):
+            pid, state, note, ms, exit_ip = item[:5]
+            country = item[5].strip().upper()[:2] if len(item) > 5 else ""
+            return (state, note[:120], int(ms or 0), exit_ip[:64], country, now, pid)
         with self.db:
             self.db.executemany(
-                "UPDATE proxies SET state=?, note=?, ms=?, exit_ip=?, checked=? WHERE id=?",
-                [(state, note[:120], int(ms or 0), exit_ip[:64], now, pid)
-                 for pid, state, note, ms, exit_ip in items])
+                "UPDATE proxies SET state=?, note=?, ms=?, exit_ip=?, country=?,"
+                " checked=? WHERE id=?", map(row, items))
 
     def proxy_for(self, slot):
         """The proxy bound to one account, or None."""
@@ -1039,7 +1049,10 @@ async def _proxy_live(row, password, timeout=PROXY_TIMEOUT):
             if head.startswith(b"HTTP/") and b" 200" in head.split(b"\r\n", 1)[0]:
                 body = head.split(b"\r\n\r\n", 1)[1].decode("ascii", "ignore")
                 found = re.search(r"ip=([0-9a-fA-F:.]+)", body)
-                return elapsed, (found[1] if found else "")
+                # The trace body also carries loc=VN: the country the exit IP
+                # was assigned in, which is what a user means by a proxy region.
+                where = re.search(r"^loc=([A-Za-z]{2})$", body, re.M)
+                return elapsed, (found[1] if found else ""), (where[1] if where else "")
             raise ValueError("Proxy trả lời lỗi từ web.")
         except (ProxyError, ProxyConnectionError, ProxyTimeoutError, OSError,
                 ssl.SSLError, asyncio.TimeoutError) as exc:
@@ -1502,7 +1515,7 @@ class Backend:
         if not isinstance(text, str):
             raise Problem("Hãy chọn tệp proxy.txt.")
         if len(text) > MAX_IMPORT:
-            raise Problem("Tệp proxy lớn hơn 1 MB.")
+            raise Problem("Tệp proxy lớn hơn 4 MB.")
         rows, errors = parse_proxies(text)
         if not rows and not errors:
             raise Problem("Tệp proxy không có dòng nào đọc được.")
@@ -1530,35 +1543,119 @@ class Backend:
                 "errors": [{"line": n, "reason": why} for n, why in errors[:100]],
                 "error_count": len(errors)}
 
-    def proxy_list(self):
+    def proxy_match(self, row, state="", country="", query=""):
+        """True when one stored proxy belongs to the filter the panel asked for."""
+        own = row["state"] or "unchecked"
+        # "alive" is the working group as the counts strip shows it: a proxy that
+        # answers fast and one that answers slowly are both usable for a login.
+        if state == "alive":
+            if own not in ("alive", "slow"):
+                return False
+        elif state and own != state:
+            return False
+        if country and (row.get("country") or "").upper() != country.upper():
+            return False
+        if query:
+            hay = f'{row["host"]}:{row["port"]} {row["user"]} {row["exit_ip"]} {row["note"]}'.lower()
+            if query.lower() not in hay:
+                return False
+        return True
+
+    def proxy_list(self, data=None):
+        """One page of the pool, filtered on the server.
+
+        Fifty thousand rows cannot be shipped to the panel on every 1.5 s poll,
+        and shipping them once still costs the browser a list it will never
+        scroll through. The filter runs here and only one page travels.
+        """
+        data = data or {}
+        state = str(data.get("state") or "")
+        if state not in ("", "alive", "slow", "dead", "unchecked"):
+            state = ""
+        country = str(data.get("country") or "")[:2]
+        query = str(data.get("q") or "").strip()[:60]
+        try:
+            offset = max(0, int(data.get("offset") or 0))
+        except (TypeError, ValueError):
+            offset = 0
         rows = self.registry.proxy_rows()
+        # The region list is built from the whole pool, not the page: a filter
+        # that only shows the regions of the 200 rows on screen is useless.
+        regions = {}
+        for row in rows:
+            code = (row.get("country") or "").upper()
+            if code:
+                regions[code] = regions.get(code, 0) + 1
+        keep = [row for row in rows if self.proxy_match(row, state, country, query)]
         bindings = self.registry.proxy_bindings()
         by_proxy = {}
         for slot, pid in bindings.items():
             by_proxy.setdefault(pid, []).append(slot)
         items = []
-        for row in rows:
+        for row in keep[offset:offset + PROXY_PAGE]:
             items.append({"id": row["id"], "label": proxy_label(row),
                           "user": row["user"], "state": row["state"] or "unchecked",
                           "note": row["note"], "ms": row["ms"],
                           "exit_ip": row["exit_ip"], "checked": row["checked"],
+                          "country": (row.get("country") or "").upper(),
+                          "lost": _proxy_lost(row),
                           "slots": sorted(by_proxy.get(row["id"], []))[:20],
                           "used": len(by_proxy.get(row["id"], []))})
-        return {"items": items}
+        # The strip rides with the page. It used to ride with the snapshot poll,
+        # which lags behind an import by a tick, so a table of 1 row showed a
+        # total of 0 until the next refresh.
+        counts = self.registry.proxy_count()
+        return {"items": items, "total": len(keep), "offset": offset,
+                "limit": PROXY_PAGE, "regions": regions,
+                "counts": counts, "pool": sum(counts.values()),
+                "alive": counts.get("alive", 0) + counts.get("slow", 0),
+                "dead": counts.get("dead", 0)}
+
+    def proxy_export(self, data=None):
+        """The pool as proxy.txt text: kind://user:pass@host:port, one per line.
+
+        The file is written to be importable again, so the password travels in
+        the clear and the caller decides where the file goes. Dead rows are
+        skipped unless the caller asked for them, because exporting a file full
+        of proxies that do not answer is not what "xuất tệp" means.
+        """
+        data = data or {}
+        state = str(data.get("state") or "")
+        if state not in ("", "alive", "slow", "dead", "unchecked"):
+            raise Problem("Loại proxy cần xuất không hợp lệ.")
+        country = str(data.get("country") or "")[:2]
+        # The export answers the same filter the table shows, so a search term
+        # has to reach it too; exporting the whole pool after a search is the
+        # one thing a user would not expect from "Xuất theo lọc".
+        query = str(data.get("q") or "").strip()[:60]
+        lines = []
+        for row in self.registry.proxy_rows():
+            if not self.proxy_match(row, state, country, query):
+                continue
+            password = _proxy_secret(row)
+            if row["user"]:
+                who = quote(row["user"], safe="")
+                if password:
+                    who += ":" + quote(password, safe="")
+                address = f'{row["kind"]}://{who}@{row["host"]}:{row["port"]}'
+            else:
+                address = f'{row["kind"]}://{row["host"]}:{row["port"]}'
+            lines.append(address)
+        return "\n".join(lines) + ("\n" if lines else "")
 
     async def _proxy_check(self, pid, row):
         if self.proxy_job is None:
             return None
         password = _proxy_secret(row)
         try:
-            ms, exit_ip = await _proxy_live(row, password)
+            ms, exit_ip, country = await _proxy_live(row, password)
         except ValueError as exc:
-            return pid, "dead", str(exc)[:120], 0, ""
+            return pid, "dead", str(exc)[:120], 0, "", ""
         except Exception as exc:
-            return pid, "dead", _proxy_reason(exc, row), 0, ""
+            return pid, "dead", _proxy_reason(exc, row), 0, "", ""
         finally:
             password = None
-        return (pid, "slow" if ms > PROXY_SLOW else "alive", "", ms, exit_ip)
+        return (pid, "slow" if ms > PROXY_SLOW else "alive", "", ms, exit_ip, country)
 
     def proxy_check_start(self):
         if self.proxy_job and self.proxy_job["running"]:

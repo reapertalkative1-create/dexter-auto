@@ -167,7 +167,12 @@ class Local(unittest.IsolatedAsyncioTestCase):
         h,raw=(await reader.read()).split(b"\r\n\r\n",1)
         writer.close();await writer.wait_closed()
         self.assertIn(b"no-store",h)
-        return int(h.split()[1]),raw if b"text/html" in h else json.loads(raw)
+        # Kept for callers that must inspect a header (the export filename).
+        self.last_headers=h
+        # A proxy export answers with a plain-text body; every other route is JSON.
+        if b"text/html" in h or b"text/plain" in h:
+            return int(h.split()[1]),raw
+        return int(h.split()[1]),json.loads(raw)
     async def post(self,path,body={}):
         n,d=await self.request(path,body)
         self.assertEqual(n,202,d)
@@ -955,7 +960,8 @@ class Local(unittest.IsolatedAsyncioTestCase):
             seen.append(row["host"])
             if row["host"]=="5.6.7.8":
                 raise ValueError("Proxy từ chối kết nối.")
-            return (300 if password else 4000), "203.0.113.9"
+            # The region rides with the result: the trace body carries loc=VN.
+            return (300 if password else 4000), "203.0.113.9", "VN"
         original=mod._proxy_live
         mod._proxy_live=fake_live
         try:
@@ -1002,6 +1008,69 @@ class Local(unittest.IsolatedAsyncioTestCase):
         second=self.b.proxy_pick(2)
         self.assertNotEqual(second["id"],bound)
         self.assertEqual(self.b.registry.proxy_for(2),second["id"])
+
+    async def test_proxy_list_filters_pages_and_exports(self):
+        # Fifty thousand rows cannot travel to the panel, so the filter and the
+        # page are decided here. The list must say how many rows matched, not how
+        # many it sent, or the pager shows the wrong count.
+        import backend as mod
+        lines="".join(f"socks5://u:p{i}@10.0.0.{i}:1080\n" for i in range(1,6))
+        await self.request("/proxy",{"do":"import","text":lines})
+        rows=self.b.registry.proxy_rows()
+        self.assertEqual(len(rows),5)
+        for row in rows:
+            if row["host"] in ("10.0.0.1","10.0.0.2"):
+                self.b.registry.proxy_state_many([(row["id"],"alive","",300,"203.0.113.1","vn")])
+            elif row["host"]=="10.0.0.3":
+                self.b.registry.proxy_state_many([(row["id"],"slow","",4000,"203.0.113.2","US")])
+            elif row["host"]=="10.0.0.4":
+                self.b.registry.proxy_state(row["id"],"dead","Proxy từ chối kết nối.")
+        code,all_rows=await self.request("/proxy",{"do":"list"})
+        self.assertEqual(code,202)
+        self.assertEqual(all_rows["total"],5)
+        self.assertEqual(len(all_rows["items"]),5)
+        self.assertEqual(all_rows["limit"],mod.PROXY_PAGE)
+        # A page is a window on the filter, not on the pool.
+        _,page=await self.request("/proxy",{"do":"list","offset":1})
+        self.assertEqual(page["total"],5)
+        self.assertEqual(page["offset"],1)
+        self.assertEqual([it["host"] if "host" in it else it["label"].split("://")[1].split(":")[0]
+                          for it in page["items"]],
+                         ["10.0.0.2","10.0.0.3","10.0.0.4","10.0.0.5"])
+        # "Sống" is both working groups: the counts strip counts a slow proxy as
+        # alive, so the filter must land on the same rows the number counts.
+        _,alive=await self.request("/proxy",{"do":"list","state":"alive"})
+        self.assertEqual(alive["total"],3)
+        self.assertEqual({it["state"] for it in alive["items"]},{"alive","slow"})
+        _,slow=await self.request("/proxy",{"do":"list","state":"slow"})
+        self.assertEqual([it["state"] for it in slow["items"]],["slow"])
+        _,vn=await self.request("/proxy",{"do":"list","country":"vn"})
+        self.assertEqual(vn["total"],2)
+        self.assertEqual(vn["regions"],{"US":1,"VN":2})
+        _,search=await self.request("/proxy",{"do":"list","q":"10.0.0.3"})
+        self.assertEqual(search["total"],1)
+        _,nothing=await self.request("/proxy",{"do":"list","q":"no-such-host"})
+        self.assertEqual((nothing["total"],nothing["items"]),(0,[]))
+        # The region is shown per proxy so a row can be read without a guess.
+        self.assertEqual({it["country"] for it in alive["items"]},{"VN","US"})
+        # Export writes a file that can be imported again, so the password is in
+        # the clear and the address keeps its scheme.
+        code,text=await self.request("/proxy",{"do":"export"})
+        self.assertEqual(code,200)
+        body=text.decode()
+        self.assertEqual(len([line for line in body.splitlines() if line]),5)
+        self.assertIn("socks5://u:p1@10.0.0.1:1080",body)
+        self.assertTrue(body.endswith("\n"))
+        code,text=await self.request("/proxy",{"do":"export","state":"alive"})
+        body=text.decode()
+        self.assertEqual(sorted(body.split()),
+                         ["socks5://u:p1@10.0.0.1:1080","socks5://u:p2@10.0.0.2:1080",
+                          "socks5://u:p3@10.0.0.3:1080"])
+        code,text=await self.request("/proxy",{"do":"export","q":"10.0.0.4"})
+        self.assertEqual(text.decode().strip(),"socks5://u:p4@10.0.0.4:1080")
+        # A download the browser can name, so the user does not get "download".
+        code,_=await self.request("/proxy",{"do":"export","state":"dead"})
+        self.assertIn(b"attachment; filename=",self.last_headers)
 
     async def test_pool_gives_each_account_its_own_proxy(self):
         # Unchecked proxies still rotate: two accounts never share one while a
