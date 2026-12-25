@@ -23,6 +23,15 @@ def panel_url(ctrl):
     return ctrl.origin+"/desktop/panel#"+control_proof(ctrl.authority)
 
 
+def control_url(ctrl):
+    """The window's own control surface: backend switches, not the panel.
+
+    The proof travels in the fragment so the page can trade it for the local
+    token; the page itself never carries or stores a secret on disk.
+    """
+    return ctrl.origin+"/desktop/control#"+control_proof(ctrl.authority)
+
+
 async def _call(port,verb,path,headers=None,timeout=4):
     """One loopback request to an already running controller; returns (status, body)."""
     reader,writer=await asyncio.wait_for(asyncio.open_connection("127.0.0.1",port),2)
@@ -115,6 +124,8 @@ async def serve_desktop(ctrl,window,home,port,background=False,opener=webbrowser
     loop=asyncio.get_running_loop()
     ctrl.on_activate=window.show              # a second launch asks for the window back
     def quit_app():loop.call_soon_threadsafe(ctrl.exit.set)
+    # "Gỡ cài đặt" in the window ends DEXTER so the detached script can delete it.
+    ctrl.on_uninstall=quit_app
     if tray is None:
         from tray import Tray
         tray=Tray()
@@ -125,7 +136,7 @@ async def serve_desktop(ctrl,window,home,port,background=False,opener=webbrowser
     # close button has to end DEXTER instead of hiding it.
     window.hide_on_close=bool(started)
     try:
-        try:window.load(panel_url(ctrl))
+        try:window.load(control_url(ctrl))
         except Exception:pass
         if not background:window.show()
         await ctrl.exit.wait()
@@ -133,6 +144,7 @@ async def serve_desktop(ctrl,window,home,port,background=False,opener=webbrowser
         try:tray.stop()
         finally:
             ctrl.on_activate=None
+            ctrl.on_uninstall=None
             await ctrl.close()
     return True
 

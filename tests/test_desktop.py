@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "login" / "control"), str(ROOT / "monitor"), str(ROOT / "tests")]
 from test_local import Fake
 from server import Controller, WEB_ORIGIN
+import backend as backend_mod
 import window as window_mod
 from launcher import main, run_desktop
 
@@ -46,7 +47,8 @@ class DesktopServer(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.home = Path(self.tmp.name)
-        self.ctrl = Controller(self.home, 0)
+        self.pages = []
+        self.ctrl = Controller(self.home, 0, self.pages.append)
         await self.ctrl.open(True, Fake)
 
     async def asyncTearDown(self):
@@ -103,6 +105,170 @@ class DesktopServer(unittest.IsolatedAsyncioTestCase):
         self.ctrl.on_activate = None
         code, _ = await self.request("POST", "/desktop/activate", good)
         self.assertEqual(403, code)
+
+
+class DesktopControl(unittest.IsolatedAsyncioTestCase):
+    """The window's own page: backend functions only, never the panel."""
+
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self.tmp.name)
+        self.pages = []
+        self.ctrl = Controller(self.home, 0, self.pages.append)
+        await self.ctrl.open(True, Fake)
+        self.auth = {"host": self.ctrl.host, "x-dexter": self.ctrl.token,
+                     "origin": self.ctrl.origin, "content-type": "application/json"}
+
+    async def asyncTearDown(self):
+        await self.ctrl.close()
+        self.tmp.cleanup()
+
+    async def request(self, verb, path, headers, body=b""):
+        reader, writer = await asyncio.open_connection("127.0.0.1", self.ctrl.port)
+        writer.write((f"{verb} {path} HTTP/1.1\r\n" +
+                      "".join(f"{k}: {v}\r\n" for k, v in headers.items()) +
+                      f"Content-Length: {len(body)}\r\n\r\n").encode() + body)
+        await writer.drain()
+        raw = await reader.read()
+        writer.close()
+        await writer.wait_closed()
+        head, payload = raw.split(b"\r\n\r\n", 1)
+        return int(head.split()[1]), payload
+
+    async def post(self, path, data, headers=None):
+        body = json.dumps(data).encode()
+        return await self.request("POST", path, headers or self.auth, body)
+
+    def document(self):
+        return {"host": self.ctrl.host, "sec-fetch-dest": "document", "sec-fetch-site": "none"}
+
+    async def test_control_page_replaces_the_panel_in_the_window(self):
+        code, html = await self.request("GET", "/desktop/control", self.document())
+        self.assertEqual(200, code)
+        text = html.decode()
+        # A backend control surface, not the account manager pasted in.
+        self.assertNotIn('id="tgQr"', text)
+        self.assertNotIn('id="accountsPage"', text)
+        for ident in ("status", "autostart", "swapKey", "pairCode", "pairSave",
+                      "openPanel", "uninstall", "stats", "confirmUninstall"):
+            self.assertIn(f'id="{ident}"', text, ident)
+        # The page carries no token and never talks to another origin.
+        self.assertNotIn(self.ctrl.token.encode(), html)
+        self.assertIn("connect-src 'self'", text)
+
+    async def test_control_page_ignores_requests_that_are_not_the_window(self):
+        for extra in ({"sec-fetch-dest": "iframe"}, {"sec-fetch-dest": "empty"}, {}):
+            code, _ = await self.request("GET", "/desktop/control", {"host": self.ctrl.host, **extra})
+            self.assertEqual(403, code, extra)
+
+    async def test_window_pages_need_the_token_while_health_stays_open(self):
+        code, _ = await self.request("GET", "/desktop/control", self.document())
+        self.assertEqual(200, code)
+        self.assertIn("dexter", await self.ctrl.control_page())
+        # The page is served without a secret: it unlocks itself from the
+        # fragment grant, so an empty page is never a privilege.
+        self.assertIn('id="status"', await self.ctrl.control_page(key="0" * 64))
+        self.assertIn("dexter", await self.ctrl.control_page(key=self.ctrl.token))
+        code, body = await self.request("GET", "/health", {"host": self.ctrl.host})
+        self.assertEqual(200, code)
+        self.assertEqual("dexter-local-background", json.loads(body)["service"])
+
+    async def test_control_page_asks_for_a_session_ticket(self):
+        text = await self.ctrl.control_page()
+        # The window unlocks the panel with a ticket built from its own key.
+        self.assertIn('/desktop/ticket', text)
+        self.assertIn('"x-dexter-key"', text)
+
+    async def test_ticket_trades_the_controller_key_for_the_panel_token(self):
+        asked = []
+        proof = "1700000000." + "a" * 32 + "." + "b" * 64
+        self.ctrl.proof = lambda auth: asked.append(auth) or proof
+        key = {"host": self.ctrl.host, "x-dexter-key": self.ctrl.authority,
+               "sec-fetch-site": "same-origin"}
+        code, body = await self.request("GET", "/desktop/ticket", key)
+        self.assertEqual(200, code)
+        self.assertEqual({"grant": proof}, json.loads(body))
+        self.assertEqual([self.ctrl.authority], asked)
+        # A wrong key is refused; a page with no key at all is the embedded
+        # panel, which is already same-origin and may ask without one.
+        for headers in ({**key, "x-dexter-key": "0" * 64},
+                        {**key, "sec-fetch-site": "cross-site"}):
+            code, _ = await self.request("GET", "/desktop/ticket", headers)
+            self.assertEqual(403, code, headers)
+        code, _ = await self.request("GET", "/desktop/ticket",
+                                     {"host": self.ctrl.host, "sec-fetch-site": "same-origin"})
+        self.assertEqual(200, code)
+
+    async def test_stats_feed_the_quick_figures(self):
+        code, body = await self.request("GET", "/desktop/stats", self.auth)
+        self.assertEqual(200, code)
+        data = json.loads(body)
+        for name in ("version", "accounts", "live", "proxies", "alive", "paired", "share"):
+            self.assertIn(name, data)
+        self.assertEqual(0, data["accounts"])
+        self.assertIsInstance(data["version"], str)
+
+    async def test_autostart_switch_from_the_window(self):
+        from unittest.mock import patch
+        code, body = await self.post("/autostart", {"enabled": True})
+        self.assertEqual(202, code)
+        self.assertEqual(True, json.loads(body)["autostart"])
+        code, _ = await self.post("/autostart", {"enabled": "yes"})
+        self.assertEqual(409, code)
+
+    async def test_pairing_code_from_the_window(self):
+        # No real network: the invite client is replaced with one that answers
+        # as the Worker would, so the test proves our own wiring.
+        fake = lambda *args: {"id": "a" * 64, "agent_token": "b" * 64}
+        self.ctrl.monitor.link.request = fake
+        code, body = await self.post("/link", {"code": "e" * 32})
+        self.assertEqual(202, code, body)
+        self.assertIn("paired", json.loads(body))
+        # A short code is refused with DEXTER's own wording.
+        self.ctrl.monitor.link.disconnect()
+        self.ctrl.monitor.link.request = fake
+        code, body = await self.post("/link", {"code": "abc"})
+        self.assertEqual(409, code)
+        self.assertTrue(json.loads(body)["error"])
+
+    async def test_open_panel_hands_the_dashboard_to_the_window(self):
+        code, body = await self.post("/desktop/open-panel", {})
+        self.assertEqual(202, code)
+        self.assertTrue(json.loads(body)["ok"])
+        from server import dashboard_url
+        # A single-use grant, so the URL is compared by shape, not by value.
+        self.assertEqual(1, len(self.pages))
+        want = dashboard_url(self.ctrl.authority)
+        self.assertEqual(want.split("#")[0], self.pages[0].split("#")[0])
+        self.assertRegex(self.pages[0].split("#")[1],
+                         r"^attach/[0-9]{10}\.[a-f0-9]{32}\.[a-f0-9]{64}$")
+
+    async def test_control_actions_stay_behind_the_token(self):
+        for path in ("/desktop/stats",):
+            code, _ = await self.request("GET", path, {"host": self.ctrl.host})
+            self.assertEqual(403, code, path)
+        for path in ("/autostart", "/link", "/desktop/open-panel", "/desktop/uninstall"):
+            code, _ = await self.post(path, {}, headers={"host": self.ctrl.host,
+                                                        "origin": self.ctrl.origin,
+                                                        "content-type": "application/json"})
+            self.assertEqual(403, code, path)
+
+    async def test_uninstall_removes_the_startup_entry_and_stops_dexter(self):
+        from unittest.mock import patch
+        calls = []
+        def fake(home, exe=None):
+            calls.append((Path(home), exe))
+            return {"data": "x"}
+        with patch.object(backend_mod, "uninstall", fake):
+            code, body = await self.post("/desktop/uninstall", {"confirm": True})
+        self.assertEqual(202, code, body)
+        self.assertEqual("x", json.loads(body)["data"])
+        self.assertEqual([(self.home, None)], calls)
+        way = self.ctrl.on_uninstall
+        self.assertIsNotNone(way)
+        import asyncio as aio
+        await aio.wait_for(self.ctrl.exit.wait(), 2)
+        self.assertTrue(way)
 
 
 class FakeUI:
@@ -393,13 +559,14 @@ class DesktopLauncher(unittest.TestCase):
         job.start()
         return job, result, tray, window, pages
 
-    def test_normal_launch_opens_the_window_on_the_local_panel(self):
+    def test_normal_launch_opens_the_window_on_the_control_page(self):
         job, result, tray, window, pages = self.launch()
         try:
             wait_for(lambda: window.loaded and window.shows == 1 and tray.ready.is_set())
             url = window.loaded[0]
             self.assertEqual(1, window.created)
-            self.assertRegex(url, r"^http://127\.0\.0\.1:\d+/desktop/panel#[0-9]{10}\.[a-f0-9]{32}\.[a-f0-9]{64}$")
+            # The window is the backend control surface, not the account manager.
+            self.assertRegex(url, r"^http://127\.0\.0\.1:\d+/desktop/control#[0-9]{10}\.[a-f0-9]{32}\.[a-f0-9]{64}$")
             self.assertEqual([], pages, "the window replaces the browser dashboard")
             self.assertTrue((self.home / "controller.key").exists())
             # Closing the window hides it and leaves DEXTER (and its tray) alive.

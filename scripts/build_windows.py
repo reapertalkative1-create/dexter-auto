@@ -20,6 +20,7 @@ def main():
                     "--icon",str(control/"dexter.ico"),
                     "--paths",str(control),"--paths",str(root/"monitor"),
                     "--add-data",str(control/"DEXTER-SESSION.html")+":.",
+                    "--add-data",str(control/"DEXTER-CONTROL.html")+":.",
                     "--add-data",str(control/"dexter.ico")+":.",
                     "--collect-all","telethon","--collect-all","qrcode","--collect-all","python_socks",
                     # cryptg is optional to Telethon: ship the .pyd anyway, or the

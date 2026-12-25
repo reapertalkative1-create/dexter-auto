@@ -162,9 +162,25 @@ class DesktopWindow:
         try:
             ui.show()
             ui.restore()
+            # Windows remembers SHOWMINIMIZED from the previous session, so a
+            # restored window can come back as a taskbar button with no visible
+            # frame. The WinForms form is the real window: force it to Normal.
+            self._normal_state()
         except Exception:
             return False
         return True
+
+    def _normal_state(self):
+        """Undo a remembered minimized/maximized state on the native window."""
+        native = getattr(self.ui, "native", None)
+        state = getattr(native, "WindowState", None)
+        if state is None:
+            return
+        try:
+            if int(getattr(state, "value__", state)) != 0:   # FormWindowState.Normal is 0
+                native.WindowState = type(state)(0)
+        except Exception:
+            pass
 
     def close(self):
         """Let the next close through and end the GUI loop."""

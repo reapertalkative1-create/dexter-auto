@@ -17,6 +17,9 @@ from contextlib import suppress
 from pathlib import Path
 from urllib.parse import quote
 
+# The version the window shows. It lives here so the EXE, the panel and the
+# tests read one string; the build does not stamp it separately.
+VERSION = "2.0.0"
 MAX_SLOTS = 50000
 PAGE_SIZE = 100
 # Every selected account runs in one turn; nothing is truncated at a fixed count.
@@ -899,6 +902,84 @@ def autostart_apply(enabled):
     except OSError as exc:
         raise Problem("Không sửa được mục khởi động cùng Windows. Windows từ chối quyền ghi.") from exc
     return autostart_registered()
+
+
+UNINSTALL_WAIT = 90
+
+
+def uninstall_targets(home, exe=None):
+    """The data folder and the program file an uninstall removes.
+
+    The binary is the one running now: an install moved by hand must remove
+    itself, not the path some other build happened to register.
+    """
+    if exe is None:
+        exe = Path(sys.executable) if getattr(sys, "frozen", False) else DEXTER_EXE
+    return Path(home), Path(exe)
+
+
+def _ps_literal(path):
+    return "'" + str(path).replace("'", "''") + "'"
+
+
+def uninstall_script(home, exe, pid=None, wait=None):
+    """A detached PowerShell script that deletes DEXTER once this process ends.
+
+    Windows keeps the running EXE locked, so the program can only be deleted
+    by something outside it. The script waits for this process to exit (and
+    ends it if it lingers), then removes the data folder, the binary and
+    finally itself. Nothing is written to the screen: the window is gone.
+    """
+    home, exe = Path(home), Path(exe)
+    pid = os.getpid() if pid is None else int(pid)
+    wait = UNINSTALL_WAIT if wait is None else int(wait)
+    lines = [
+        "$ErrorActionPreference = 'SilentlyContinue'",
+        f"$deadline = (Get-Date).AddSeconds({wait})",
+        f"while ((Get-Process -Id {pid} -ErrorAction SilentlyContinue) -and "
+        "(Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 250 }",
+        f"Stop-Process -Id {pid} -Force -ErrorAction SilentlyContinue",
+        "Start-Sleep -Milliseconds 400",
+    ]
+    if home.exists():
+        lines.append(f"Remove-Item -LiteralPath {_ps_literal(home)} -Recurse -Force")
+    if exe.exists():
+        lines.append(f"Remove-Item -LiteralPath {_ps_literal(exe)} -Force")
+    lines.append("Remove-Item -LiteralPath $PSCommandPath -Force")
+    folder = Path(tempfile.mkdtemp(prefix="dexter-uninstall-"))
+    script = folder / f"go-{pid}.ps1"
+    script.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
+    return script
+
+
+def _spawn_detached(script):
+    """Start the removal script outside this process, with no console."""
+    import subprocess
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+    subprocess.Popen(
+        ["powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
+         "-ExecutionPolicy", "Bypass", "-File", str(script)],
+        creationflags=flags, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL, close_fds=True)
+
+
+def uninstall(home, exe=None, spawn=None):
+    """Remove DEXTER from this machine: startup entry, data folder, binary.
+
+    The startup entry goes first so a sign-in cannot start an install that is
+    about to disappear. A registry that refuses the change is not a reason to
+    leave the files behind, so it is best effort.
+    """
+    if os.name != "nt":
+        raise Problem("Gỡ cài đặt chỉ dùng được trên Windows.")
+    home, exe = uninstall_targets(home, exe)
+    try:
+        autostart_apply(False)
+    except Problem:
+        pass
+    script = uninstall_script(home, exe)
+    (spawn or _spawn_detached)(script)
+    return {"data": str(home), "exe": str(exe)}
 
 
 def parse_proxy(line):

@@ -10,7 +10,9 @@ import hmac
 import urllib.error
 import webbrowser
 from contextlib import suppress
+import backend as backend_mod
 from backend import Backend, Problem, atomic, protect, MAX_SLOTS, PAGE_SIZE
+from backend import VERSION, autostart_registered
 from invite_client import InviteClient, explain
 from agent import DEFAULT_URL, measure
 
@@ -111,6 +113,11 @@ class Controller:
         # Set by the launcher when the desktop window exists; a second launch
         # proves it owns the profile by presenting the authority key.
         self.on_activate=None
+        # Set by the launcher to end DEXTER after "Gỡ cài đặt"; the route calls
+        # it, so an unconfigured controller still answers every test cleanly.
+        self.on_uninstall=self.exit.set
+        # Mints the single-use grant; a test swaps it to observe the caller.
+        self.proof=control_proof
 
     def control_token(self):
         """The panel token, kept across restarts so a browser stays unlocked.
@@ -138,6 +145,8 @@ class Controller:
         self.origin="http://"+self.host
         page=Path(__file__).with_name("DEXTER-SESSION.html").read_text(encoding="utf-8")
         self.page=page.replace("<script>",f'<script nonce="{self.nonce}">').replace("<style>",f'<style nonce="{self.nonce}">').encode()
+        control=Path(__file__).with_name("DEXTER-CONTROL.html").read_text(encoding="utf-8")
+        self.control=control.replace("<script>",f'<script nonce="{self.nonce}">').replace("<style>",f'<style nonce="{self.nonce}">').encode()
         self.backend=Backend(self.home/"telegram",**({"factory":factory} if factory else {}))
         self.pulse=self.backend.folder/"active"
         self.pulse.write_bytes(secrets.token_hex(16).encode())
@@ -164,6 +173,25 @@ class Controller:
         self.used_grants[grant]=issued+180
         return True
 
+    def stats(self):
+        """The window's quick figures: counts only, never the account list."""
+        counts=self.backend.registry.counts()
+        proxies=self.backend.proxy_snapshot()
+        web=self.monitor.snapshot()
+        return {"version":VERSION,"accounts":sum(counts.values()),
+                "live":counts.get("live",0),"proxies":proxies["total"],
+                "alive":proxies["alive"],"autostart":autostart_registered(),
+                "paired":bool(web["paired"]),"share":bool(web["share"]),
+                "message":web["message"]}
+
+    async def control_page(self,key=""):
+        """The window's control page.
+
+        It carries no secret, so serving it to a page that presents the wrong
+        key reveals nothing; the fragment grant is what unlocks the actions.
+        """
+        return self.control.decode()
+
     async def close(self):
         self.http.close()
         await self.http.wait_closed()
@@ -179,15 +207,26 @@ class Controller:
         # desktop build, top-level inside its own WebView2 window.
         if path=="/desktop/panel" and verb=="GET" and h.get("sec-fetch-dest") in ("iframe","document"):
             return 200,self.page,""
+        # The window's own control surface: backend switches only. It is loaded
+        # top-level, so anything else (iframe, script, fetch) is not our window.
+        if path=="/desktop/control" and verb=="GET" and h.get("sec-fetch-dest")=="document":
+            return 200,self.control,""
         if (path=="/desktop/activate" and verb=="POST" and self.on_activate is not None
                 and secrets.compare_digest(self.authority,h.get("x-dexter-key",""))):
             self.on_activate()
             return 200,{"ok":True},""
-        # The panel page may ask for a fresh single-use grant, so "Kết nối lại"
-        # recovers after a restart instead of staying locked forever. Only the
-        # embedded panel is allowed: browsers set sec-fetch-site themselves.
+        # Both the embedded panel and the window's control page may ask for a
+        # fresh single-use grant, so "Kết nối lại" recovers after a restart
+        # instead of staying locked forever. Only same-origin pages qualify:
+        # browsers set sec-fetch-site themselves. A page that presents the
+        # controller key must present the right one — that is how the window
+        # proves it owns this profile — while the embedded panel is already
+        # same-origin and asks without it.
         if path=="/desktop/ticket" and h.get("sec-fetch-site")=="same-origin" and h.get("origin") in (None,self.origin):
-            if verb=="GET":return 200,{"grant":control_proof(self.authority)},""
+            key=h.get("x-dexter-key")
+            if key is not None and not secrets.compare_digest(self.authority,key):
+                return 403,{},""
+            if verb=="GET":return 200,{"grant":self.proof(self.authority)},""
         if path=="/desktop/ready" and h.get("origin")==WEB_ORIGIN:
             cors=(f"Access-Control-Allow-Origin: {WEB_ORIGIN}\r\nVary: Origin\r\n"
                   "Access-Control-Allow-Methods: GET\r\nAccess-Control-Allow-Private-Network: true\r\n")
@@ -199,6 +238,7 @@ class Controller:
             return 403,{},""
         if verb=="GET" and path=="/health":return 200,{"service":"dexter-local-background"},""
         if not secrets.compare_digest(self.token,h.get("x-dexter","")):return 403,{},""
+        if verb=="GET" and path.split("?")[0]=="/desktop/stats":return 200,self.stats(),""
         if verb=="GET" and path.split("?")[0]=="/accounts":
             from urllib.parse import parse_qs, urlparse
             q=parse_qs(urlparse(path).query)
@@ -249,7 +289,21 @@ class Controller:
                 if data.get("confirm") is not True:raise Problem("Hãy xác nhận xoá tài khoản.")
                 await self.backend.forget(int(m[2]))
             else:self.backend.start(m[1],int(m[2]))
-        elif path in ("/link","/unlink","/share"):await self.monitor.edit(path[1:],data)
+        elif path=="/link" or path=="/unlink" or path=="/share":
+            await self.monitor.edit(path[1:],data)
+            # The window shows the result straight away, so answer with the new
+            # pairing state instead of a bare ok.
+            reply={"ok":True,**self.monitor.snapshot()}
+        elif path=="/desktop/open-panel":
+            # The window stays the control surface, so the account manager goes
+            # to the user's own browser with a fresh single-use grant.
+            asyncio.get_running_loop().call_soon(self.opener,dashboard_url(self.authority))
+        elif path=="/desktop/uninstall":
+            if data.get("confirm") is not True:raise Problem("Hãy xác nhận gỡ cài đặt.")
+            # Answer before ending: the page shows "đã gỡ", then the detached
+            # script waits for this process to exit and removes the files.
+            reply=backend_mod.uninstall(self.home,None)
+            asyncio.get_running_loop().call_later(.2,self.on_uninstall)
         elif path=="/shutdown" and data.get("confirm") is True:
             if self.backend.job or self.backend.tasks:raise Problem("Chờ thao tác hoàn tất hoặc hủy đăng nhập trước khi dừng.")
             asyncio.get_running_loop().call_later(.2,self.exit.set)

@@ -11,6 +11,8 @@
 import {request as httpRequest} from "node:http";
 
 export const APP = "http://127.0.0.1:18769";
+// Pages DEXTER's own window loads top-level, not inside the Worker's iframe.
+const WINDOW_PAGES = ["/desktop/panel", "/desktop/control"];
 
 function hop(port, path, method, headers, body) {
   // Interception drops Content-Length, so a JSON POST would reach the controller
@@ -33,9 +35,9 @@ function hop(port, path, method, headers, body) {
 export async function attachLocal(context, {origin, port, dest = "iframe"}) {
   await context.route(APP + "/**", async route => {
     const req = route.request(), u = new URL(req.url()), headers = req.headers();
-    if (u.pathname === "/desktop/panel") {
+    if (WINDOW_PAGES.includes(u.pathname)) {
       if (dest === "document") {
-        // DEXTER.exe's own window: WebView2 loads the panel top-level itself.
+        // DEXTER.exe's own window: WebView2 loads the page top-level itself.
         headers["sec-fetch-dest"] = "document";
         headers["sec-fetch-site"] = "none";
         delete headers["origin"];
@@ -46,7 +48,7 @@ export async function attachLocal(context, {origin, port, dest = "iframe"}) {
         headers["origin"] = origin;
       }
     } else if (!headers["sec-fetch-site"]) {
-      // Everything the panel then asks for comes from its own origin, which is
+      // Everything the page then asks for comes from its own origin, which is
       // what lets it trade a grant for a fresh token.
       headers["sec-fetch-dest"] = "empty";
       headers["sec-fetch-site"] = u.pathname === "/desktop/ready" ? "cross-site" : "same-origin";

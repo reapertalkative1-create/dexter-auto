@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="vi" data-app="dexter">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DEXTER</title>
+<!--
+  The window's control surface. The server sends the policy header; it is
+  default-src 'none'; script-src 'nonce-…'; style-src 'nonce-…'; connect-src 'self'
+  so this page can only talk to the backend it came from.
+-->
+<style>
+:root{
+  --bg:#0e0e0e;--card:#161616;--card2:#1c1c1c;--line:#2a2a2a;--ink:#ededed;
+  --dim:#9a9a9a;--accent:#f26a1f;--ok:#3fb950;--bad:#f85149;
+  --mono:ui-monospace,"Cascadia Mono",Consolas,monospace;
+  --sans:"Segoe UI",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font:14px/1.5 var(--sans);
+  -webkit-font-smoothing:antialiased;min-height:100%;padding:22px 24px 28px;
+  overflow-y:auto}
+header{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+.mark{width:32px;height:32px;border-radius:8px;background:var(--accent);color:#111;
+  display:grid;place-items:center;font:700 17px var(--mono);flex:none}
+h1{font:600 17px var(--mono);letter-spacing:2px;margin:0}
+.grow{flex:1 1 auto}
+.pill{display:inline-flex;align-items:center;gap:7px;padding:5px 11px;border-radius:999px;
+  background:var(--card);border:1px solid var(--line);font-size:12.5px;color:var(--dim)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--dim)}
+.dot.on{background:var(--ok);box-shadow:0 0 0 3px rgba(63,185,80,.15)}
+.dot.off{background:var(--bad)}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;
+  padding:16px 16px 18px;margin-bottom:14px}
+h2{font:600 12px var(--mono);letter-spacing:1.2px;text-transform:uppercase;
+  color:var(--dim);margin:0 0 12px}
+.row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.row+.row{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.label{font-weight:500}
+.sub{color:var(--dim);font-size:12.5px;margin:2px 0 0}
+.quick{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
+.stat{background:var(--card2);border:1px solid var(--line);border-radius:9px;padding:10px 12px}
+.stat b{display:block;font:600 20px var(--mono);letter-spacing:.5px}
+.stat span{font-size:11.5px;color:var(--dim);text-transform:uppercase;letter-spacing:.8px}
+button{font:500 13.5px var(--sans);color:var(--ink);background:var(--card2);
+  border:1px solid var(--line);border-radius:8px;padding:8px 14px;cursor:pointer}
+button:hover{background:#242424}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button.primary{background:var(--accent);border-color:var(--accent);color:#141414;font-weight:600}
+button.primary:hover{background:#ff7c33}
+button.danger{color:#ffb4ae;border-color:#5a2422;background:#2a1311}
+button.danger:hover{background:#3a1a17}
+button:disabled{opacity:.5;cursor:default}
+input[type=text]{flex:1 1 220px;min-width:0;background:#101010;color:var(--ink);
+  border:1px solid var(--line);border-radius:8px;padding:9px 11px;font:13px var(--mono)}
+input[type=text]:focus{outline:none;border-color:var(--accent)}
+.switch{position:relative;width:46px;height:26px;flex:none}
+.switch input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
+.slider{position:absolute;inset:0;border-radius:999px;background:#333;transition:background .15s}
+.slider::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;
+  border-radius:50%;background:#bbb;transition:transform .15s,background .15s}
+.switch input:checked+.slider{background:var(--accent)}
+.switch input:checked+.slider::after{transform:translateX(20px);background:#111}
+.switch input:focus-visible+.slider{outline:2px solid var(--accent);outline-offset:2px}
+.note{font-size:12.5px;color:var(--dim);margin-top:10px;min-height:18px}
+.note.bad{color:#ff9d96}
+.note.ok{color:#7ee2a8}
+footer{color:var(--dim);font-size:12px;display:flex;gap:16px;flex-wrap:wrap}
+dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:14px;
+  padding:22px;max-width:460px;box-shadow:0 24px 60px rgba(0,0,0,.6)}
+dialog::backdrop{background:rgba(0,0,0,.6)}
+dialog h3{margin:0 0 10px;font-size:15.5px}
+dialog p{margin:0 0 8px;color:var(--dim);font-size:13px}
+dialog .acts{display:flex;justify-content:flex-end;gap:10px;margin-top:16px}
+</style>
+</head>
+<body>
+<header>
+  <span class="mark" aria-hidden="true">D</span>
+  <h1>DEXTER</h1>
+  <span class="grow"></span>
+  <span class="pill"><span class="dot" id="statusDot"></span><span id="status">Đang kiểm tra</span></span>
+</header>
+
+<section aria-labelledby="h-quick">
+  <h2 id="h-quick">Tình trạng</h2>
+  <div class="quick" id="stats">
+    <div class="stat"><b id="statAccounts">–</b><span>Tài khoản</span></div>
+    <div class="stat"><b id="statLive">–</b><span>Đang kết nối</span></div>
+    <div class="stat"><b id="statProxies">–</b><span>Proxy sống</span></div>
+    <div class="stat"><b id="statPaired">–</b><span>Ghép nối web</span></div>
+  </div>
+</section>
+
+<section aria-labelledby="h-boot">
+  <h2 id="h-boot">Khởi động</h2>
+  <div class="row">
+    <label class="switch"><input type="checkbox" id="autostart"
+      aria-label="Tự bật khi mở máy"><span class="slider"></span></label>
+    <div>
+      <div class="label">Tự bật khi mở máy</div>
+      <p class="sub">Windows tự mở DEXTER trong khay hệ thống mỗi lần bạn đăng nhập.</p>
+    </div>
+  </div>
+  <div class="note" id="autostartNote" role="status"></div>
+</section>
+
+<section aria-labelledby="h-pair">
+  <h2 id="h-pair">Ghép nối web</h2>
+  <div class="row">
+    <input type="text" id="pairCode" maxlength="64" autocomplete="off" spellcheck="false"
+      placeholder="Dán mã ghép nối tạo trên trang web" aria-label="Mã ghép nối">
+    <button type="button" class="primary" id="pairSave">Lưu mã</button>
+    <button type="button" id="swapKey">Ghép mã khác</button>
+  </div>
+  <div class="note" id="pairNote" role="status"></div>
+</section>
+
+<section aria-labelledby="h-more">
+  <h2 id="h-more">Việc khác</h2>
+  <div class="row">
+    <div>
+      <div class="label">Trang quản lý</div>
+      <p class="sub">Mở bảng điều khiển đầy đủ trong trình duyệt: đăng nhập Telegram,
+        phiên, proxy, chuyển tiếp.</p>
+    </div>
+    <span class="grow"></span>
+    <button type="button" id="openPanel">Mở trang quản lý</button>
+  </div>
+  <div class="row">
+    <div>
+      <div class="label">Gỡ cài đặt</div>
+      <p class="sub">Tắt tự khởi động, xoá dữ liệu và xoá DEXTER khỏi máy.</p>
+    </div>
+    <span class="grow"></span>
+    <button type="button" class="danger" id="uninstall">Gỡ cài đặt</button>
+  </div>
+</section>
+
+<footer>
+  <span id="version">Phiên bản –</span>
+  <span>Đóng cửa sổ vẫn chạy trong khay hệ thống.</span>
+</footer>
+
+<dialog id="confirmUninstall" aria-labelledby="confirmTitle">
+  <h3 id="confirmTitle">Gỡ DEXTER khỏi máy?</h3>
+  <p>Việc này sẽ làm ngay và không thể hoàn tác:</p>
+  <p>• Tắt tự khởi động cùng Windows</p>
+  <p>• Xoá toàn bộ tài khoản, proxy và mã đã lưu</p>
+  <p>• Xoá file DEXTER.exe</p>
+  <div class="acts">
+    <button type="button" id="uninstallCancel">Thôi</button>
+    <button type="button" class="danger" id="uninstallNow">Gỡ cài đặt</button>
+  </div>
+</dialog>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+// The launcher puts the controller key in the fragment; it never reaches the
+// disk or another origin. From it the window trades for the panel token.
+const key = (location.hash || "").slice(1);
+let token = "";
+
+function say(el, text, tone) {
+  el.textContent = text;
+  el.className = "note" + (tone ? " " + tone : "");
+}
+
+async function call(path, body) {
+  const init = {cache: "no-store", credentials: "omit", redirect: "error",
+                signal: AbortSignal.timeout(8000)};
+  if (body === undefined) {
+    init.headers = {"X-Dexter": token};
+  } else {
+    init.method = "POST";
+    init.headers = {"X-Dexter": token, "Content-Type": "application/json"};
+    init.body = JSON.stringify(body);
+  }
+  try {
+    const r = await fetch(path, init);
+    const data = await r.json().catch(() => ({}));
+    return {ok: r.ok, status: r.status, data};
+  } catch (e) {
+    return {ok: false, status: 0, data: {error: "Không kết nối được backend."}};
+  }
+}
+
+function online(on) {
+  $("statusDot").className = "dot " + (on ? "on" : "off");
+  $("status").textContent = on ? "Backend đang chạy" : "Backend không phản hồi";
+}
+
+async function unlock() {
+  try {
+    const saved = localStorage.getItem("dexter-control");
+    if (/^[a-f0-9]{64}$/.test(saved || "")) token = saved;
+  } catch (e) {}
+  if (!/^[a-f0-9]{64}$/.test(token) && key) {
+    try {
+      const t = await fetch("/desktop/ticket", {cache: "no-store",
+        headers: {"x-dexter-key": key}, signal: AbortSignal.timeout(8000)});
+      if (t.ok) {
+        const grant = (await t.json()).grant;
+        const c = await fetch("/claim", {method: "POST", cache: "no-store",
+          headers: {"X-Dexter-Grant": grant}, signal: AbortSignal.timeout(8000)});
+        if (c.ok) token = (await c.json()).token;
+      }
+    } catch (e) {}
+    try { if (token) localStorage.setItem("dexter-control", token); } catch (e) {}
+  }
+  return /^[a-f0-9]{64}$/.test(token);
+}
+
+function numbers(v) {
+  return Number(v || 0).toLocaleString("vi-VN");
+}
+
+async function refresh() {
+  const stats = await call("/desktop/stats");
+  if (!stats.ok) {
+    online(false);
+    return;
+  }
+  online(true);
+  const s = stats.data;
+  $("statAccounts").textContent = numbers(s.accounts);
+  $("statLive").textContent = numbers(s.live);
+  $("statProxies").textContent = numbers(s.alive) + "/" + numbers(s.proxies);
+  $("statPaired").textContent = s.paired ? "Có" : "Chưa";
+  $("version").textContent = "Phiên bản " + (s.version || "–");
+  $("autostart").checked = !!s.autostart;
+  $("swapKey").hidden = !s.paired;
+  if (s.paired) {
+    $("pairCode").value = "";
+    say($("pairNote"), s.share ? "Đã ghép nối, đang chia sẻ danh sách tài khoản."
+                               : "Đã ghép nối với trang web.");
+  }
+}
+
+async function toggleAutostart() {
+  const wanted = $("autostart").checked;
+  $("autostart").disabled = true;
+  const r = await call("/autostart", {enabled: wanted});
+  $("autostart").disabled = false;
+  if (r.ok) {
+    $("autostart").checked = !!r.data.autostart;
+    say($("autostartNote"), r.data.autostart
+      ? "Đã bật: DEXTER sẽ tự chạy khi bạn đăng nhập Windows." : "Đã tắt tự khởi động.",
+      "ok");
+  } else {
+    $("autostart").checked = !wanted;
+    say($("autostartNote"), r.data.error || "Không đổi được tự khởi động.", "bad");
+  }
+}
+
+async function savePair() {
+  const code = $("pairCode").value.trim();
+  if (!code) {
+    say($("pairNote"), "Hãy dán mã ghép nối lấy từ trang web.", "bad");
+    return;
+  }
+  $("pairSave").disabled = true;
+  const r = await call("/link", {code});
+  $("pairSave").disabled = false;
+  if (r.ok) {
+    $("pairCode").value = "";
+    say($("pairNote"), "Đã ghép nối xong.", "ok");
+    refresh();
+  } else {
+    say($("pairNote"), r.data.error || "Mã không dùng được.", "bad");
+  }
+}
+
+async function swapKey() {
+  const r = await call("/unlink", {});
+  if (r.ok) {
+    $("pairCode").value = "";
+    $("pairCode").focus();
+    say($("pairNote"), "Đã ngắt ghép nối. Dán mã mới rồi bấm Lưu mã.", "ok");
+    refresh();
+  } else {
+    say($("pairNote"), r.data.error || "Không ngắt được ghép nối.", "bad");
+  }
+}
+
+async function openPanel() {
+  $("openPanel").disabled = true;
+  const r = await call("/desktop/open-panel", {});
+  $("openPanel").disabled = false;
+  if (!r.ok) say($("pairNote"), r.data.error || "Không mở được trang quản lý.", "bad");
+}
+
+async function uninstall() {
+  $("uninstallNow").disabled = true;
+  $("uninstallNow").textContent = "Đang gỡ…";
+  const r = await call("/desktop/uninstall", {confirm: true});
+  if (!r.ok) {
+    $("uninstallNow").disabled = false;
+    $("uninstallNow").textContent = "Gỡ cài đặt";
+    $("confirmUninstall").close();
+    say($("autostartNote"), r.data.error || "Không gỡ được cài đặt.", "bad");
+    return;
+  }
+  online(false);
+  $("status").textContent = "Đã gỡ. DEXTER sẽ đóng.";
+  $("confirmUninstall").close();
+}
+
+$("autostart").onchange = toggleAutostart;
+$("pairSave").onclick = savePair;
+$("swapKey").onclick = swapKey;
+$("openPanel").onclick = openPanel;
+$("uninstall").onclick = () => $("confirmUninstall").showModal();
+$("uninstallCancel").onclick = () => $("confirmUninstall").close();
+$("uninstallNow").onclick = uninstall;
+$("pairCode").onkeydown = e => { if (e.key === "Enter") savePair(); };
+
+(async () => {
+  await unlock();
+  await refresh();
+  setInterval(refresh, 5000);
+})();
+</script>
+</body>
+</html>
