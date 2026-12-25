@@ -1,10 +1,10 @@
 # DEXTER · Điều khiển trên web
 
 1. Thoát bản DEXTER.exe cũ nếu đang chạy (ví dụ trong Task Manager). Giữ nguyên thư mục dữ liệu.
-2. Tải DEXTER.exe mới nhất tại https://github.com/reapertalkative1-create/dexter-auto/releases/download/desktop-latest/DEXTER.exe rồi chạy trên Windows x64. Backend chạy nền và mở https://dexter-auto.finnhr.workers.dev/#manager trong trình duyệt mặc định. Nếu trình duyệt hỏi, cho phép trang này kết nối với máy của bạn.
+2. Tải DEXTER.exe mới nhất tại https://github.com/reapertalkative1-create/dexter-auto/releases/download/desktop-latest/DEXTER.exe rồi chạy trên Windows x64. Backend chạy nền, hiện biểu tượng DEXTER ở khay hệ thống (góc phải thanh tác vụ, có thể nằm trong mũi tên mở rộng) và mở https://dexter-auto.finnhr.workers.dev/#manager trong trình duyệt mặc định. Nếu trình duyệt hỏi, cho phép trang này kết nối với máy của bạn.
 3. Vào Cài đặt → API Telegram. Nhập API ID và API Hash một lần và chờ Đã lưu trên backend. Muốn thay API, chọn Thay đổi API → Lưu thay đổi. Tài khoản cũ có cấu hình riêng tiếp tục dùng cấu hình đó.
 4. Vào Quản lý Session → Đăng nhập Telegram. Quét QR hoặc nhập số điện thoại và xác minh. Chỉ dùng tài khoản của bạn.
-5. Đóng tab vẫn giữ phiên và kết nối. Mở lại trang trên cùng máy và trình duyệt. Nếu trình duyệt chặn bộ nhớ của khung nhúng hoặc backend đã khởi động lại, chạy DEXTER.exe một lần nữa.
+5. Đóng tab vẫn giữ phiên và kết nối; DEXTER vẫn nằm ở khay hệ thống. Nhấp vào biểu tượng DEXTER ở khay để mở lại bảng điều khiển trong trình duyệt; chuột phải vào biểu tượng để chọn **Mở bảng điều khiển** hoặc **Thoát DEXTER**. Nếu trình duyệt chặn bộ nhớ của khung nhúng hoặc backend đã khởi động lại, nhấp biểu tượng ở khay hoặc chạy DEXTER.exe một lần nữa.
 
 ## Hoạt động
 
@@ -20,7 +20,7 @@ API và phiên Telegram ở thư mục %LOCALAPPDATA%\DexterLogin\telegram. Wind
 
 Nút **Proxy** cạnh nút nhập tệp phiên mở bảng proxy. Chọn tệp `proxy.txt` (tối đa 1 MB, 20000 dòng) rồi **Nhập proxy**: mỗi dòng một proxy, nhận cả `socks5://user:pass@host:port`, `socks5://host:port`, `host:port:user:pass`, `host:port`, `socks4://` và `http://`; dòng trùng bị bỏ qua và dòng sai hiện kèm số dòng. Mật khẩu được mã hoá bằng DPAPI trong `accounts.sqlite` và không bao giờ gửi lại ra màn hình. Sau khi nhập, DEXTER tự kiểm tra từng proxy (8 luồng): mở một kết nối TCP qua proxy tới máy chủ web công khai để lấy **IP thoát** và **độ trễ**, proxy chậm hơn 2,5 giây bị đánh dấu *Sống · chậm*, proxy lỗi bị gạch tên và ghi lý do. Thanh tiến trình chạy trong lúc kiểm tra và nút **Dừng kiểm tra** dừng giữa chừng. Trước mỗi lượt đăng nhập, nhập tệp, kết nối hoặc check @SpamBot, DEXTER tự chọn một proxy **sống** chưa dùng cho tài khoản khác, mở thử tới Telegram rồi mới để phiên đăng nhập; proxy hỏng bị đánh dấu chết và thử proxy kế tiếp. Nút **Gán cho tài khoản đang chọn** chia đều các proxy sống cho nhóm tài khoản đã chọn và giữ nguyên cách gán cho các lần sau; **Xoá tất cả proxy** gỡ cả pool lẫn cách gán. Nếu cả pool đều chết, DEXTER báo rõ trên trang và vẫn cho đăng nhập bằng mạng trực tiếp thay vì khoá tài khoản.
 
-Nếu khởi động thất bại, xem %LOCALAPPDATA%\DexterLogin\khoi-dong.txt. Bản Windows chưa ký số. Tham số --background chỉ khởi động nền. Mở DEXTER.exe bình thường để cấp quyền cho một tab web. DEXTER không tự khởi động cùng hệ điều hành.
+Nếu khởi động thất bại, xem %LOCALAPPDATA%\DexterLogin\khoi-dong.txt. Bản Windows chưa ký số. Tham số --background khởi động nền, chỉ hiện biểu tượng ở khay hệ thống. Mở DEXTER.exe bình thường để mở ngay bảng điều khiển và cấp quyền cho một tab web. Trong Cài đặt có công tắc **Tự khởi động cùng Windows**. Chạy DEXTER.exe lần nữa khi bản cũ đang chạy sẽ mở thêm một tab bảng điều khiển thay vì chạy hai backend.
 
 ## Xây dựng và kiểm thử
 

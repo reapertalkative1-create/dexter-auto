@@ -34,19 +34,37 @@ async def reopen(home,port,background=False,opener=webbrowser.open):
             await asyncio.sleep(.1)
     return False
 
-async def main(home=HOME,background=False):
-    ctrl=Controller(home)
+async def main(home=HOME,background=False,port=PORT,opener=webbrowser.open,tray=None):
+    ctrl=Controller(home,port,opener)
     try:await ctrl.open(background)
     except OSError as e:
         if getattr(e,"winerror",None)==10048 or e.errno in (98,48,10048):
-            if await reopen(home,PORT,background):return
+            if await reopen(home,port,background,opener):return
             raise RuntimeError("Cổng 18769 đang được dùng. Đóng bản DEXTER cũ rồi mở lại.") from None
         raise
+    loop=asyncio.get_running_loop()
+    opening=set()
+    def open_page():
+        task=loop.create_task(asyncio.to_thread(opener,dashboard_url(ctrl.authority)))
+        opening.add(task)
+        task.add_done_callback(opening.discard)
+    def show():loop.call_soon_threadsafe(open_page)      # tray clicks arrive on the tray thread
+    def quit_app():loop.call_soon_threadsafe(ctrl.exit.set)
+    if tray is None:
+        from tray import Tray
+        tray=Tray()
+    tray.on_open=show
+    tray.on_quit=quit_app
+    tray.start()
     try:await ctrl.exit.wait()
-    finally:await ctrl.close()
+    finally:
+        try:tray.stop()
+        finally:await ctrl.close()
 
 async def self_test():
     import telethon, qrcode, psutil
+    from tray import icon_file
+    assert icon_file(), "Thiếu biểu tượng khay hệ thống."
     with tempfile.TemporaryDirectory() as folder:
         ctrl=Controller(folder,0)
         await ctrl.open(background=True)
