@@ -47,12 +47,16 @@ class Autostart(unittest.TestCase):
         except FileNotFoundError:
             pass
 
-    def put_value(self, text):
-        """Write the Run value directly, the way an older install would have."""
+    def put_value(self, text, kind=None):
+        """Write the Run value directly, the way an older install would have.
+
+        Creates the Run key when the profile has none, like the code under test.
+        """
         import winreg
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, backend.AUTOSTART_RUN_KEY, 0,
-                            winreg.KEY_SET_VALUE) as key:
-            winreg.SetValueEx(key, TEST_NAME, 0, winreg.REG_SZ, text)
+        kind = winreg.REG_SZ if kind is None else kind
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, backend.AUTOSTART_RUN_KEY, 0,
+                                winreg.KEY_SET_VALUE | winreg.KEY_READ) as key:
+            winreg.SetValueEx(key, TEST_NAME, 0, kind, text)
 
     def make_backend(self, name="home"):
         folder = self.home / name
@@ -174,9 +178,7 @@ class Autostart(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "the startup entry is Windows only")
     def test_a_damaged_type_in_the_run_key_reads_as_off(self):
         import winreg
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, backend.AUTOSTART_RUN_KEY, 0,
-                            winreg.KEY_SET_VALUE) as key:
-            winreg.SetValueEx(key, TEST_NAME, 0, winreg.REG_DWORD, 1)
+        self.put_value(1, winreg.REG_DWORD)
         self.assertFalse(backend.autostart_registered())
 
 
