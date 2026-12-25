@@ -30,14 +30,21 @@ function hop(port, path, method, headers, body) {
   });
 }
 
-export async function attachLocal(context, {origin, port}) {
+export async function attachLocal(context, {origin, port, dest = "iframe"}) {
   await context.route(APP + "/**", async route => {
     const req = route.request(), u = new URL(req.url()), headers = req.headers();
     if (u.pathname === "/desktop/panel") {
-      // Loaded into an iframe owned by the Worker.
-      headers["sec-fetch-dest"] = "iframe";
-      headers["sec-fetch-site"] = "cross-site";
-      headers["origin"] = origin;
+      if (dest === "document") {
+        // DEXTER.exe's own window: WebView2 loads the panel top-level itself.
+        headers["sec-fetch-dest"] = "document";
+        headers["sec-fetch-site"] = "none";
+        delete headers["origin"];
+      } else {
+        // Loaded into an iframe owned by the Worker.
+        headers["sec-fetch-dest"] = "iframe";
+        headers["sec-fetch-site"] = "cross-site";
+        headers["origin"] = origin;
+      }
     } else if (!headers["sec-fetch-site"]) {
       // Everything the panel then asks for comes from its own origin, which is
       // what lets it trade a grant for a fresh token.

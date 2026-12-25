@@ -327,6 +327,24 @@ html[data-view=forward] #forwardPage{display:grid;gap:10px;padding:10px 12px}
 .fw-row.sent .fw-state{color:var(--ok)}
 .fw-row.skipped .fw-state{color:var(--error)}
 .fw-row.pending .fw-state{color:var(--sub)}
+/* Desktop window: the same panel runs top-level, so it draws its own app bar.
+   Embedded in the web dashboard the bar stays hidden and the shell owns navigation. */
+html[data-standalone]{--bg:#0e0e0e}
+html[data-standalone][data-theme=light]{--bg:#f5f0eb}
+html[data-standalone] body{background:var(--bg);min-height:100vh}
+#appbar{display:none}
+html[data-standalone] #appbar{display:block;position:sticky;top:0;z-index:30;background:var(--card);border-bottom:1px solid var(--line)}
+.appbar-in{max-width:1090px;margin:auto;padding:8px 26px;display:flex;align-items:center;gap:14px}
+.appbar-in .brand{display:flex;align-items:center;gap:8px;font:600 15px var(--mono);letter-spacing:1.5px;flex:none}
+.appbar-in .mark{width:28px;height:28px;font-size:15px}
+.appnav{display:flex;align-items:center;gap:2px;min-width:0}
+.appnav button{background:none;border:0;border-radius:3px;color:var(--sub);padding:7px 11px;font:500 12px var(--mono);white-space:nowrap}
+.appnav button:hover:not(:disabled){background:var(--base);border-color:transparent;color:var(--fg)}
+.appnav button[aria-current=page]{background:var(--tint);color:var(--tone)}
+.appbar-in .grow{flex:1 1 auto}
+#standaloneRetry{min-height:30px}
+html[data-standalone] main{max-width:1090px;margin:auto;padding:0 26px}
+html[data-standalone] .top{max-width:1090px;margin:auto;padding:2px 26px}
 @media(max-width:760px){.fw-grid{grid-template-columns:1fr}}
 @media(max-width:650px){
  main,.top{padding-inline:12px}
@@ -362,10 +380,22 @@ html[data-view=forward] #forwardPage{display:grid;gap:10px;padding:10px 12px}
  .fw-row{grid-template-columns:minmax(0,1fr) 74px}
  .fw-row>small{grid-column:1/-1}
  html[data-view=forward] #forwardPage{padding:8px 9px}
+ .appbar-in{padding:8px 12px;gap:8px;flex-wrap:wrap}
+ .appnav button{padding:6px 8px}
 }
 </style>
 </head>
 <body>
+<div id="appbar"><div class="appbar-in">
+<div class="brand"><span class="mark">D</span>DEXTER</div>
+<nav class="appnav" id="appNav" aria-label="Khu vực làm việc">
+<button type="button" id="navManager" data-view="manager" aria-current="page">Tài khoản</button>
+<button type="button" id="navForward" data-view="forward">Chuyển tiếp</button>
+<button type="button" id="navSettings" data-view="settings">Cài đặt</button>
+</nav>
+<span class="grow"></span>
+<button type="button" id="standaloneRetry" hidden>Kết nối lại</button>
+</div></div>
 <header><div class="top"><span class="status" id="health">Đang kết nối</span><button id="switchMode" hidden>Sáng / tối</button></div></header>
 <main>
 <div class="bar hero"><div><h1>Tài khoản Telegram</h1><p class="sub" id="count">Đang tải danh sách…</p><p class="sub" id="healthLine"></p></div><span class="actions"><button class="primary" id="teleLogin" disabled>＋ Đăng nhập Telegram</button><button id="importSession" disabled>Nhập tệp phiên</button><button id="proxyPool" disabled>Proxy</button></span></div>
@@ -473,7 +503,7 @@ html[data-view=forward] #forwardPage{display:grid;gap:10px;padding:10px 12px}
 </div>
 </div>
 </section>
-<footer class="bar"><span>Đóng tab vẫn giữ kết nối.</span></footer>
+<footer class="bar"><span id="footNote">Đóng tab vẫn giữ kết nối.</span></footer>
 </main>
 <dialog id="hubModal" class="dialog-wide" aria-labelledby="hubTitle">
 <div class="bar"><h2 id="hubTitle">Nhập và kiểm tra</h2><button class="ghost" id="hubClose" aria-label="Đóng">×</button></div>
@@ -543,12 +573,27 @@ const dashboard="https://dexter-auto.finnhr.workers.dev";
 let token="",preferred="",requestId="";
 const grant=location.hash.slice(1);
 if(grant)history.replaceState(null,"",location.pathname);
+// Inside DEXTER.exe's own window this page is top-level: it draws its own app
+// bar and reaches the backend directly, with no dashboard shell above it.
+const standalone=window===parent;
+if(standalone)document.documentElement.dataset.standalone="";
 function report(state){
+ if(standalone){
+  $("standaloneRetry").hidden=state==="ready";
+  if(state==="locked"&&($("banner").hidden||!$("banner").textContent)){
+   $("banner").hidden=false;$("banner").textContent="Chưa kết nối được với DEXTER. Bấm Kết nối lại để thử lại.";
+  }
+  return;
+ }
  parent.postMessage({kind:"dexter-panel",state},dashboard);
 }
 function setView(view){
  const settings=view==="settings",forward=view==="forward";
- document.documentElement.dataset.view=settings?"settings":forward?"forward":"manager";
+ const current=settings?"settings":forward?"forward":"manager";
+ document.documentElement.dataset.view=current;
+ for(const b of document.querySelectorAll("#appNav button")){
+  if(b.dataset.view===current)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current");
+ }
  if(settings)$("settings").open=true;
  else if(data?.configured&&!editing)$("settings").open=false;
  if(forward){drawForward();if(!stopped&&token)refresh()}
@@ -1730,43 +1775,55 @@ $("forwardClear").onclick=async()=>{
   drawForward();
  }
 };
+let connecting=false,pollTimer=0;
 async function connect(){
- if(window===parent)return;
- if(grant){
-  try{
-   const r=await fetch("/claim",{method:"POST",headers:{"X-Dexter-Grant":grant},cache:"no-store",credentials:"omit",redirect:"error",signal:AbortSignal.timeout(8000)});
-   if(r.ok)token=(await r.json()).token;
-  }catch{}
- }
+ if(connecting)return;
+ connecting=true;
  try{
-  if(token)localStorage.setItem("dexter-control",token);
-  else token=localStorage.getItem("dexter-control")||"";
- }catch{}
- // A restart used to leave the browser holding an old token, so the panel could
- // only answer 403 and "Kết nối lại" never recovered. Ask the local backend for
- // a fresh single-use grant instead of depending on a new tab from the app.
- if(!/^[a-f0-9]{64}$/.test(token)||!await reachable()){
+  if(grant){
+   try{
+    const r=await fetch("/claim",{method:"POST",headers:{"X-Dexter-Grant":grant},cache:"no-store",credentials:"omit",redirect:"error",signal:AbortSignal.timeout(8000)});
+    if(r.ok)token=(await r.json()).token;
+   }catch{}
+  }
   try{
-   const t=await fetch("/desktop/ticket",{cache:"no-store",credentials:"omit",redirect:"error",signal:AbortSignal.timeout(8000)});
-   if(t.ok){
-    const fresh=(await t.json()).grant;
-    const c=await fetch("/claim",{method:"POST",headers:{"X-Dexter-Grant":fresh},cache:"no-store",credentials:"omit",redirect:"error",signal:AbortSignal.timeout(8000)});
-    if(c.ok)token=(await c.json()).token;
-   }
+   if(token)localStorage.setItem("dexter-control",token);
+   else token=localStorage.getItem("dexter-control")||"";
   }catch{}
-  try{localStorage.setItem("dexter-control",token)}catch{}
- }
- if(!/^[a-f0-9]{64}$/.test(token)){report("locked");return}
- await refresh();
- if(!data){report("locked");return}
- report("ready");
- setInterval(async()=>{timer();if(!busy&&!polling&&!stopped){polling=true;try{await refresh()}finally{polling=false}}},1500);
+  // A restart used to leave the browser holding an old token, so the panel could
+  // only answer 403 and "Kết nối lại" never recovered. Ask the local backend for
+  // a fresh single-use grant instead of depending on a new tab from the app.
+  if(!/^[a-f0-9]{64}$/.test(token)||!await reachable()){
+   try{
+    const t=await fetch("/desktop/ticket",{cache:"no-store",credentials:"omit",redirect:"error",signal:AbortSignal.timeout(8000)});
+    if(t.ok){
+     const fresh=(await t.json()).grant;
+     const c=await fetch("/claim",{method:"POST",headers:{"X-Dexter-Grant":fresh},cache:"no-store",credentials:"omit",redirect:"error",signal:AbortSignal.timeout(8000)});
+     if(c.ok)token=(await c.json()).token;
+    }
+   }catch{}
+   try{localStorage.setItem("dexter-control",token)}catch{}
+  }
+  if(!/^[a-f0-9]{64}$/.test(token)){report("locked");return}
+  await refresh();
+  if(!data){report("locked");return}
+  report("ready");
+  if(!pollTimer)pollTimer=setInterval(async()=>{timer();if(!busy&&!polling&&!stopped){polling=true;try{await refresh()}finally{polling=false}}},1500);
+ }finally{connecting=false}
 }
 async function reachable(){
  try{
   const r=await fetch("/accounts?limit=1",{headers:{"X-Dexter":token},cache:"no-store",credentials:"omit",redirect:"error",signal:AbortSignal.timeout(6000)});
   return r.ok;
  }catch{return false}
+}
+if(standalone){
+ // The app bar replaces the web dashboard shell: navigation, theme and the
+ // "Kết nối lại" recovery all live in this page when DEXTER.exe shows it.
+ $("footNote").textContent="Đóng cửa sổ vẫn chạy trong khay hệ thống.";
+ $("switchMode").hidden=false;
+ for(const b of $("appNav").querySelectorAll("button"))b.onclick=()=>setView(b.dataset.view);
+ $("standaloneRetry").onclick=()=>{$("banner").hidden=true;connect()};
 }
 connect();
 </script>

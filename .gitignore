@@ -16,6 +16,9 @@ dist/
 build/
 *.spec
 
+# Local working notes from the agent harness, never part of a build
+.superpowers/
+
 # Settings and local control state
 app.cfg
 .app.cfg.*

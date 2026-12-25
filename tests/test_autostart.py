@@ -88,7 +88,19 @@ class Autostart(unittest.TestCase):
         backend.autostart_apply(True)
         value = backend._autostart_value()
         self.assertEqual(value, backend.autostart_command())
-        self.assertTrue(value.startswith('"') and value.endswith('"'), value)
+        self.assertTrue(value.endswith('" --background'), value)
+        # At sign-in DEXTER must start in the tray, not pop its window open.
+        self.assertTrue(value.startswith('"'), value)
+
+    @unittest.skipUnless(os.name == "nt", "the startup entry is Windows only")
+    def test_a_legacy_bare_entry_still_reads_as_on(self):
+        # Builds before the desktop window registered '"<exe>"'. Updating must
+        # not flip the switch off; flipping it on writes the quiet command.
+        legacy = backend._autostart_forms()[1]
+        self.put_value(legacy)
+        self.assertTrue(backend.autostart_registered())
+        self.assertTrue(backend.autostart_apply(True))
+        self.assertEqual(backend._autostart_value(), backend.autostart_command())
 
     @unittest.skipUnless(os.name == "nt", "the startup entry is Windows only")
     def test_an_entry_for_another_path_reads_as_off_and_is_rewritten(self):

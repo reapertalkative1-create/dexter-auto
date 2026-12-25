@@ -825,9 +825,21 @@ DEXTER_EXE = Path(r"C:\Users\DEXTER\Downloads\DEXTER-WEB-CONTROL-FULL\DEXTER.exe
 
 
 def autostart_command():
-    """The command Windows runs at sign-in, quoting the path it cannot parse."""
+    """The command Windows runs at sign-in: the quoted path, quiet in the tray.
+
+    `--background` keeps a sign-in start out of the way: DEXTER waits in the
+    notification area and opens its window when the icon is clicked.
+    """
     exe = Path(sys.executable) if getattr(sys, "frozen", False) else DEXTER_EXE
-    return f'"{exe}"'
+    return f'"{exe}" --background'
+
+
+def _autostart_forms():
+    # Builds before DEXTER had its own window registered the bare quoted path.
+    # That entry still starts the app, so the switch must not read as off after
+    # an update; turning it on rewrites it in the current quiet form.
+    exe = Path(sys.executable) if getattr(sys, "frozen", False) else DEXTER_EXE
+    return (f'"{exe}" --background', f'"{exe}"')
 
 
 def _autostart_key(write=False):
@@ -863,7 +875,8 @@ def autostart_registered():
     if os.name != "nt":
         return False
     normalize = lambda text: text.strip().strip('"').replace("/", "\\").lower()
-    return normalize(_autostart_value()) == normalize(autostart_command())
+    value = normalize(_autostart_value())
+    return any(value and value == normalize(form) for form in _autostart_forms())
 
 
 def autostart_apply(enabled):

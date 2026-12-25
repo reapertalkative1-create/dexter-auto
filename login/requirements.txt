@@ -6,3 +6,7 @@ cryptg==0.6.1; sys_platform == "win32"
 python-socks[asyncio]==2.7.1
 qrcode==8.2
 psutil==6.1.1
+# DEXTER.exe's own window: the local panel in the system WebView2 control.
+# Without it (or without the WebView2 runtime) the app falls back to the
+# browser dashboard, so the import is optional at run time.
+pywebview==6.2.1; sys_platform == "win32"

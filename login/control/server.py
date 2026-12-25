@@ -108,6 +108,9 @@ class Controller:
         self.exit=asyncio.Event()
         self.used_grants={}
         self.authority=secrets.token_hex(32)
+        # Set by the launcher when the desktop window exists; a second launch
+        # proves it owns the profile by presenting the authority key.
+        self.on_activate=None
 
     def control_token(self):
         """The panel token, kept across restarts so a browser stays unlocked.
@@ -172,8 +175,14 @@ class Controller:
 
     async def dispatch(self,verb,path,h,body):
         if h.get("host")!=self.host:return 403,{},""
-        if path=="/desktop/panel" and verb=="GET" and h.get("sec-fetch-dest")=="iframe":
+        # The same page runs inside the web dashboard's iframe and, in the
+        # desktop build, top-level inside its own WebView2 window.
+        if path=="/desktop/panel" and verb=="GET" and h.get("sec-fetch-dest") in ("iframe","document"):
             return 200,self.page,""
+        if (path=="/desktop/activate" and verb=="POST" and self.on_activate is not None
+                and secrets.compare_digest(self.authority,h.get("x-dexter-key",""))):
+            self.on_activate()
+            return 200,{"ok":True},""
         # The panel page may ask for a fresh single-use grant, so "Kết nối lại"
         # recovers after a restart instead of staying locked forever. Only the
         # embedded panel is allowed: browsers set sec-fetch-site themselves.
