@@ -832,8 +832,12 @@ def autostart_command():
 
 def _autostart_key(write=False):
     import winreg
-    flags = winreg.KEY_READ | (winreg.KEY_SET_VALUE if write else 0)
-    return winreg.OpenKey(winreg.HKEY_CURRENT_USER, AUTOSTART_RUN_KEY, 0, flags)
+    if write:
+        # A fresh Windows profile has no Run key until the first program
+        # registers itself, so opening it for writing must create it.
+        return winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, AUTOSTART_RUN_KEY, 0,
+                                  winreg.KEY_READ | winreg.KEY_SET_VALUE)
+    return winreg.OpenKey(winreg.HKEY_CURRENT_USER, AUTOSTART_RUN_KEY, 0, winreg.KEY_READ)
 
 
 def _autostart_value():

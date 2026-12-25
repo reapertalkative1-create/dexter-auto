@@ -151,6 +151,27 @@ class Autostart(unittest.TestCase):
         return client.snapshot()["autostart"]
 
     @unittest.skipUnless(os.name == "nt", "the startup entry is Windows only")
+    def test_a_fresh_profile_without_the_run_key_still_works(self):
+        # CI runners start with no Run key at all; writing must create it.
+        import winreg
+        path = r"Software\DEXTER-TEST-AUTOSTART-KEY"
+        def drop():
+            try:
+                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, path)
+            except OSError:
+                pass
+        drop()
+        try:
+            with patch.object(backend, "AUTOSTART_RUN_KEY", path):
+                self.assertFalse(backend.autostart_registered())
+                self.assertTrue(backend.autostart_apply(True))
+                self.assertTrue(backend.autostart_registered())
+                self.assertFalse(backend.autostart_apply(False))
+                self.assertFalse(backend.autostart_registered())
+        finally:
+            drop()
+
+    @unittest.skipUnless(os.name == "nt", "the startup entry is Windows only")
     def test_a_damaged_type_in_the_run_key_reads_as_off(self):
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, backend.AUTOSTART_RUN_KEY, 0,
