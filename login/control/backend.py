@@ -9,10 +9,12 @@ import re
 import socket
 import sqlite3
 import ssl
+import sys
 import tempfile
 import time
 from collections import deque
 from contextlib import suppress
+from pathlib import Path
 from urllib.parse import quote
 
 MAX_SLOTS = 50000
@@ -120,6 +122,11 @@ WORKER_KEYS = ("proxy", "health", "bulk", "spambot", "import")
 # The @SpamBot ask runs at the same width: the wait is the bot's reply, not CPU.
 WORKER_DEFAULTS = {"proxy": 800, "health": 50, "bulk": 200, "spambot": 50, "import": 50}
 WORKER_LIMITS = {"proxy": 800, "health": 200, "bulk": 500, "spambot": 200, "import": 200}
+
+# Startup entry: the Run key of the current user, so it needs no administrator
+# and belongs to the person who switched it on.
+AUTOSTART_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+AUTOSTART_NAME = "DEXTER"
 
 class Registry:
     def __init__(self, folder):
@@ -809,6 +816,72 @@ def write_config(path, cfg, workers):
         if name in workers:
             text += f" workers.{name}={int(workers[name])}"
     atomic(path, text.encode("ascii"))
+
+
+# The installed single-file build. The Run entry always names the binary that
+# is running, so a copy started from another folder registers itself instead
+# of pointing back at this one.
+DEXTER_EXE = Path(r"C:\Users\DEXTER\Downloads\DEXTER-WEB-CONTROL-FULL\DEXTER.exe")
+
+
+def autostart_command():
+    """The command Windows runs at sign-in, quoting the path it cannot parse."""
+    exe = Path(sys.executable) if getattr(sys, "frozen", False) else DEXTER_EXE
+    return f'"{exe}"'
+
+
+def _autostart_key(write=False):
+    import winreg
+    flags = winreg.KEY_READ | (winreg.KEY_SET_VALUE if write else 0)
+    return winreg.OpenKey(winreg.HKEY_CURRENT_USER, AUTOSTART_RUN_KEY, 0, flags)
+
+
+def _autostart_value():
+    """The Run entry as Windows holds it, or "" when there is none."""
+    if os.name != "nt":
+        return ""
+    try:
+        import winreg
+        with _autostart_key() as key:
+            return str(winreg.QueryValueEx(key, AUTOSTART_NAME)[0]).strip()
+    except (OSError, ImportError):
+        return ""
+
+
+def autostart_registered():
+    """Whether the Run entry exists and still names the binary asked for.
+
+    The registry is the only record of the switch: there is no second copy
+    that could disagree with what Windows actually runs at sign-in. An entry
+    pointing at an older install (a moved folder, a rebuild) reads as off, so
+    the switch shows the truth and one flick rewrites it to the current path.
+    """
+    if os.name != "nt":
+        return False
+    normalize = lambda text: text.strip().strip('"').replace("/", "\\").lower()
+    return normalize(_autostart_value()) == normalize(autostart_command())
+
+
+def autostart_apply(enabled):
+    """Add or remove the Run entry and report what the registry holds now.
+
+    Only a controlled Problem may leave here: a policy that blocks the
+    registry is the user's to see, and the switch must not say it worked
+    when Windows refused the write.
+    """
+    if os.name != "nt":
+        raise Problem("Tự khởi động cùng Windows chỉ dùng được trên Windows.")
+    try:
+        import winreg
+        with _autostart_key(True) as key:
+            if enabled:
+                winreg.SetValueEx(key, AUTOSTART_NAME, 0, winreg.REG_SZ, autostart_command())
+            else:
+                with suppress(FileNotFoundError):
+                    winreg.DeleteValue(key, AUTOSTART_NAME)
+    except OSError as exc:
+        raise Problem("Không sửa được mục khởi động cùng Windows. Windows từ chối quyền ghi.") from exc
+    return autostart_registered()
 
 
 def parse_proxy(line):
@@ -1519,6 +1592,7 @@ class Backend:
                 row["health_until"] = 0
         counts = self.registry.counts()
         return {"accounts": rows, "note": self.notice, "configured": bool(self.config),
+                "autostart": autostart_registered(), "autostart_path": str(DEXTER_EXE),
                 "total": total, "stored": sum(counts.values()), "offset": offset, "limit": limit,
                 "counts": counts, "health_counts": self.registry.health_summary(),
                 "max_slots": MAX_SLOTS, "bulk_limit": BULK_LIMIT,
@@ -2821,6 +2895,21 @@ class Backend:
         self.config=cfg
         self.workers=resolve_workers(read_workers(self.folder/"app.cfg"))
         self.notice="Đã lưu API trên backend."
+
+    def set_autostart(self, enabled):
+        """Turn the Windows startup entry on or off.
+
+        Nothing is cached: the registry is the record, so the next snapshot
+        reads back what Windows will really run at sign-in.
+        """
+        if type(enabled) is not bool:
+            raise Problem("Chọn bật hoặc tắt tự khởi động cùng Windows.")
+        applied = autostart_apply(enabled)
+        if applied != enabled:
+            raise Problem("Không sửa được mục khởi động cùng Windows.")
+        self.notice = ("Đã bật tự khởi động cùng Windows." if applied
+                       else "Đã tắt tự khởi động cùng Windows.")
+        return applied
 
     def next_free(self, known=None):
         known = self.registry.slots() if known is None else known

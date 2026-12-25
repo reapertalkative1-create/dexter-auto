@@ -34,6 +34,10 @@ $("bulkOps").hidden=true;
 const storage=new Map();
 const source=markup.split(/<script nonce="[^"]+">/)[1].split("</script>")[0];
 let tick=async()=>{},writes=0,listener;
+// The startup switch talks to Windows' Run key, which belongs to the machine
+// running the suite rather than to a throwaway backend, so the page's request
+// is answered here and the write is never forwarded to the real controller.
+const auto={calls:[],reply:{ok:true,autostart:true},fail:"",state:null};
 const events=[];
 const parent={postMessage(event,to){assert.equal(to,"https://dexter-auto.finnhr.workers.dev");events.push(event)}};
 const window={addEventListener(name,fn){if(name==="message")listener=fn}};
@@ -41,9 +45,22 @@ const tiles=["tileTotal","tileLive","tileSaved","tileAttention","tileSelected"];
 tiles.forEach(id=>$(id).dataset[id==="tileTotal"?"filter":id==="tileSelected"?"clear":"filter"]=id==="tileTotal"?"":id==="tileLive"?"live":id==="tileSaved"?"saved":id==="tileAttention"?"attention":"1");
 // The page builds <option> nodes for the region filter, so the shim needs one.
 class Option {constructor(text,value){this.text=text;this.value=value;this.textContent=text}}
-const ctx={window,parent,setTimeout,clearTimeout,Option,document:{getElementById:$,createElement:()=>new Element(),documentElement:new Element(),querySelectorAll:(sel)=>sel.startsWith(".dash .tile")?tiles.map($).filter(el=>sel.includes("[data-filter]")?"filter" in el.dataset:true):[]},location:{hash:"#"+process.env.TEST_KEY,pathname:"/"},history:{replaceState(){}},localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},AbortSignal,setInterval(fn){tick=fn},fetch:(path,opts)=>{
+const ctx={window,parent,setTimeout,clearTimeout,Option,document:{getElementById:$,createElement:()=>new Element(),documentElement:new Element(),querySelectorAll:(sel)=>sel.startsWith(".dash .tile")?tiles.map($).filter(el=>sel.includes("[data-filter]")?"filter" in el.dataset:true):[]},location:{hash:"#"+process.env.TEST_KEY,pathname:"/"},history:{replaceState(){}},localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},AbortSignal,setInterval(fn){tick=fn},fetch:async(path,opts)=>{
  if(path==="/configure")writes++;
- return fetch(origin+path,{...opts,headers:{...opts.headers,Origin:origin}});
+ if(path==="/autostart"){
+  auto.calls.push(JSON.parse(opts.body));
+  const answer=auto.fail?{status:409,body:{error:auto.fail}}:{status:202,body:auto.reply};
+  if(!auto.fail)auto.state=!!auto.reply.autostart;
+  return new Response(JSON.stringify(answer.body),{status:answer.status,headers:{"Content-Type":"application/json"}});
+ }
+ const res=await fetch(origin+path,{...opts,headers:{...opts.headers,Origin:origin}});
+ // Keep the snapshot in step with the switch Windows would report after the
+ // fake write, so a poll that was already in flight cannot undo it.
+ if(auto.state!==null&&path.startsWith("/accounts")){
+  const j=await res.json();j.autostart=auto.state;
+  return new Response(JSON.stringify(j),{status:res.status,headers:{"Content-Type":"application/json"}});
+ }
+ return res;
 }};
 runInNewContext(source,ctx);
 async function until(ok){
@@ -68,6 +85,29 @@ $("editApi").onclick();
 $("apiId").value="4321";$("apiHash").value="b".repeat(32);$("apiHash").oninput();
 await delay(780);assert.equal(writes,1);
 $("cancelEdit").onclick();assert.equal($("apiHash").value,"");
+// The startup switch sits in Settings beside the API form, starts in step
+// with the snapshot, and sends one boolean per flick.
+assert(/<input type="checkbox" id="autostart"/.test(markup),"startup switch in Settings");
+assert(/Tự khởi động cùng Windows/.test(markup),"startup switch has a visible label");
+const startBox=$("autostart"),startNote=$("autostartNote");
+startBox.checked=true;startBox.onchange();
+await until(()=>auto.calls.length===1&&!startBox.disabled);
+assert.deepEqual(auto.calls[0],{enabled:true});
+assert.equal(startBox.checked,true);
+assert(startNote.textContent.includes("Đã bật"));
+// A refused registry write flips the box back and shows the backend's words.
+auto.fail="Không sửa được mục khởi động cùng Windows. Windows từ chối quyền ghi.";
+startBox.checked=false;startBox.onchange();
+await until(()=>auto.calls.length===2&&!startBox.disabled);
+assert.deepEqual(auto.calls[1],{enabled:false});
+assert.equal(startBox.checked,true,"failed off keeps the box on");
+assert(startNote.textContent.includes("Không sửa được"),startNote.textContent);
+assert(startNote.className.includes("bad"));
+auto.fail="";
+startBox.checked=false;startBox.onchange();
+await until(()=>auto.calls.length===3&&!startBox.disabled);
+assert.deepEqual(auto.calls[2],{enabled:false});
+assert.equal(startBox.checked,true);
 $("teleLogin").onclick();
 assert($("tgModal").open&&!$("methods").hidden);
 assert(/id="importSession"[^>]*>Nhập tệp phiên</.test(markup));

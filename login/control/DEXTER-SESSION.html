@@ -188,6 +188,18 @@ canvas{display:block;max-width:100%;width:min(240px,100%);height:auto;margin:aut
 #apiNote{overflow-wrap:anywhere}
 #apiNote.bad{color:var(--error)}
 #configured.saved{color:var(--ok)}
+.toggle-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:8px}
+.toggle-row b{display:block;font-size:12.5px;font-weight:600}
+.toggle-row .sub{display:block;margin-top:2px}
+.switch{position:relative;flex:0 0 auto;display:inline-flex;width:34px;height:19px;cursor:pointer}
+.switch input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer}
+.switch span{position:absolute;inset:0;border-radius:10px;background:var(--control);border:1px solid var(--line);transition:background .15s,border-color .15s}
+.switch span::after{content:"";position:absolute;top:2px;left:2px;width:13px;height:13px;border-radius:50%;background:var(--sub);transition:transform .15s,background .15s}
+.switch input:checked+span{background:var(--line);border-color:var(--tone)}
+.switch input:checked+span::after{transform:translateX(15px);background:var(--tone)}
+.switch input:focus-visible+span{outline:2px solid var(--tone);outline-offset:2px}
+.switch input:disabled+span{opacity:.45;cursor:progress}
+#autostartNote:empty{display:none}
 .pager{padding:7px 10px;border-top:1px solid var(--line);justify-content:flex-end;gap:8px}
 .pager button{min-height:26px;padding:3px 9px;font-size:11.5px}
 .bulk{padding:7px 10px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:6px;background:var(--base)}
@@ -374,6 +386,12 @@ html[data-view=forward] #forwardPage{display:grid;gap:10px;padding:10px 12px}
 <div id="apiSaved" class="bar" hidden>
 <p class="sub">Backend tự dùng lại API sau khi mở lại DEXTER. Phiên cũ có API riêng vẫn dùng cấu hình cũ.</p>
 <button id="editApi" type="button">Thay đổi API</button></div>
+<div class="toggle-row">
+<div><b>Tự khởi động cùng Windows</b><span class="sub">Backend chạy sẵn sau khi đăng nhập Windows, không cần bấm mở DEXTER.</span></div>
+<label class="switch" title="Bật hoặc tắt tự khởi động cùng Windows">
+<input type="checkbox" id="autostart" aria-label="Tự khởi động cùng Windows"><span></span></label>
+</div>
+<p class="sub" id="autostartNote" role="status"></p>
 </div></details>
 <section class="panel" id="accountsPage">
 <div class="dash" id="dash" aria-label="Tổng quan tài khoản">
@@ -615,6 +633,7 @@ function settingsView(){
  $("apiForm").hidden=saved&&!editing;
  $("apiSaved").hidden=!$("apiForm").hidden;
  $("editApi").disabled=!!data.login;
+ $("autostart").checked=!!data.autostart;
  $("cancelEdit").hidden=!editing;
  $("saveApi").textContent=editing?"Lưu thay đổi":"Lưu ngay";
 }
@@ -1404,6 +1423,20 @@ $("importForm").onsubmit=async e=>{
  importBusy(false);
 };
 $("editApi").onclick=()=>{clearApi();editing=true;settingsView();focusApi()};
+$("autostart").onchange=async()=>{
+ const box=$("autostart"),want=box.checked,note=$("autostartNote");
+ box.disabled=true;note.className="sub";note.textContent="Đang lưu…";
+ try{
+  const res=await api("/autostart",{enabled:want});
+  data.autostart=!!res.autostart;box.checked=data.autostart;
+  note.textContent=data.autostart
+   ?"Đã bật. Lần sau mở máy, backend tự chạy cùng Windows."
+   :"Đã tắt. Mở máy thì cần bấm mở DEXTER như trước.";
+  refresh();
+ }catch(e){
+  box.checked=!want;note.className="sub bad";note.textContent=e.message;
+ }finally{box.disabled=false}
+ };
 $("cancelEdit").onclick=()=>{clearApi();settingsView()};
 $("reload").onclick=refresh;
 function readApi(){

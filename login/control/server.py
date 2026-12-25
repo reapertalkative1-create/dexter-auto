@@ -205,6 +205,7 @@ class Controller:
         m=re.fullmatch(r"/(check|stop|forget)/([1-9][0-9]{0,4})",path)
         reply=None
         if path=="/configure":self.backend.configure(data)
+        elif path=="/autostart":reply={"ok":True,"autostart":self.backend.set_autostart(data.get("enabled"))}
         elif path=="/login":
             n=data.get("slot",0)
             if type(n)!=int or not 0<=n<=MAX_SLOTS:raise ValueError()
