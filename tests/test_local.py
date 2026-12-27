@@ -18,7 +18,9 @@ class Fake:
     peak=0
     spambot_delay=0
     spambot_reply="Good news, no limits are currently applied to your account. You're free as a bird!"
+    opened_opts=[]  # keyword options every client was built with
     def __init__(self,path,*creds,**opts):
+        Fake.opened_opts.append(dict(opts))
         self.path=Path(path)
         if self.path.is_file() and self.path.read_bytes().startswith(b"SQLite format 3"):
             # Telethon 1.42 unpacks the sessions row as 5 values, exactly like the shipped build.
@@ -100,6 +102,7 @@ class ForwardFake(Fake):
         cls.sends=[]; cls.attempts=[]; cls.fail={}; cls.invites={}; cls.dialogs=[]
         cls.joins=[]; cls.can_join=True
         cls.stop_after=0; cls.backend=backend
+        Fake.opened_opts=[]
     @classmethod
     def _strike(cls):
         # The finally also runs when the send raised, so stopping at the
@@ -1645,6 +1648,24 @@ class Local(unittest.IsolatedAsyncioTestCase):
         # An error with no wording of its own still names its class: a card is
         # never blank.
         self.assertIn("ValueError",_post_error(ValueError("boom")))
+
+    async def test_forward_builds_a_client_telethon_accepts(self):
+        # The fake client takes **opts and never looks inside them, so a typo in
+        # a keyword only surfaced on a real run: "TelegramBaseClient.__init__()
+        # got an unexpected keyword argument". Compare the options the run
+        # passes with what the installed Telethon actually accepts.
+        import inspect
+        from telethon import TelegramClient
+        allowed=set(inspect.signature(TelegramClient.__init__).parameters)
+        await self.forward_queue(["@GiaDinh"])
+        ForwardFake.stop_after=1
+        code,body=await self.request("/forward",{"do":"start","gap":[0,0],"retry_wait":0})
+        self.assertEqual(code,202,body)
+        await self.forward_finished()
+        self.assertTrue(ForwardFake.opened_opts,"the run built a client")
+        for opts in ForwardFake.opened_opts:
+            unknown=set(opts)-allowed
+            self.assertEqual(unknown,set(),"Telethon would reject: "+", ".join(sorted(unknown)))
 
     async def test_forward_joins_a_public_group_before_sending(self):
         # The links the user pastes are public groups the account is not in yet.

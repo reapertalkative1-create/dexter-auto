@@ -3185,7 +3185,7 @@ class Backend:
         try:
             await asyncio.to_thread(self._copy_session, self.folder / f"slot-{slot}.session", copy)
             options = dict(connection_retries=2, request_retries=1, flood_sleep_threshold=0,
-                           raise_last_exceptions=True, device_model="DEXTER Backend")
+                           raise_last_call_error=True, device_model="DEXTER Backend")
             proxy = await self.proxy_for_run(slot)
             if proxy:
                 options["proxy"] = proxy
