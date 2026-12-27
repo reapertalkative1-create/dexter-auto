@@ -307,6 +307,18 @@ html[data-view=forward] #forwardPage{display:grid;gap:10px;padding:10px 12px}
 .fw-tools{justify-content:flex-start}
 .fw-tools button{min-height:30px}
 #forwardCheckNote{flex:1 1 220px}
+#forwardClusterList{list-style:none;margin:0;padding:0;display:grid;gap:6px;max-height:250px;overflow:auto}
+#forwardClusterList li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:7px 9px;border:1px solid var(--line);border-radius:2px;background:var(--card)}
+.cluster-main{display:grid;gap:2px;min-width:0}
+.cluster-main b{font:600 12px var(--mono);overflow-wrap:anywhere}
+.cluster-main small{color:var(--sub);font-size:11.5px;overflow-wrap:anywhere}
+.cluster-main small.pause{color:var(--warn)}
+.cluster-main small.fail{color:var(--error)}
+.cluster-tools{display:flex;align-items:center;gap:5px;flex:none}
+.cluster-tools button{min-height:26px;font-size:11.5px;padding:0 9px}
+.cluster-chip{font:600 10.5px var(--mono);padding:2px 6px;border-radius:2px;background:var(--tint);color:var(--tone);white-space:nowrap}
+.cluster-chip.run{background:color-mix(in srgb,var(--ok) 18%,transparent);color:var(--ok)}
+.cluster-chip.wait{background:var(--tint);color:var(--sub)}
 #forwardInvalidBox summary{padding:3px 0;font:11.5px var(--mono);color:var(--sub)}
 #forwardInvalid{margin:4px 0 0;padding:0;list-style:none;display:grid;gap:3px;max-height:150px;overflow:auto}
 #forwardInvalid li{display:flex;justify-content:space-between;gap:8px;padding:4px 7px;border:1px solid var(--line);border-radius:2px;background:var(--card);font-size:11.5px}
@@ -462,8 +474,13 @@ html[data-standalone] .top{max-width:1090px;margin:auto;padding:2px 26px}
 <div class="tools pager"><button id="prevPage" type="button" disabled>‹ Trang trước</button><span class="sub" id="pageInfo" role="status"></span><button id="nextPage" type="button" disabled>Trang sau ›</button></div></section>
 <section class="panel fw" id="forwardPage" aria-label="Chuyển tiếp bài viết">
 <div class="fw-head">
-<div><h2>Chuyển tiếp bài viết kênh</h2><p class="sub">Một tài khoản gửi link bài viết vào các nhóm đã tham gia, theo thứ tự ngẫu nhiên, cách nhau 150–180 giây. Hết danh sách thì tự xoá hàng đợi, xáo lại và bắt đầu vòng mới.</p></div>
+<div><h2>Chuyển tiếp bài viết kênh</h2><p class="sub">Mỗi cụm là một tài khoản gửi link bài viết vào danh sách nhóm của riêng nó, theo thứ tự ngẫu nhiên, cách nhau 150–180 giây. Các cụm chạy song song. Hết danh sách thì cụm đó tự xáo lại và bắt đầu vòng mới.</p></div>
 <span class="chip" id="forwardChip" role="status">Chưa có danh sách</span>
+</div>
+<div class="fw-block" id="forwardClusters">
+<div class="fw-line"><h3><span>0</span> Các cụm đang có</h3><span class="sub" id="forwardClusterNote">Chưa có cụm nào</span></div>
+<p class="sub">Mỗi cụm là một tài khoản gửi riêng, một bài viết riêng và một danh sách nhóm riêng. Các cụm chạy song song, không chờ nhau.</p>
+<ul id="forwardClusterList"></ul>
 </div>
 <div class="fw-grid">
 <div class="fw-block">
@@ -1568,9 +1585,10 @@ async function cancel(){if(busy)return;if(activeId)await post("/answer",{id:acti
 $("tgClose").onclick=$("cancel").onclick=cancel;
 modal.oncancel=e=>{e.preventDefault();cancel()};
 // --- forward page -----------------------------------------------------
-// The backend owns the queue, the round and the countdown; this page only
-// mirrors data.forward from /accounts and sends the four actions.
-const forwardState={touched:false,dirty:false,savedSig:"",rowsSig:"",checkNote:null,invalid:[],error:""};
+// The backend owns each cluster's queue, round and countdown. This page lists
+// the clusters, lets one be added or picked for editing, and sends every
+// action with the cluster id it belongs to.
+const forwardState={touched:false,dirty:false,savedSig:"",rowsSig:"",checkNote:null,invalid:[],error:"",cid:0,listSig:"",editing:0};
 function forwardSlotLabel(a){
  const name=a.alias||a.name||("Tài khoản #"+a.slot);
  return name+(a.username?" @"+a.username:"")+" · #"+a.slot+" · "+(a.proxy?"Proxy "+a.proxy:"Mạng nhà");
@@ -1582,17 +1600,105 @@ function forwardForm(){
  return {slot:Number($("forwardSlot").value||0),link:$("forwardPost").value.trim(),
   text:$("forwardText").value.trim(),groups:$("forwardList").value};
 }
+function forwardCluster(cid){
+ const list=(data?.forward?.clusters)||[];
+ return list.find(c=>c.id===cid)||null;
+}
+// The card being edited is the one whose id was picked, or the form's own
+// cluster while a new one is being typed.
+function forwardCurrent(){
+ return forwardState.editing?forwardCluster(forwardState.editing):null;
+}
 function forwardChanged(f){
+ if(!f)return !!forwardState.dirty;
  const form=forwardForm();
  return forwardState.dirty||form.slot!==(f.slot||0)||form.link!==(f.link||"")||form.text!==(f.text||"");
+}
+function forwardClearForm(){
+ $("forwardPost").value="";$("forwardText").value="";$("forwardList").value="";
+ forwardState.dirty=true;forwardState.invalid=[];forwardState.checkNote=null;
+ forwardState.error="";forwardState.editing=0;forwardState.touched=true;
+}
+function forwardLoadForm(f){
+ if(!f)return;
+ $("forwardSlot").value=String(f.slot||"");
+ $("forwardPost").value=f.link||"";
+ $("forwardText").value=f.text||"";
+ $("forwardList").value=(f.items||[]).filter(r=>r.state==="pending")
+  .map(r=>r.link||r.key).join("\n");
+ forwardState.editing=f.id||0;forwardState.dirty=false;forwardState.invalid=[];
+ forwardState.checkNote=null;forwardState.error="";forwardState.touched=true;
+}
+function drawForwardClusters(clusters,words){
+ const cid=forwardState.editing;
+ const sig=JSON.stringify(clusters.map(c=>[c.id,c.slot,c.link,c.round,c.phase,c.done,c.pending,c.skipped,c.next_in,c.running,c.reason]));
+ if(sig===forwardState.listSig)return;
+ forwardState.listSig=sig;
+ const ul=$("forwardClusterList");ul.replaceChildren();
+ $("forwardClusterNote").textContent=clusters.length?clusters.length+" cụm":"Chưa có cụm nào";
+ for(const c of clusters){
+  const li=add("li");
+  const main=add("div","cluster-main");
+  let head="Cụm #"+c.id+" · #"+c.slot+" · "+(c.done||0)+"/"+(c.total||0);
+  if(c.skipped)head+=" · "+c.skipped+" bỏ qua";
+  main.append(add("b",head));
+  let line=c.link?c.link.replace("https://t.me/","t.me/"):"Chưa có bài viết";
+  if(c.running&&c.next_in>0){
+   const left=Number(c.next_in);
+   line+=" · nhóm kế tiếp sau "+Math.floor(left/60)+":"+String(left%60).padStart(2,"0");
+  }
+  const small=add("small",line);
+  if(c.reason)small.classList.add("fail");
+  else if(!c.running&&c.phase==="paused")small.classList.add("pause");
+  main.append(small);
+  if(c.reason){
+   const why=add("small",c.reason);
+   why.classList.add("fail");
+   main.append(why);
+  }
+  const tools=add("div","cluster-tools");
+  const chip=add("span",c.running?"đang gửi":c.phase==="paused"?"tạm dừng":
+   (c.pending||0)===0&&(c.total||0)>0?"xong vòng":"sẵn sàng",
+   "cluster-chip"+(c.running?" run":"")+(!c.running&&(c.pending||0)===0&&(c.total||0)>0?" wait":""));
+  if(c.running){
+   const stop=add("button","Dừng","ghost");
+   stop.type="button";
+   stop.onclick=()=>forwardSend({do:"stop",id:c.id});
+   tools.append(chip,stop);
+  }else{
+   const cont=add("button",(c.pending||0)>0&&(c.done||0)>0?"Chạy tiếp":"Bắt đầu","primary");
+   cont.type="button";
+   cont.disabled=busy||!(c.total||0);
+   cont.onclick=()=>forwardSend({do:(c.pending||0)>0&&(c.done||0)>0?"continue":"start",id:c.id});
+   const edit=add("button","Sửa",cid===c.id?"":"ghost");
+   edit.type="button";
+   edit.onclick=()=>{forwardLoadForm(c);drawForward()};
+   const del=add("button","Xoá","ghost danger");
+   del.type="button";
+   del.onclick=async()=>{
+    if(!await confirmAction("Xoá cụm này? Danh sách nhóm và tiến độ của cụm sẽ mất."))return;
+    const res=await forwardSend({do:"remove",id:c.id});
+    if(res&&forwardState.editing===c.id)forwardClearForm();
+   };
+   tools.append(chip,cont,edit,del);
+  }
+  li.append(main,tools);
+  ul.append(li);
+ }
 }
 function drawForward(){
  if(!data||!data.forward)return;
  // Off the forward tab the poll carries no picker list; leave what is drawn
  // alone and let setView's refresh fill it when the tab opens.
  if(document.documentElement.dataset.view!=="forward"&&!(data.forward.saved||[]).length)return;
- const f=data.forward,running=!!f.running,saved=f.saved||[],items=f.items||[];
- const total=f.total||0,pending=f.pending||0,done=f.done||0;
+ const saved=data.forward.saved||[],clusters=data.forward.clusters||[];
+ const words={pending:"Chờ gửi",sent:"Đã gửi",skipped:"Bỏ qua"};
+ drawForwardClusters(clusters,words);
+ // The form edits one cluster. With none picked it starts a new one.
+ const f=forwardCurrent();
+ const running=!!(f&&f.running);
+ const items=(f&&f.items)||[];
+ const total=f?f.total||0:0,pending=f?f.pending||0:0,done=f?f.done||0:0;
  const skipped=items.filter(r=>r.state==="skipped").length;
  // Account picker: rebuilt only when the server's list changes, keeping the pick.
  const sel=$("forwardSlot"),savedSig=JSON.stringify(saved);
@@ -1604,19 +1710,13 @@ function drawForward(){
   if(saved.some(a=>String(a.slot)===keep))sel.value=keep;
  }
  if((!sel.value||!saved.some(a=>String(a.slot)===sel.value))&&saved.length){
-  const want=String(f.slot||"");
+  const want=String(f?f.slot:forwardState.editing);
   sel.value=saved.some(a=>String(a.slot)===want)?want:String(saved[0].slot);
  }
  sel.disabled=running||busy;
  $("forwardSlotNote").textContent=saved.length
-  ?("Có "+saved.length+" tài khoản dùng được. Mỗi lượt chỉ dùng một tài khoản.")
+  ?("Có "+saved.length+" tài khoản dùng được, mỗi cụm dùng một tài khoản khác nhau.")
   :"Chưa có tài khoản nào dùng được: cần tệp .session, API ID/Hash và phiên chưa bị thu hồi.";
- // Restore the saved post once; polling never overwrites what is being typed.
- if(!forwardState.touched){
-  forwardState.touched=true;
-  if(f.link)$("forwardPost").value=f.link;
-  if(f.text)$("forwardText").value=f.text;
- }
  $("forwardPost").disabled=running;
  $("forwardText").disabled=running;
  $("forwardList").disabled=running;
@@ -1636,50 +1736,52 @@ function drawForward(){
  }
  let note=running?null:forwardState.checkNote;
  if(note===null){
-  if(running)note="Đang gửi theo hàng đợi hiện tại.";
+  if(running)note="Cụm #"+f.id+" đang gửi theo hàng đợi của nó.";
+  else if(!f)note="Điền form để thêm cụm mới, hoặc bấm Sửa trên một cụm để xem lại.";
   else if(lines)note="Đã dán "+lines+" dòng. Bấm Kiểm tra danh sách để lọc link hợp lệ.";
-  else if(total>0)note="Đã khôi phục hàng đợi "+total+" nhóm từ lần trước.";
+  else if(total>0)note="Đang sửa cụm #"+f.id+" ("+total+" nhóm). Dán lại danh sách nếu muốn thay.";
   else note="Dán link nhóm (tối đa 200 nhóm) rồi bấm Kiểm tra danh sách. Chỉ kiểm tra hình dạng link, không mở chat.";
  }
  $("forwardCheckNote").textContent=note;
  const hasQueue=total>0,changed=forwardChanged(f);
- const resumable=hasQueue&&pending>0&&!changed&&(f.phase==="paused"||done>0);
- const finished=!running&&hasQueue&&pending===0;
- $("forwardStart").textContent=finished?"Bắt đầu lại":resumable?"Chạy tiếp":"Bắt đầu";
+ const resumable=hasQueue&&pending>0&&!changed&&!!f&&(f.phase==="paused"||done>0);
+ const finished=!!f&&!running&&hasQueue&&pending===0;
+ $("forwardStart").textContent=f?(finished?"Bắt đầu lại":resumable?"Chạy tiếp":"Bắt đầu"):"Thêm cụm";
  $("forwardStart").hidden=running;
  $("forwardStart").disabled=running||busy||!saved.length;
  $("forwardStop").hidden=!running;
  $("forwardStop").disabled=busy;
- $("forwardRestart").hidden=running||!hasQueue||(!done&&!skipped&&f.phase!=="paused"&&f.phase!=="done");
+ $("forwardRestart").hidden=running||!f||!hasQueue||(!done&&!skipped&&f.phase!=="paused"&&f.phase!=="done");
  $("forwardRestart").disabled=busy;
- $("forwardClear").hidden=!hasQueue;
+ $("forwardClear").hidden=!f;
  $("forwardClear").disabled=busy||running;
+ $("forwardClear").textContent=f?"Bỏ chọn cụm":"Xoá danh sách";
  $("forwardCheck").disabled=running||busy||!saved.length;
- let chip="Chưa có danh sách";
+ let chip=clusters.length?clusters.length+" cụm":"Chưa có cụm";
  if(running)chip="Đang gửi";
- else if(hasQueue)chip=finished?"Xong vòng":(pending>0&&(f.phase==="paused"||done>0))?"Tạm dừng":"Sẵn sàng";
  $("forwardChip").textContent=chip;
- $("forwardProgress").textContent=done+"/"+total+(skipped?" · "+skipped+" bỏ qua":"");
+ $("forwardProgress").textContent=f?(done+"/"+total+(skipped?" · "+skipped+" bỏ qua":"")):"0/0";
  let statusText;
  if(running){
-  statusText="Đang gửi "+done+"/"+total;
+  statusText="Cụm #"+f.id+" đang gửi "+done+"/"+total;
   if(skipped)statusText+=" · "+skipped+" bỏ qua";
   if(f.next_in>0){
    const left=Number(f.next_in);
    statusText+=" · nhóm kế tiếp sau "+Math.floor(left/60)+":"+String(left%60).padStart(2,"0");
   }else statusText+=" · đang chuẩn bị nhóm kế tiếp…";
- }else if(!hasQueue)statusText="Chưa có danh sách.";
- else if(pending===0)statusText="Đã xong vòng này: "+done+" đã gửi"+(skipped?", "+skipped+" bỏ qua":"")+".";
- else if(resumable)statusText="Đã dừng: "+done+"/"+total+" đã gửi, còn "+pending+" nhóm chờ chạy tiếp.";
- else statusText="Sẵn sàng: "+pending+" nhóm chờ gửi.";
+ }else if(!f)statusText=clusters.length
+  ?("Đang có "+clusters.length+" cụm. Chọn một cụm ở danh sách bên trên hoặc điền form để thêm cụm mới.")
+  :"Chưa có cụm nào. Chọn tài khoản, dán link bài và danh sách nhóm để tạo cụm đầu tiên.";
+ else if(pending===0)statusText="Cụm #"+f.id+" đã xong vòng này: "+done+" đã gửi"+(skipped?", "+skipped+" bỏ qua":"")+".";
+ else if(resumable)statusText="Cụm #"+f.id+" đã dừng: "+done+"/"+total+" đã gửi, còn "+pending+" nhóm chờ chạy tiếp.";
+ else statusText="Cụm #"+f.id+" sẵn sàng: "+pending+" nhóm chờ gửi.";
  $("forwardStatus").textContent=statusText;
- $("forwardReason").textContent=forwardState.error||f.reason||"";
- const rowsSig=JSON.stringify([f.round,items.map(r=>[r.key,r.link,r.title,r.state,r.note])]);
+ $("forwardReason").textContent=forwardState.error||(f?f.reason:"")||"";
+ const rowsSig=JSON.stringify([f?f.id:0,f?f.round:0,items.map(r=>[r.key,r.link,r.title,r.state,r.note])]);
  if(rowsSig!==forwardState.rowsSig){
   forwardState.rowsSig=rowsSig;
   const list=$("forwardRowsList");list.replaceChildren();
   $("forwardRows").hidden=!items.length;
-  const words={pending:"Chờ gửi",sent:"Đã gửi",skipped:"Bỏ qua"};
   for(const r of items){
    const li=add("li","","fw-row "+(r.state||"pending"));
    li.append(add("b",r.link||r.key),add("span",words[r.state]||r.state||"","fw-state"),
@@ -1711,11 +1813,12 @@ for(const id of ["forwardPost","forwardText","forwardList"])$(id).oninput=()=>{
 $("forwardCheck").onclick=async()=>{
  if(busy||!data?.forward)return;
  const form=forwardForm();
- const res=await forwardSend({do:"check",...form});
+ const res=await forwardSend({do:"check",...(forwardState.editing?{id:forwardState.editing}:{}),...form});
  if(!res)return;
  forwardState.dirty=false;
+ forwardState.editing=res.id||0;
  forwardState.invalid=(res.items||[]).filter(it=>it.state==="invalid");
- forwardState.checkNote=res.valid+" nhóm hợp lệ"+(res.invalid?", "+res.invalid+" dòng bỏ qua.":".")+" Bấm Bắt đầu để chạy.";
+ forwardState.checkNote=res.valid+" nhóm hợp lệ"+(res.invalid?", "+res.invalid+" dòng bỏ qua.":".")+(res.id?" Đã lưu vào cụm #"+res.id+".":"");
  $("forwardPost").value=res.link||form.link;
  $("forwardText").value=res.text||"";
  forwardState.touched=true;
@@ -1724,56 +1827,70 @@ $("forwardCheck").onclick=async()=>{
 };
 $("forwardStart").onclick=async()=>{
  if(busy||!data?.forward)return;
- const f=data.forward;
- if(f.running)return;
+ const f=forwardCurrent();
+ if(f&&f.running)return;
+ const form=forwardForm();
+ const cid=f?f.id:0;
+ if(!f){
+  // No cluster picked: this button creates one from the form, then starts it.
+  if(!form.groups.trim()){
+   forwardState.error="Dán danh sách nhóm rồi bấm Kiểm tra danh sách trước khi tạo cụm.";
+   drawForward();return;
+  }
+  const res=await forwardSend({do:"check",...form});
+  if(!res)return;
+  forwardState.editing=res.id||0;
+  forwardState.dirty=false;forwardState.invalid=[];forwardState.checkNote=null;
+  if(res.id)await forwardSend({do:"start",id:res.id});
+  drawForward();
+  return;
+ }
  const hasQueue=(f.total||0)>0,pending=f.pending||0,done=f.done||0;
- const changed=forwardChanged(f),form=forwardForm();
+ const changed=forwardChanged(f);
+ const restarting=hasQueue&&pending===0;
  if(hasQueue&&pending>0&&!changed&&(f.phase==="paused"||done>0)){
-  const res=await forwardSend({do:"continue"});
+  const res=await forwardSend({do:"continue",id:cid});
   if(res){forwardState.checkNote=null;drawForward()}
   return;
  }
- if(!hasQueue||changed){
+ if(!hasQueue||changed||restarting){
   if(!form.groups.trim()){
    forwardState.error=hasQueue
     ?"Thay đổi cần danh sách nhóm: dán lại link nhóm rồi bấm Kiểm tra danh sách."
     :"Dán danh sách nhóm rồi bấm Kiểm tra danh sách trước khi bắt đầu.";
    drawForward();return;
   }
-  const res=await forwardSend({do:hasQueue?"restart":"start",...form});
+  const res=await forwardSend({do:hasQueue?"restart":"start",id:cid,...form});
   if(res){forwardState.dirty=false;forwardState.invalid=[];forwardState.checkNote=null;drawForward()}
   return;
  }
- if(pending===0){
-  const res=await forwardSend({do:"restart",...form});
-  if(res){forwardState.dirty=false;forwardState.invalid=[];forwardState.checkNote=null;drawForward()}
-  return;
- }
- const res=await forwardSend({do:"start"});
+ const res=await forwardSend({do:"start",id:cid});
  if(res){forwardState.checkNote=null;drawForward()}
 };
-$("forwardStop").onclick=()=>forwardSend({do:"stop"});
+$("forwardStop").onclick=()=>{
+ const f=forwardCurrent();
+ return forwardSend({do:"stop",id:f?f.id:undefined});
+};
 $("forwardRestart").onclick=async()=>{
  if(busy||!data?.forward)return;
+ const f=forwardCurrent();
+ if(!f)return;
  if(!await confirmAction("Bắt đầu lại từ nhóm đầu tiên? Những nhóm đã gửi trong vòng này sẽ được gửi lại."))return;
  const form=forwardForm();
- if(!form.groups.trim()&&forwardChanged(data.forward)){
+ if(!form.groups.trim()&&forwardChanged(f)){
   forwardState.error="Thay đổi cần danh sách nhóm: dán lại link nhóm rồi bấm Kiểm tra danh sách.";
   drawForward();return;
  }
- const res=await forwardSend(form.groups.trim()?{do:"restart",...form}:{do:"restart"});
+ const res=await forwardSend(form.groups.trim()?{do:"restart",id:f.id,...form}:{do:"restart",id:f.id});
  if(res){forwardState.dirty=false;forwardState.invalid=[];forwardState.checkNote=null;drawForward()}
 };
 $("forwardClear").onclick=async()=>{
  if(busy||!data?.forward)return;
- if(!await confirmAction("Xoá danh sách chuyển tiếp và cài đặt đã lưu? Hàng đợi hiện tại sẽ bị xoá."))return;
- const res=await forwardSend({do:"clear"});
- if(res){
-  forwardState.dirty=false;forwardState.invalid=[];forwardState.checkNote=null;forwardState.rowsSig="";
-  forwardState.touched=true;forwardState.error="";
-  $("forwardPost").value="";$("forwardText").value="";$("forwardList").value="";
-  drawForward();
- }
+ const f=forwardCurrent();
+ if(!f)return;
+ if(!await confirmAction("Bỏ chọn cụm #"+f.id+"? Cụm vẫn được giữ và vẫn chạy; chỉ form được xoá trắng."))return;
+ forwardClearForm();
+ drawForward();
 };
 let connecting=false,pollTimer=0;
 async function connect(){

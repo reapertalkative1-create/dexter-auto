@@ -297,7 +297,11 @@ assert.equal($("forwardInvalidBox").hidden,false);
 assert.equal($("forwardInvalid").children.length,1);
 assert.equal($("forwardStart").textContent,"Bắt đầu");
 assert.equal($("forwardStart").disabled,false);
-assert($("forwardStatus").textContent.includes("Sẵn sàng"),$("forwardStatus").textContent);
+// The page now draws a cluster card list; the status line names the cluster
+// the form is editing instead of speaking for a single queue.
+assert($("forwardStatus").textContent.includes("Cụm #"),$("forwardStatus").textContent);
+assert.equal($("forwardClusterList").children.length,1,"one cluster card");
+assert($("forwardClusterNote").textContent.includes("1 cụm"));
 assert.equal($("forwardPost").value,"https://t.me/kenh/12");
 assert.equal($("forwardRowsList").children.length,2);
 $("nextPage").onclick();await delay(60);

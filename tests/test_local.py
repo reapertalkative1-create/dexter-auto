@@ -1483,11 +1483,21 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({r["key"] for r in self.b.forward_rows(round_no)},
                          {"username:giadinh","username:chotot","invite:AbCdEfGhIj"})
         # The panel already reports Problem text as a red line, so a refused
-        # action keeps the 409 the rest of the API uses.
-        code,body=await self.request("/forward",{"do":"check","slot":5,
+        # action keeps the 409 the rest of the API uses. A second cluster on the
+        # same account is refused before the form is read, so this check uses a
+        # different account to reach the post-link validation it is about.
+        with self.b.db:
+            self.b.db.execute("INSERT OR IGNORE INTO accounts(slot,name,username,state,checked)"
+                              " VALUES(6,'QB','qb','saved',0)")
+        (self.b.folder/"slot-6.session").write_bytes(b"SQLite format 3\x00fake")
+        code,body=await self.request("/forward",{"do":"check","slot":6,
                                                  "link":"khong-hop-le","groups":"@GiaDinh"})
         self.assertEqual(code,409)
         self.assertIn("Link bài viết",body["error"])
+        code,body=await self.request("/forward",{"do":"check","slot":5,
+                                                 "link":"https://t.me/kenh/13","groups":"@GiaDinh"})
+        self.assertEqual(code,409)
+        self.assertIn("đã thuộc một cụm khác",body["error"])
         code,body=await self.request("/forward",{"do":"bogus"})
         self.assertEqual(code,409)
         self.assertIn("không hợp lệ",body["error"])
@@ -1515,8 +1525,9 @@ class Local(unittest.IsolatedAsyncioTestCase):
 
     async def forward_finished(self):
         for _ in range(500):
-            task=self.b.forward_task
-            if (task is None or task.done()) and not (self.b.forward and self.b.forward.get("running")):
+            tasks=[t for t in self.b.forward_tasks.values() if t and not t.done()]
+            running=any(state.get("running") for state in self.b.forward_runs.values())
+            if not tasks and not running:
                 return
             await asyncio.sleep(0.01)
         self.fail("forward run did not stop")
@@ -1671,7 +1682,7 @@ class Local(unittest.IsolatedAsyncioTestCase):
             if ForwardFake.sends:break
             await asyncio.sleep(0.01)
         self.assertEqual(len(ForwardFake.sends),1)
-        task=self.b.forward_task
+        task=next(iter(self.b.forward_tasks.values()))
         self.assertIsNotNone(task)
         started=time.monotonic()
         code,body=await self.request("/forward",{"do":"stop"})

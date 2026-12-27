@@ -1,0 +1,210 @@
+"""Several forward clusters, each with its own account, post and group list.
+
+A cluster is one sending account plus the post it shares plus the groups it
+shares that post into. Clusters are independent: separate queue, separate
+round, separate countdown, separate start/stop. They run side by side with no
+hard cap, the way the user asked: the only limit is how many accounts have a
+usable session.
+
+These tests use a fake client that records what each connection sent, so an
+assertion can tell "cluster A sent this group, cluster B sent that one" apart
+without trusting the queue rows alone.
+"""
+import asyncio
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(root / "login" / "control"), str(root / "monitor")]
+
+import backend as backend_mod  # noqa: E402
+
+KEY = "abcdef0123456789abcdef0123456789"
+
+
+class Client:
+    """Only what the forward loop touches."""
+
+    made = []
+
+    def __init__(self, path, *creds, **opts):
+        self.path = path
+        self.creds = creds
+        self.opts = opts
+        self.sent = []
+        Client.made.append(self)
+
+    async def connect(self):
+        pass
+
+    async def disconnect(self):
+        pass
+
+    async def is_user_authorized(self):
+        return True
+
+    async def get_entity(self, name):
+        return name
+
+    async def send_message(self, entity, message, **kw):
+        self.sent.append(entity)
+        return type("Message", (), {"id": len(self.sent)})()
+
+
+class Cluster(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.folder = Path(self.tmp.name) / "telegram"
+        self.folder.mkdir(parents=True)
+        backend_mod.atomic(self.folder / "app.cfg", f"12345 {KEY}".encode("ascii"))
+        self.b = backend_mod.Backend(self.folder)
+        Client.made = []
+        self.b.factory = Client
+        self.loop = asyncio.new_event_loop()
+        self.addCleanup(self.loop.close)
+        # A real run rebuilds the round and keeps going for ever. These tests
+        # only care about the first pass, so the cluster is stopped at the end
+        # of its round instead of starting a fresh one.
+        def one_pass(cid):
+            self.b.forward_stop(cid)
+            return 0
+        self.b.forward_cycle = one_pass
+
+    def tearDown(self):
+        try:
+            self.b.db.close()
+        except Exception:
+            pass
+        try:
+            self.tmp.cleanup()
+        except OSError:
+            pass
+
+    def account(self, slot):
+        with self.b.db:
+            self.b.db.execute(
+                "INSERT OR IGNORE INTO accounts(slot,name,username,state,checked)"
+                " VALUES(?,?,?,'saved',0)", (slot, f"Tài khoản {slot}", f"user{slot}"))
+        (self.folder / f"slot-{slot}.session").write_bytes(b"authorized")
+
+    def cluster(self, slot, groups, link="https://t.me/kenh/12"):
+        self.account(slot)
+        return self.b.forward_add(slot, link, "", self.b.forward_links("\n".join(groups)))
+
+    def run_all(self, seconds=10):
+        async def go():
+            for _ in range(int(seconds / 0.01)):
+                if not any(state.get("running") for state in self.b.forward_runs.values()):
+                    return
+                await asyncio.sleep(0.01)
+            raise AssertionError("forward runs never stopped")
+        self.loop.run_until_complete(go())
+
+    def start(self, *cids):
+        """_forward_begin starts the task on the running loop, so run it there.
+
+        Every task lives on this one loop, so starting several clusters in one
+        call is what keeps them alive together.
+        """
+        async def go():
+            for cid in cids:
+                self.b._forward_begin(cid, (0, 0), 0)
+        self.loop.run_until_complete(go())
+        return [self.b.forward_runs[cid] for cid in cids]
+
+    def test_clusters_are_independent_records(self):
+        first = self.cluster(1, ["https://t.me/nhoma1", "https://t.me/nhoma2"], "https://t.me/kenh/101")
+        second = self.cluster(2, ["https://t.me/nhomb1", "https://t.me/nhomb2"], "https://t.me/kenh/202")
+        self.assertNotEqual(first, second)
+        one, two = self.b.forward_cluster(first), self.b.forward_cluster(second)
+        self.assertEqual(one["slot"], 1)
+        self.assertEqual(one["link"], "https://t.me/kenh/101")
+        self.assertEqual(two["slot"], 2)
+        self.assertEqual(two["link"], "https://t.me/kenh/202")
+        self.assertEqual({i["key"] for i in one["items"]},
+                         {"username:nhoma1", "username:nhoma2"})
+        self.assertEqual({i["key"] for i in two["items"]},
+                         {"username:nhomb1", "username:nhomb2"})
+
+    def test_two_clusters_send_at_the_same_time_to_their_own_groups(self):
+        first = self.cluster(1, ["https://t.me/nhoma1", "https://t.me/nhoma2"])
+        second = self.cluster(2, ["https://t.me/nhomb1", "https://t.me/nhomb2"])
+        self.start(first, second)
+        # Both runs alive together: that is what "song song" means here.
+        self.assertEqual(2, len(self.b.forward_tasks))
+        self.assertTrue(all(not task.done() for task in self.b.forward_tasks.values()))
+        self.run_all()
+        sent = [set(client.sent) for client in Client.made]
+        self.assertIn({"nhoma1", "nhoma2"}, sent, sent)
+        self.assertIn({"nhomb1", "nhomb2"}, sent, sent)
+        # No group was sent by both connections.
+        for one in sent:
+            for other in sent:
+                if one is not other:
+                    self.assertFalse(one & other, (one, other))
+
+    def test_stopping_one_cluster_leaves_the_other_running(self):
+        first = self.cluster(1, ["https://t.me/nhoma1", "https://t.me/nhoma2", "https://t.me/nhoma3"])
+        second = self.cluster(2, ["https://t.me/nhomb1", "https://t.me/nhomb2", "https://t.me/nhomb3"])
+        # A slow gap keeps both runs alive while the stop is asked for.
+        self.start(first, second)
+        self.b.forward_stop(first)
+        self.run_all()
+        self.assertFalse(self.b.forward_cluster(first)["running"])
+        self.assertEqual("paused", self.b.forward_cluster(first)["phase"])
+        done_a = self.b.forward_cluster(first)["done"]
+        self.assertLess(done_a, 3, "the stopped cluster kept sending")
+        second_view = self.b.forward_cluster(second)
+        self.assertEqual(3, second_view["total"])
+        self.assertGreaterEqual(sum(len(c.sent) for c in Client.made), 3)
+
+    def test_one_account_cannot_own_two_clusters(self):
+        self.cluster(1, ["https://t.me/nhoma1"])
+        with self.assertRaises(backend_mod.Problem):
+            self.cluster(1, ["https://t.me/nhomb1"])
+
+    def test_the_only_limit_is_usable_accounts(self):
+        made = [self.cluster(slot, [f"https://t.me/nhom{slot}"]) for slot in (1, 2, 3, 4, 5)]
+        self.assertEqual(5, len(self.b.forward_clusters()))
+        self.start(*made)
+        self.assertEqual(5, len(self.b.forward_tasks))
+        self.run_all()
+        for cid in made:
+            view = self.b.forward_cluster(cid)
+            self.assertEqual(1, view["done"], view)
+
+    def test_clearing_one_cluster_keeps_the_others(self):
+        first = self.cluster(1, ["https://t.me/nhoma1"])
+        second = self.cluster(2, ["https://t.me/nhomb1"])
+        self.b.forward_remove(first)
+        self.assertEqual([second], self.b.forward_clusters())
+        self.assertEqual(1, len(self.b.forward_cluster(second)["items"]))
+
+    def test_each_cluster_keeps_its_own_round(self):
+        first = self.cluster(1, ["https://t.me/nhoma1"])
+        second = self.cluster(2, ["https://t.me/nhomb1"])
+        self.start(first, second)
+        self.run_all()
+        one = self.b.forward_cluster(first)
+        two = self.b.forward_cluster(second)
+        # One counter per cluster: they never share a round number, and each
+        # cluster's rows live under its own round.
+        self.assertNotEqual(one["round"], two["round"])
+        self.assertEqual(len(one["items"]), 1)
+        self.assertEqual(len(two["items"]), 1)
+        self.assertEqual("username:nhoma1", one["items"][0]["key"])
+        self.assertEqual("username:nhomb1", two["items"][0]["key"])
+
+    def test_legacy_single_queue_still_reads_cluster_zero(self):
+        cid = self.cluster(1, ["https://t.me/nhoma1", "https://t.me/nhoma2"])
+        self.assertGreater(cid, 0)
+        self.assertEqual("https://t.me/kenh/12", self.b.forward_restore()["link"])
+        self.assertEqual({"username:nhoma1", "username:nhoma2"},
+                         {r["key"] for r in self.b.forward_rows(self.b.forward_restore()["round"])})
+        self.assertEqual(cid, self.b.forward_clusters()[0])
+
+
+if __name__ == "__main__":
+    unittest.main()
