@@ -283,7 +283,8 @@ details.more[open]>summary{border-color:var(--tone);color:var(--tone);background
 #forwardGroupNote:empty{display:none}
 section.panel{container-type:inline-size}
 @container (min-width:560px){.bulk{flex-direction:row;flex-wrap:wrap;align-items:center;row-gap:6px}.bulk>.line{width:auto}.bulk>.line~.line{margin-left:auto}.bulk-ops{flex:0 1 auto;grid-template-columns:repeat(4,auto);justify-content:flex-end}.bulk-ops button{padding-inline:9px}}
-.dash{display:grid;gap:6px;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));padding:8px 10px;border-bottom:1px solid var(--line)}
+.dash{display:grid;gap:6px;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));padding:8px 10px;border-bottom:1px solid var(--line)}
+.dash .group{display:contents} /* tiles of both strips share one grid */
 .dash .tile{display:grid;gap:1px;padding:7px 9px;border:1px solid var(--line);border-radius:2px;background:var(--card);font-size:11px;color:var(--sub);text-align:left;font-family:inherit;cursor:pointer;transition:border-color .12s,background .12s}
 .dash .tile:hover{border-color:var(--tone);background:var(--control)}
 .dash .tile:focus-visible{outline:2px solid var(--tone);outline-offset:2px}
@@ -490,16 +491,17 @@ html[data-standalone] .top{max-width:1090px;margin:auto;padding:2px 26px}
 <p class="sub" id="autostartNote" role="status"></p>
 </div></details>
 <section class="panel" id="accountsPage">
+<!-- Two strips of tiles, both drawn from STATE_ORDER: the first answers "what
+     is this account's connection", the second "what did the last check say".
+     A tile is a shortcut for one entry of #accountFilter, so the number on it
+     always matches the rows the box would show. -->
 <div class="dash" id="dash" aria-label="Tổng quan tài khoản">
-<button type="button" class="tile" id="tileTotal" data-filter="" aria-pressed="false" title="Xem tất cả tài khoản"><b id="dashTotal">0</b><span>Tài khoản</span><small id="dashPage">trang 1</small></button>
-<button type="button" class="tile ok" id="tileLive" data-filter="live" aria-pressed="false" title="Chỉ xem tài khoản đang kết nối"><b id="dashLive">0</b><span>Đang kết nối</span><small>sẵn sàng</small></button>
-<button type="button" class="tile" id="tileSaved" data-filter="saved" aria-pressed="false" title="Chỉ xem tài khoản đã lưu"><b id="dashSaved">0</b><span>Đã lưu</span><small>chưa mở</small></button>
-<button type="button" class="tile warn" id="tileAttention" data-filter="attention" aria-pressed="false" title="Chỉ xem tài khoản cần đăng nhập lại"><b id="dashAttention">0</b><span>Cần chú ý</span><small id="dashAttentionNote">cần đăng nhập</small></button>
-<button type="button" class="tile warn" id="tileProxy" data-filter="proxy" aria-pressed="false" title="Tài khoản không đăng nhập được vì proxy. Bấm để chỉ xem các tài khoản này."><b id="dashProxy">0</b><span>Lỗi proxy</span><small id="dashProxyNote">không đăng nhập được</small></button>
+<div class="group" id="dashGroups" role="group" aria-label="Theo trạng thái kết nối"></div>
+<div class="group" id="dashHealths" role="group" aria-label="Theo tình trạng kiểm tra"></div>
 <button type="button" class="tile" id="tileSelected" data-clear="1" aria-pressed="false" title="Bỏ chọn tất cả tài khoản đang chọn"><b id="dashSelected">0</b><span>Đang chọn</span><small id="dashLabels">0 nhãn</small></button>
 </div>
 <div class="states" id="states" role="group" aria-label="Hiển thị theo tình trạng kiểm tra"><span class="sub" id="statesNote">Chưa kiểm tra tài khoản nào.</span></div>
-<div class="tools"><input type="search" id="accountSearch" placeholder="Tìm tên, nhãn, nhóm hoặc @username" aria-label="Tìm tài khoản"><select id="accountFilter" aria-label="Lọc trạng thái"><option value="">Tất cả trạng thái</option><option value="live">Đang kết nối</option><option value="saved">Đã lưu</option><option value="attention">Cần chú ý</option><option value="reauth">Cần đăng nhập</option><option value="unknown">Chưa xác định</option><option value="ok">Sạch (SpamBot báo OK)</option><option value="spam">Spam / bị giới hạn gửi</option><option value="blocked">Tạm khoá</option><option value="dead">Die · thu hồi · khoá</option><option value="proxy">Lỗi proxy</option><option value="h:ok">Sạch (SpamBot báo OK)</option><option value="h:limited">Chỉ giới hạn</option><option value="h:spam">Spam</option><option value="h:restricted">Bị hạn chế</option><option value="h:blocked">Tạm khoá</option><option value="h:banned">Bị khoá</option><option value="h:deleted">Đã xoá</option><option value="h:revoked">Thu hồi</option><option value="h:missing">Thiếu tệp</option><option value="h:proxy">Lỗi proxy</option><option value="h:error">Lỗi kiểm tra</option><option value="h:unknown">Chưa rõ</option></select><select id="labelFilter" aria-label="Lọc theo nhãn"><option value="">Tất cả nhãn</option></select><button id="reload">Làm mới</button></div>
+<div class="tools"><input type="search" id="accountSearch" placeholder="Tìm tên, nhãn, nhóm hoặc @username" aria-label="Tìm tài khoản"><select id="accountFilter" aria-label="Lọc trạng thái"><option value="">Tất cả trạng thái</option><optgroup label="Trạng thái kết nối"><option value="live">Đang kết nối</option><option value="saved">Đã lưu</option><option value="reauth">Cần đăng nhập</option><option value="unknown">Chưa xác định</option><option value="attention">Cần chú ý (gộp)</option></optgroup><optgroup label="Tình trạng kiểm tra"><option value="h:ok">Sạch (SpamBot báo OK)</option><option value="h:limited">Chờ giới hạn</option><option value="h:spam">Spam</option><option value="h:restricted">Bị hạn chế</option><option value="h:blocked">Tạm khoá</option><option value="h:banned">Bị khoá</option><option value="h:deleted">Đã xoá</option><option value="h:revoked">Thu hồi</option><option value="h:missing">Thiếu tệp</option><option value="h:proxy">Lỗi proxy</option><option value="h:error">Lỗi kiểm tra</option><option value="h:unknown">Chưa kiểm tra</option></optgroup></select><select id="labelFilter" aria-label="Lọc theo nhãn"><option value="">Tất cả nhãn</option></select><button id="reload">Làm mới</button></div>
 <div class="tools group-bar" id="groupBar" role="group" aria-label="Lọc theo nhóm">
 <span class="sub" id="groupBarNote">Nhóm</span>
 <div id="groupChips" class="group-chips"></div>
@@ -755,6 +757,67 @@ const healths={ok:["Sạch","ok"],limited:["Chờ giới hạn","warn"],spam:["S
 // clean first, then the send limits, then the dead sessions, then the ones that
 // need a person to look (proxy, error) or that were never probed.
 const STATE_ORDER=["ok","limited","spam","restricted","blocked","banned","deleted","revoked","missing","proxy","error","unknown"];
+// The connection side has four real states plus one shortcut. "Cần chú ý" is a
+// shortcut, not a state: it is what the tiles add up to when an account needs a
+// person (reauth, never probed) or its session is already dead.
+const STATE_KEYS=["live","saved","reauth","unknown","attention"];
+const STATE_LABEL={live:"Đang kết nối",saved:"Đã lưu",reauth:"Cần đăng nhập",unknown:"Chưa xác định",attention:"Cần chú ý"};
+const ATTENTION_KEYS=["revoked","banned","deleted","missing"];
+// The small line under each connection tile, so a zero still says what it means.
+const STATE_NOTE={live:"sẵn sàng",saved:"chưa mở",reauth:"cần đăng nhập",
+                  unknown:"chưa kiểm tra",attention:"cần xử lý"};
+const STATE_TONE={live:"ok",saved:"",reauth:"warn",unknown:"",attention:"warn"};
+// What a tile asks the list to show. The two groups never collide: the
+// connection group always asks for a connection state, the health group always
+// for one health verdict, so the same box can carry either.
+function filterFor(key,health){
+ if(!health)return key;
+ return key==="unknown"?"h:unknown":"h:"+key;
+}
+// One builder for both strips and for the little row already under the search
+// box, so a number can never mean two different things in two places.
+function stateTile(key,count,tone,text,note,health,chosen){
+ const b=add("button","","tile"+(tone?" "+tone:""));
+ b.type="button";b.dataset.filter=filterFor(key,health);b.dataset.empty=String(!count);
+ b.id=health?"tileH-"+key:(key?"tile-"+key:"tileTotal");
+ b.setAttribute("aria-pressed",String(chosen===b.dataset.filter));
+ b.title=(count?count+" tài khoản":"Không có tài khoản")+" · "+text+". Bấm để chỉ xem nhóm này.";
+ b.append(add("b",String(count)),add("span",text),add("small",note));
+ b.onclick=()=>{
+  const next=$("accountFilter").value===b.dataset.filter?"":b.dataset.filter;
+  $("accountFilter").value=next;offset=0;drawTiles();statesBar();refresh();
+ };
+ return b;
+}
+// Every tile is a shortcut into the filter box; the numbers are the same ones
+// the box would count, so the strip never promises rows that are not there.
+function drawTiles(){
+ if(!data)return;
+ const counts=data.counts||{},hc=data.health_counts||{},chosen=$("accountFilter").value;
+ const stored=data.stored??data.total??0;
+ const live=counts.live||0,saved=counts.saved||0;
+ const conn={live,saved,reauth:counts.reauth||0,unknown:counts.unknown||0};
+ conn.attention=conn.reauth+conn.unknown+ATTENTION_KEYS.reduce((n,k)=>n+(hc[k]||0),0);
+ const pages=Math.max(1,Math.ceil((data.total||0)/(data.limit||1)));
+ const page=data.total?("trang "+(Math.floor(data.offset/(data.limit||1))+1)+"/"+pages):"trống";
+ const box=$("dashGroups");
+ // "Tài khoản" counts everything, so its note carries the page instead of a
+ // state; it has no filter, so tapping it clears the box.
+ box.replaceChildren(stateTile("",stored,"","Tài khoản",page,false,chosen));
+ for(const key of STATE_KEYS){
+  box.append(stateTile(key,conn[key],STATE_TONE[key],STATE_LABEL[key],STATE_NOTE[key],false,chosen));
+ }
+ // The page number is the only thing that does not describe a state, so it
+ // lives in the tooltip of the "Tài khoản" tile and the text under it.
+ box.children[0].title=stored+" tài khoản đã lưu · "+page+". Bấm để xem tất cả.";
+ const healthBox=$("dashHealths");
+ healthBox.replaceChildren();
+ for(const key of STATE_ORDER){
+  const [text,tone]=healths[key];
+  healthBox.append(stateTile(key,hc[key]||0,tone,text,
+   key==="unknown"?"chưa kiểm tra":(hc[key]?"đã kiểm tra":"không có"),true,chosen));
+ }
+}
 function statesBar(){
  const box=$("states"),hc=data?.health_counts||{},chosen=$("accountFilter").value;
  // A verdict is only offered once something carries it, except the chosen one
@@ -1001,14 +1064,7 @@ function render(){
  $("count").textContent=stored+" tài khoản đã lưu · "+live+" đang kết nối";
  const hc=data.health_counts||{};
  $("healthLine").textContent=stored?[["sạch "+(hc.ok||0)],["spam "+((hc.spam||0)+(hc.limited||0))],["die "+((hc.revoked||0)+(hc.banned||0)+(hc.deleted||0)+(hc.missing||0))]].map(t=>t).join(" · "):"";
- $("dashTotal").textContent=stored;
- $("dashLive").textContent=live;
- $("dashSaved").textContent=data.counts?.saved||0;
- $("dashAttention").textContent=(data.counts?.reauth||0)+(data.counts?.unknown||0);
- $("dashProxy").textContent=hc.proxy||0;
- $("tileProxy").hidden=!(hc.proxy||0);
- $("dashProxyNote").textContent=hc.proxy?"không đăng nhập được":"không có lỗi";
- $("dashPage").textContent=data.total?`trang ${Math.floor(data.offset/data.limit)+1}`:"trống";
+ drawTiles();
  statesBar();
  syncTiles();
  const labels=data.labels||[],current=$("labelFilter").value;
@@ -1135,7 +1191,10 @@ $("accountFilter").onchange=()=>{offset=0;syncTiles();refresh()};
 $("labelFilter").onchange=()=>{offset=0;refresh()};
 function syncTiles(){
  const state=$("accountFilter").value;
- for(const t of document.querySelectorAll(".dash .tile[data-filter]"))t.setAttribute("aria-pressed",String(t.dataset.filter===state));
+ // Every tile carries the filter it stands for, so lighting them is the same
+ // check for the strip, the health row and the selection tile (which has none).
+ for(const t of document.querySelectorAll(".dash .tile[data-filter]"))
+  t.setAttribute("aria-pressed",String(t.dataset.filter===state));
 }
 for(const tile of document.querySelectorAll(".dash .tile")){
  tile.onclick=()=>{

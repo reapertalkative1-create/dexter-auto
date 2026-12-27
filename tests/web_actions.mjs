@@ -9,8 +9,9 @@ const markup=await new Promise((resolve,reject)=>{
   let html="";r.setEncoding("utf8");r.on("data",s=>html+=s);r.on("end",()=>resolve(html));
  }).on("error",reject);
 });
+const made=[];
 class Element {
- constructor(){this.value="";this.dataset={};this.children=[];this.open=false;this.hidden=false;this.textContent="";this.style={};this.classList=new Set();
+ constructor(){this.value="";this.dataset={};this.children=[];this.open=false;this.hidden=false;this.textContent="";this.style={};this.className="";this.classList=new Set();made.push(this);
   this.classList.toggle=(name,on)=>on?this.classList.add(name):this.classList.delete(name)}
  append(...nodes){this.children.push(...nodes)}
  replaceChildren(...nodes){this.children=nodes}
@@ -25,7 +26,12 @@ class Element {
 const ids=Object.fromEntries(Array.from(markup.matchAll(/ id="([^"]+)"/g),m=>[m[1],new Element()]));
 assert(!["shutdown","pair","share","pairCode","pairState","pairNote"].some(id=>id in ids));
 assert(!markup.includes("Đồng bộ trạng thái lên web")&&!markup.includes("Dừng backend"));
+// The dashboard tiles are created while the page renders, so an element joins
+// the lookup table the moment its id is set.
+Object.defineProperty(Element.prototype,"id",{get(){return this._id||""},
+ set(v){this._id=v;ids[v]=this}});
 const $=id=>ids[id];
+const tileEls=()=>made.filter(e=>String(e.className).split(" ").includes("tile"));
 // The real page ships the selection bar hidden and lets the controller reveal
 // it, so the simulation has to start from the same state or a missing line
 // would slip through unnoticed.
@@ -41,11 +47,13 @@ const auto={calls:[],reply:{ok:true,autostart:true},fail:"",state:null};
 const events=[];
 const parent={postMessage(event,to){assert.equal(to,"https://dexter-auto.finnhr.workers.dev");events.push(event)}};
 const window={addEventListener(name,fn){if(name==="message")listener=fn}};
-const tiles=["tileTotal","tileLive","tileSaved","tileAttention","tileSelected"];
-tiles.forEach(id=>$(id).dataset[id==="tileTotal"?"filter":id==="tileSelected"?"clear":"filter"]=id==="tileTotal"?"":id==="tileLive"?"live":id==="tileSaved"?"saved":id==="tileAttention"?"attention":"1");
+// The selection tile is the only tile that carries no filter; every other one
+// is a shortcut into the filter box and is drawn by the page itself.
+$("tileSelected").dataset.clear="1";
+const tiles={get length(){return tileEls().length},map(fn){return tileEls().map(fn)}};
 // The page builds <option> nodes for the region filter, so the shim needs one.
 class Option {constructor(text,value){this.text=text;this.value=value;this.textContent=text}}
-const ctx={window,parent,setTimeout,clearTimeout,Option,document:{getElementById:$,createElement:()=>new Element(),documentElement:new Element(),querySelectorAll:(sel)=>sel.startsWith(".dash .tile")?tiles.map($).filter(el=>sel.includes("[data-filter]")?"filter" in el.dataset:true):[]},location:{hash:"#"+process.env.TEST_KEY,pathname:"/"},history:{replaceState(){}},localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},AbortSignal,setInterval(fn){tick=fn},fetch:async(path,opts)=>{
+const ctx={window,parent,setTimeout,clearTimeout,Option,document:{getElementById:$,createElement:()=>new Element(),documentElement:new Element(),querySelectorAll:(sel)=>sel.startsWith(".dash .tile")?tileEls().filter(el=>sel.includes("[data-filter]")?"filter" in el.dataset:true):[]},location:{hash:"#"+process.env.TEST_KEY,pathname:"/"},history:{replaceState(){}},localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},AbortSignal,setInterval(fn){tick=fn},fetch:async(path,opts)=>{
  if(path==="/configure")writes++;
  if(path==="/autostart"){
   auto.calls.push(JSON.parse(opts.body));
@@ -232,17 +240,21 @@ await until(()=>$("pageInfo").textContent==="");
 assert.equal($("accounts").children[0].children[0].textContent,"Không tìm thấy tài khoản");
 $("accountSearch").value="";$("accountSearch").oninput();
 await until(()=>$("pageInfo").textContent==="1–1 / 1");
-$("tileLive").onclick();
+// The strips are drawn from the data, so the tiles only exist after the first
+// render; each one must carry the filter the box would accept.
+assert($("tileTotal")&&$("tile-live")&&$("tile-saved")&&$("tile-reauth")&&
+ $("tile-unknown")&&$("tile-attention"),"connection tiles drawn");
+$("tile-live").onclick();
 assert.equal($("accountFilter").value,"live");
-assert.equal($("tileLive").getAttribute("aria-pressed"),"true");
+assert.equal($("tile-live").getAttribute("aria-pressed"),"true");
 await until(()=>$("pageInfo").textContent==="1–1 / 1");
-$("tileAttention").onclick();
+$("tile-attention").onclick();
 assert.equal($("accountFilter").value,"attention");
 await until(()=>$("pageInfo").textContent==="");
-$("tileAttention").onclick();
+$("tile-attention").onclick();
 assert.equal($("accountFilter").value,"");
 await until(()=>$("pageInfo").textContent==="1–1 / 1");
-$("tileSaved").onclick();
+$("tile-saved").onclick();
 await until(()=>$("pageInfo").textContent==="");
 $("tileTotal").onclick();
 await until(()=>$("pageInfo").textContent==="1–1 / 1");
@@ -250,6 +262,27 @@ $("accountFilter").value="reauth";$("accountFilter").onchange();
 await until(()=>$("pageInfo").textContent==="");
 $("accountFilter").value="";$("accountFilter").onchange();
 await until(()=>$("pageInfo").textContent==="1–1 / 1");
+// The second strip carries one tile per check verdict, so a verdict with no
+// account is still reachable (and says so with a zero) instead of vanishing.
+assert($("tileH-ok")&&$("tileH-spam")&&$("tileH-blocked")&&$("tileH-proxy")&&
+ $("tileH-missing")&&$("tileH-unknown"),"health tiles drawn");
+assert.equal($("tileH-ok").children[0].textContent,"0","clean count");
+$("tileH-ok").onclick();
+assert.equal($("accountFilter").value,"h:ok");
+assert.equal($("tileH-ok").getAttribute("aria-pressed"),"true");
+await until(()=>$("pageInfo").textContent==="");
+$("tileH-ok").onclick();
+assert.equal($("accountFilter").value,"");
+assert.equal($("tileH-ok").getAttribute("aria-pressed"),"false","a tile clears when tapped twice");
+await until(()=>$("pageInfo").textContent==="1–1 / 1");
+// The filter box offers every verdict the strips do, in the same wording, and
+// never lists one verdict twice.
+const opts=[...markup.matchAll(/<option value="([^"]*)">([^<]*)<\/option>/g)].map(m=>[m[1],m[2]]);
+const verdicts=opts.filter(([v])=>v.startsWith("h:")||["ok","limited","spam","restricted","blocked","banned","deleted","revoked","missing","proxy","error"].includes(v));
+assert.equal(new Set(verdicts.map(v=>v[1])).size,verdicts.length,"no duplicated verdict: "+verdicts.map(v=>v[1]).join(", "));
+assert.equal(verdicts.length,12,"every verdict is offered once");
+assert(/<optgroup label="Trạng thái kết nối">/.test(markup)&&/<optgroup label="Tình trạng kiểm tra">/.test(markup),
+ "the filter box groups its entries");
 // Ticking is the way into the bulk actions: the bar itself must be visible as
 // soon as a page has accounts, even before anything is selected.
 assert.equal($("bulkBar").hidden,false);
