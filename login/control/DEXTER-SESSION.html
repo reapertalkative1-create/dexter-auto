@@ -347,6 +347,9 @@ html[data-view=forward] #forwardPage{display:grid;gap:10px;padding:10px 12px;ali
 .fw-card-body small{color:var(--sub);font-size:11.5px;overflow-wrap:anywhere}
 .fw-card-body small.pause{color:var(--warn)}
 .fw-card-body small.fail{color:var(--error)}
+/* A card is a summary: a long reason is cut at two lines and its full text
+   lives in "Chi tiết cụm", which is one click away on the same card. */
+.fw-card-why{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
 .fw-card-bar{height:4px;border-radius:2px;background:var(--control);overflow:hidden}
 .fw-card-bar span{display:block;height:100%;background:var(--ok)}
 .fw-card-foot{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
@@ -381,7 +384,10 @@ html[data-view=forward] #forwardPage{display:grid;gap:10px;padding:10px 12px;ali
 .fw-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .fw-actions button{min-height:30px}
 .fw-rows{border:1px solid var(--line);border-radius:3px;overflow:hidden;background:var(--card)}
-.fw-row{display:grid;grid-template-columns:minmax(0,1.4fr) 88px minmax(0,1fr);gap:8px;padding:5px 9px;border-top:1px solid var(--line);font-size:11.5px;align-items:start}
+.fw-row{display:grid;grid-template-columns:minmax(0,1fr) 84px minmax(0,1.35fr);gap:8px;padding:6px 9px;border-top:1px solid var(--line);font-size:11.5px;line-height:1.45;align-items:start}
+/* The reason column is the one that carries a sentence, so it gets the room and
+   never breaks mid-word. */
+.fw-row> :last-child{hyphens:auto}
 .fw-row-head{border-top:0;background:var(--base);color:var(--sub);font:600 10px var(--mono);text-transform:uppercase;letter-spacing:.05em}
 #forwardRowsList{list-style:none;margin:0;padding:0;max-height:300px;overflow:auto}
 .fw-row b{font-weight:500;overflow-wrap:anywhere}
@@ -1985,7 +1991,7 @@ function drawForwardClusters(clusters){
   li.append(body);
   if(c.reason){
    const why=add("small",c.reason);
-   why.classList.add("fail");
+   why.classList.add("fail","fw-card-why");
    body.append(why);
   }
   const bar=add("div","","fw-card-bar");

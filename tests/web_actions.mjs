@@ -442,6 +442,12 @@ assert.equal(card.children[1].className,"fw-card-body","card body class");
 assert.equal(card.children[2].className,"fw-card-bar","progress bar class");
 assert.equal(card.children[3].className,"fw-card-foot","card footer class");
 assert(!/fw-card/.test(card.children[0].textContent),"the class name is never shown as text");
+// The detail dialog has to be able to show a whole sentence: its table keeps
+// three columns and the last one is the reason. The header is static markup, so
+// it is read from the page source rather than from a dialog that is not open.
+const viewHead=/<div class="fw-row fw-row-head"><span>[^<]+<\/span><span>[^<]+<\/span><span>Lý do<\/span><\/div>/
+ .test(markup);
+assert.ok(viewHead,"reason table keeps a named reason column");
 assert.equal($("forwardEmpty").hidden,true,"empty state goes away");
 assert($("forwardClusterNote").textContent.includes("1 cụm"));
 assert.equal($("forwardPost").value,"https://t.me/kenh/12");
