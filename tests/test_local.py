@@ -524,8 +524,10 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(version,7)
     async def test_import_total_is_capped_at_1000(self):
         await self.config()
-        # A client that declares more than the per-run ceiling is clamped, never trusted.
-        body={"files":[{"name":"a.session","content":"bm90"}],"first":True,"total":50000,"more":True}
+        # A client that declares more than the per-run ceiling is clamped, never
+        # trusted. One past the ceiling, so the clamp still has to act.
+        body={"files":[{"name":"a.session","content":"bm90"}],"first":True,
+              "total":backend_module.MAX_SLOTS+1,"more":True}
         view=(await self.request("/import",body))[1]
         # A panel that overstates its total is clamped to the slot ceiling.
         self.assertEqual(view["total"],backend_module.MAX_SLOTS)
@@ -590,9 +592,15 @@ class Local(unittest.IsolatedAsyncioTestCase):
         await self.finish()
         n,result=await self.request("/accounts")
         self.assertEqual(result["accounts"][0]["name"],"QA Local")
-        for secret in ("secret-test","00000","12025550199","b"*32,"sample-only"):
+        # No OTP or password may reach the snapshot or the files on disk. The
+        # codes are searched as quoted/whole numbers only: a bare digit run also
+        # matches plain counters such as max_slots, which says nothing.
+        for secret in ("secret-test","12025550199","b"*32,"sample-only"):
             self.assertNotIn(secret,str(result))
             self.assertFalse(any(secret.encode() in p.read_bytes() for p in self.home.rglob("*") if p.is_file() and p.name!="app.cfg"))
+        blob=json.dumps(result,ensure_ascii=False)
+        for code in ("99999","00000"):
+            self.assertNotRegex(blob,r"(?<![0-9])"+code+r"(?![0-9])")
     async def test_phone_errors_are_actionable(self):
         class Denied(Fake):
             async def send_code_request(self,phone):raise errors.ApiIdInvalidError(None)
@@ -678,7 +686,7 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["total"],0)
         self.assertEqual(self.b.next_free(),1201)
         fresh=self.b.snapshot()
-        self.assertEqual(fresh["max_slots"],50000)
+        self.assertEqual(fresh["max_slots"],backend_module.MAX_SLOTS)
         self.assertEqual(len(fresh["accounts"]),100)
         # "Chọn theo bộ lọc" must cover every match, not just the hundred on screen.
         n,chosen=await self.request("/select",{"query":"","state":"saved","label":""})

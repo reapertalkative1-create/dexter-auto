@@ -1660,9 +1660,8 @@ modal.oncancel=e=>{e.preventDefault();cancel()};
 // the clusters, lets one be added or picked for editing, and sends every
 // action with the cluster id it belongs to.
 const forwardState={touched:false,dirty:false,savedSig:"",rowsSig:"",checkNote:null,invalid:[],error:"",cid:0,listSig:"",editing:0,view:0};
-// One click on "chọn tài khoản rảnh" never makes more clusters than this; it is
-// a guard against a slip, not a product limit — tick by hand for more.
-const FORWARD_PICK_CAP=50;
+// One click ticks every free account; there is no cap on the count, the same
+// way nothing else in DEXTER truncates a selection at a fixed number.
 function forwardSlotLabel(a){
  const name=a.alias||a.name||("Tài khoản #"+a.slot);
  const taken=a.cluster?" · đã thuộc cụm #"+a.cluster:" · đang rảnh";
@@ -1974,15 +1973,10 @@ async function forwardSend(body){
 // never creates thousands of clusters), "bỏ chọn" clears the list.
 $("forwardPickFree").onclick=()=>{
  if(busy)return;
- const saved=data?.forward?.saved||[];
- let n=0;
  for(const o of $("forwardSlot").children||[]){
-  if(o.disabled)continue;
-  o.selected=n<FORWARD_PICK_CAP;
-  if(o.selected)n++;
+  if(!o.disabled)o.selected=true;
  }
  forwardState.dirty=true;forwardState.error="";
- if(n>=FORWARD_PICK_CAP)forwardState.error="Đã chọn "+FORWARD_PICK_CAP+" tài khoản đầu tiên. Bấm Bỏ chọn rồi tick tay nếu cần khác.";
  drawForward();
 };
 $("forwardPickNone").onclick=()=>{

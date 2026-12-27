@@ -20,7 +20,7 @@ from urllib.parse import quote
 # The version the window shows. It lives here so the EXE, the panel and the
 # tests read one string; the build does not stamp it separately.
 VERSION = "2.0.0"
-MAX_SLOTS = 50000
+MAX_SLOTS = 100000
 PAGE_SIZE = 100
 # Every selected account runs in one turn; nothing is truncated at a fixed count.
 BULK_LIMIT = MAX_SLOTS
