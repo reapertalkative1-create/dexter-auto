@@ -163,24 +163,36 @@ class Registry:
             self.db.execute("UPDATE accounts SET state='saved' WHERE state='live'")
             # Rows written before key_id existed get their fingerprint now, so a
             # re-imported file lands on the same row instead of a second account.
+            # Only slots that have a session file can have a fingerprint: one
+            # directory listing decides which rows are even worth a stat/open,
+            # instead of one syscall per stored account on every launch.
+            on_disk = {}
+            with suppress(OSError):
+                with os.scandir(folder) as listing:
+                    for entry in listing:
+                        name = entry.name
+                        if not name.startswith("slot-") or not name.endswith(".session"):
+                            continue
+                        digits = name[5:-8]
+                        if not digits.isdigit():
+                            continue
+                        if entry.is_file() and entry.stat().st_size:
+                            on_disk[int(digits)] = entry
             for row in self.db.execute("SELECT slot, key_id FROM accounts").fetchall():
-                if row[1]:
-                    continue
-                path = folder / f"slot-{row[0]}.session"
-                if not path.is_file() or not path.stat().st_size:
+                if row[1] or row[0] not in on_disk:
                     continue
                 try:
-                    fingerprint = session_key_id(path.read_bytes())
+                    fingerprint = session_key_id(on_disk[row[0]].path)
                 except OSError:
                     continue
                 if fingerprint:
                     self.db.execute("UPDATE accounts SET key_id=? WHERE slot=? AND key_id=''",
                                     (fingerprint, row[0]))
-            for path in (folder.glob("slot-*.session") if migrate else []):
-                m = re.fullmatch(r"slot-([0-9]{1,5})\.session",path.name)
-                if m and 1 <= int(m[1]) <= MAX_SLOTS and path.is_file() and path.stat().st_size:
+            for slot in (on_disk if migrate else ()):
+                m = 1 <= slot <= MAX_SLOTS
+                if m:
                     self.db.execute("INSERT OR IGNORE INTO accounts(slot,name,username,state,checked)"
-                                    " VALUES(?, '', '', 'saved', 0)",(int(m[1]),))
+                                    " VALUES(?, '', '', 'saved', 0)", (slot,))
         self.proxy_table()
         self.db.execute("CREATE TABLE IF NOT EXISTS bindings(slot INTEGER PRIMARY KEY,"
                         " proxy INTEGER NOT NULL, since INTEGER NOT NULL DEFAULT 0)")
@@ -216,6 +228,19 @@ class Registry:
 
     def rows(self):
         return [dict(row) for row in self.db.execute("SELECT * FROM accounts ORDER BY slot")]
+
+    def rows_of(self, slots):
+        """Only the rows for these slots, in slot order."""
+        if not slots:
+            return []
+        wanted = list(slots)
+        found = []
+        for start in range(0, len(wanted), 500):
+            chunk = wanted[start:start + 500]
+            marks = ",".join("?" * len(chunk))
+            found.extend(dict(row) for row in self.db.execute(
+                f"SELECT * FROM accounts WHERE slot IN ({marks}) ORDER BY slot", chunk))
+        return found
 
     def page(self, query="", state="", label="", offset=0, limit=PAGE_SIZE):
         clauses, args = [], []
@@ -698,9 +723,19 @@ def session_key_id(data):
     """A stable fingerprint of the auth key inside a decoded session file.
 
     It lets a re-imported file land on the account row that already holds that
-    exact key instead of creating a duplicate under a new slot.
+    exact key instead of creating a duplicate under a new slot. Pass the bytes
+    when they are already in hand (an import) or the path when the file has to
+    be read from disk (the startup scan).
     """
     try:
+        if isinstance(data, (str, os.PathLike)):
+            path = Path(data)
+            db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            try:
+                row = db.execute("SELECT auth_key FROM sessions").fetchone()
+            finally:
+                db.close()
+            return hashlib.sha256(row[0]).hexdigest()[:32] if row and row[0] else ""
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "key.session"
             path.write_bytes(data)
@@ -1591,14 +1626,30 @@ class Backend:
                             " key TEXT NOT NULL, link TEXT NOT NULL, title TEXT NOT NULL DEFAULT '',"
                             " state TEXT NOT NULL DEFAULT 'pending', note TEXT NOT NULL DEFAULT '',"
                             " at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(round,key))")
+        # Only accounts that actually own a config file can contribute one. Asking
+        # every stored slot meant one disk open per account at launch (about four
+        # seconds on a full 50,000-account shelf) to learn that almost all of them
+        # have none. One directory listing answers the same question.
+        configs = set()
+        with suppress(OSError):
+            with os.scandir(self.folder) as listing:
+                for entry in listing:
+                    name = entry.name
+                    if not name.startswith("config-"):
+                        continue
+                    digits = name[7:]
+                    if digits.isdigit() and entry.is_dir():
+                        configs.add(int(digits))
         for row in self.registry.rows():
-            n=row["slot"]
-            cfg=read_config(self.private_path(n))
+            n = row["slot"]
+            if n not in configs:
+                continue
+            cfg = read_config(self.private_path(n))
             if cfg:
-                self.private[n]=cfg
-        if not self.config and len(set(self.private.values()))==1:
+                self.private[n] = cfg
+        if not self.config and len(set(self.private.values())) == 1:
             # All prior saved API settings are identical. Use them for new sessions too.
-            self.config=next(iter(self.private.values()))
+            self.config = next(iter(self.private.values()))
             write_config(self.folder/"app.cfg", self.config, self.workers)
 
     def private_path(self,n):
@@ -2632,22 +2683,25 @@ class Backend:
 
     def forward_saved(self):
         """Accounts the panel may offer: a usable session file plus API credentials."""
-        slots = self.registry.slots()
         files = self.registry.saved_files()
+        if not files:
+            return []
         bindings = self.registry.proxy_bindings()
         labels = {row["id"]: proxy_label(row) for row in self.registry.proxy_rows()}
         items = []
-        for row in self.registry.rows():
+        # Only a slot with a session file on disk can be offered, so the shelf is
+        # asked for exactly those. Turning all fifty thousand rows into dicts to
+        # then throw most of them away cost about 290 ms per picker refresh.
+        for row in self.registry.rows_of(files):
             n = row["slot"]
-            if n not in slots or not self.credentials(n):
+            if not self.credentials(n):
                 continue
             if row.get("state") == "reauth" or row.get("health") in HEALTH_DEAD:
-                continue
-            if n not in files:
                 continue
             items.append({"slot": n, "name": row["name"], "alias": row.get("alias") or "",
                           "username": row["username"],
                           "proxy": labels.get(bindings.get(n, 0), "")})
+        items.sort(key=lambda item: item["slot"])
         return items
 
     def forward_start(self, data):
