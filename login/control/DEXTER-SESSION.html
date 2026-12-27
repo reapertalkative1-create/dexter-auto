@@ -529,8 +529,12 @@ html[data-standalone] .top{max-width:1090px;margin:auto;padding:2px 26px}
 <div class="fw-grid">
 <div class="fw-block">
 <h3><span>1</span> Tài khoản gửi</h3>
-<label class="fw-field" for="forwardSlot">Tài khoản gửi<select id="forwardSlot"></select></label>
+<label class="fw-field" for="forwardSlot">Tài khoản gửi (giữ Ctrl để chọn nhiều)<select id="forwardSlot" multiple size="6"></select></label>
 <p class="sub" id="forwardSlotNote" role="status"></p>
+<div class="fw-line fw-tools">
+<button type="button" id="forwardPickFree">Chọn tài khoản rảnh</button>
+<button type="button" id="forwardPickNone">Bỏ chọn</button>
+</div>
 </div>
 <div class="fw-block">
 <h3><span>2</span> Bài viết</h3>
@@ -1656,15 +1660,28 @@ modal.oncancel=e=>{e.preventDefault();cancel()};
 // the clusters, lets one be added or picked for editing, and sends every
 // action with the cluster id it belongs to.
 const forwardState={touched:false,dirty:false,savedSig:"",rowsSig:"",checkNote:null,invalid:[],error:"",cid:0,listSig:"",editing:0,view:0};
+// One click on "chọn tài khoản rảnh" never makes more clusters than this; it is
+// a guard against a slip, not a product limit — tick by hand for more.
+const FORWARD_PICK_CAP=50;
 function forwardSlotLabel(a){
  const name=a.alias||a.name||("Tài khoản #"+a.slot);
- return name+(a.username?" @"+a.username:"")+" · #"+a.slot+" · "+(a.proxy?"Proxy "+a.proxy:"Mạng nhà");
+ const taken=a.cluster?" · đã thuộc cụm #"+a.cluster:" · đang rảnh";
+ return name+(a.username?" @"+a.username:"")+" · #"+a.slot+" · "+
+  (a.proxy?"Proxy "+a.proxy:"Mạng nhà")+taken;
 }
 function forwardLineCount(){
  return $("forwardList").value.replace(/,/g,"\n").split(/\r?\n/).filter(l=>l.trim()).length;
 }
+// The picker is a multi-select: one tick creates one cluster. While editing an
+// existing cluster only its own account is choosable.
+function forwardPicked(){
+ const sel=$("forwardSlot"),out=[];
+ for(const o of sel.children||[])if(o.selected&&!o.disabled)out.push(Number(o.value));
+ return out;
+}
 function forwardForm(){
- return {slot:Number($("forwardSlot").value||0),link:$("forwardPost").value.trim(),
+ return {slots:forwardPicked(),slot:forwardPicked()[0]||0,
+  link:$("forwardPost").value.trim(),
   text:$("forwardText").value.trim(),groups:$("forwardList").value};
 }
 function forwardCluster(cid){
@@ -1679,16 +1696,18 @@ function forwardCurrent(){
 function forwardChanged(f){
  if(!f)return !!forwardState.dirty;
  const form=forwardForm();
- return forwardState.dirty||form.slot!==(f.slot||0)||form.link!==(f.link||"")||form.text!==(f.text||"");
+ const sameSlot=form.slots.length===1&&form.slots[0]===(f.slot||0);
+ return forwardState.dirty||!sameSlot||form.link!==(f.link||"")||form.text!==(f.text||"");
 }
 function forwardClearForm(){
  $("forwardPost").value="";$("forwardText").value="";$("forwardList").value="";
+ for(const o of $("forwardSlot").children||[])o.selected=false;
  forwardState.dirty=true;forwardState.invalid=[];forwardState.checkNote=null;
  forwardState.error="";forwardState.editing=0;forwardState.touched=true;
 }
 function forwardLoadForm(f){
  if(!f)return;
- $("forwardSlot").value=String(f.slot||"");
+ for(const o of $("forwardSlot").children||[])o.selected=Number(o.value)===Number(f.slot||0);
  $("forwardPost").value=f.link||"";
  $("forwardText").value=f.text||"";
  $("forwardList").value=(f.items||[]).filter(r=>r.state==="pending")
@@ -1838,23 +1857,31 @@ function drawForward(){
  const items=(f&&f.items)||[];
  const total=f?f.total||0:0,pending=f?f.pending||0:0,done=f?f.done||0:0;
  const skipped=items.filter(r=>r.state==="skipped").length;
- // Account picker: rebuilt only when the server's list changes, keeping the pick.
+ // Account picker: rebuilt only when the server's list changes, keeping the
+ // selection. Accounts already owned by another cluster are marked and locked,
+ // except the one this cluster is editing.
  const sel=$("forwardSlot"),savedSig=JSON.stringify(saved);
  if(savedSig!==forwardState.savedSig||sel.children.length!==saved.length){
   forwardState.savedSig=savedSig;
-  const keep=sel.value;
+  const keep=new Set(saved.filter(a=>a.selected).map(a=>String(a.slot)));
   sel.replaceChildren();
-  for(const a of saved){const o=add("option",forwardSlotLabel(a));o.value=String(a.slot);sel.append(o)}
-  if(saved.some(a=>String(a.slot)===keep))sel.value=keep;
- }
- if((!sel.value||!saved.some(a=>String(a.slot)===sel.value))&&saved.length){
-  const want=String(f?f.slot:forwardState.editing);
-  sel.value=saved.some(a=>String(a.slot)===want)?want:String(saved[0].slot);
+  for(const a of saved){
+   const o=add("option",forwardSlotLabel(a));
+   o.value=String(a.slot);
+   if(a.cluster&&a.cluster!==forwardState.editing)o.disabled=true;
+   o.selected=keep.has(o.value);
+   sel.append(o);
+  }
  }
  sel.disabled=running||busy;
- $("forwardSlotNote").textContent=saved.length
-  ?("Có "+saved.length+" tài khoản dùng được, mỗi cụm dùng một tài khoản khác nhau.")
-  :"Chưa có tài khoản nào dùng được: cần tệp .session, API ID/Hash và phiên chưa bị thu hồi.";
+ const free=saved.filter(a=>!a.cluster||a.cluster===forwardState.editing).length;
+ const picked=forwardPicked();
+ $("forwardSlotNote").textContent=!saved.length
+  ?"Chưa có tài khoản nào dùng được: cần tệp .session, API ID/Hash và phiên chưa bị thu hồi."
+  :forwardState.editing
+   ?("Cụm #"+forwardState.editing+" dùng tài khoản #"+(f?f.slot:"")+". Mỗi cụm một tài khoản.")
+   :(free+" / "+saved.length+" tài khoản đang rảnh · đã chọn "+picked.length+
+     (picked.length>1?" — mỗi tài khoản sẽ thành một cụm riêng.":"."));
  $("forwardPost").disabled=running;
  $("forwardText").disabled=running;
  $("forwardList").disabled=running;
@@ -1886,8 +1913,7 @@ function drawForward(){
  const finished=!!f&&!running&&hasQueue&&pending===0;
  $("forwardStart").textContent=f?(finished?"Bắt đầu lại":resumable?"Chạy tiếp":"Bắt đầu"):"Thêm cụm";
  $("forwardStart").hidden=running;
- $("forwardStart").disabled=running||busy||!saved.length;
- $("forwardStop").hidden=!running;
+ $("forwardStart").disabled=running||busy||!saved.length; $("forwardStop").hidden=!running;
  $("forwardStop").disabled=busy;
  $("forwardRestart").hidden=running||!f||!hasQueue||(!done&&!skipped&&f.phase!=="paused"&&f.phase!=="done");
  $("forwardRestart").disabled=busy;
@@ -1944,6 +1970,27 @@ async function forwardSend(body){
   if(data)drawForward();
  }
 }
+// Ticks: "chọn tài khoản rảnh" ticks every free account (capped so one click
+// never creates thousands of clusters), "bỏ chọn" clears the list.
+$("forwardPickFree").onclick=()=>{
+ if(busy)return;
+ const saved=data?.forward?.saved||[];
+ let n=0;
+ for(const o of $("forwardSlot").children||[]){
+  if(o.disabled)continue;
+  o.selected=n<FORWARD_PICK_CAP;
+  if(o.selected)n++;
+ }
+ forwardState.dirty=true;forwardState.error="";
+ if(n>=FORWARD_PICK_CAP)forwardState.error="Đã chọn "+FORWARD_PICK_CAP+" tài khoản đầu tiên. Bấm Bỏ chọn rồi tick tay nếu cần khác.";
+ drawForward();
+};
+$("forwardPickNone").onclick=()=>{
+ if(busy)return;
+ for(const o of $("forwardSlot").children||[])o.selected=false;
+ forwardState.dirty=true;forwardState.error="";
+ drawForward();
+};
 $("forwardSlot").onchange=()=>{forwardState.dirty=true;forwardState.error="";drawForward()};
 for(const id of ["forwardPost","forwardText","forwardList"])$(id).oninput=()=>{
  forwardState.dirty=true;forwardState.error="";forwardState.checkNote=null;drawForward();
@@ -1956,7 +2003,9 @@ $("forwardCheck").onclick=async()=>{
  forwardState.dirty=false;
  forwardState.editing=res.id||0;
  forwardState.invalid=(res.items||[]).filter(it=>it.state==="invalid");
- forwardState.checkNote=res.valid+" nhóm hợp lệ"+(res.invalid?", "+res.invalid+" dòng bỏ qua.":".")+(res.id?" Đã lưu vào cụm #"+res.id+".":"");
+ const made=res.created||1;
+ forwardState.checkNote=res.valid+" nhóm hợp lệ"+(res.invalid?", "+res.invalid+" dòng bỏ qua.":".")+
+  (made>1?" Đã tạo "+made+" cụm.":(res.id?" Đã lưu vào cụm #"+res.id+".":""));
  $("forwardPost").value=res.link||form.link;
  $("forwardText").value=res.text||"";
  forwardState.touched=true;
@@ -1970,16 +2019,20 @@ $("forwardStart").onclick=async()=>{
  const form=forwardForm();
  const cid=f?f.id:0;
  if(!f){
-  // No cluster picked: this button creates one from the form, then starts it.
+  // No cluster picked: this button makes one cluster per ticked account and
+  // starts each of them.
+  if(!form.slots.length){
+   forwardState.error="Tick ít nhất một tài khoản gửi.";
+   drawForward();return;
+  }
   if(!form.groups.trim()){
    forwardState.error="Dán danh sách nhóm rồi bấm Kiểm tra danh sách trước khi tạo cụm.";
    drawForward();return;
   }
   const res=await forwardSend({do:"check",...form});
   if(!res)return;
-  forwardState.editing=res.id||0;
-  forwardState.dirty=false;forwardState.invalid=[];forwardState.checkNote=null;
-  if(res.id)await forwardSend({do:"start",id:res.id});
+  forwardState.editing=0;forwardState.dirty=false;forwardState.invalid=[];forwardState.checkNote=null;
+  for(const id of (res.ids||[]))await forwardSend({do:"start",id});
   drawForward();
   return;
  }

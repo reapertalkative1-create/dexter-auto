@@ -2676,15 +2676,24 @@ class Backend:
         """
         if cid is not None and (self.forward_runs.get(cid) or {}).get("running"):
             raise Problem("Cụm này đang gửi. Hãy dừng cụm trước khi sửa.")
-        slot = data.get("slot")
-        if type(slot) is not int or slot not in self.registry.slots():
+        slots = data.get("slots")
+        if slots is None:
+            slots = [data.get("slot")]
+        if (not isinstance(slots, list) or not slots
+                or any(type(s) is not int for s in slots)
+                or any(s not in self.registry.slots() for s in slots)):
             raise Problem("Chọn tài khoản gửi.")
-        if not self.credentials(slot):
-            raise Problem("Tài khoản này chưa có API ID/Hash.")
-        taken = [r[0] for r in self.db.execute(
-            "SELECT id FROM forward_clusters WHERE slot=? AND id<>?", (slot, cid or -1))]
-        if taken:
-            raise Problem("Tài khoản này đã thuộc một cụm khác.")
+        slots = list(dict.fromkeys(slots))
+        if len(slots) > 1 and cid is not None:
+            raise Problem("Mỗi lần sửa chỉ một tài khoản.")
+        for slot in slots:
+            if not self.credentials(slot):
+                raise Problem(f"Tài khoản #{slot} chưa có API ID/Hash.")
+            taken = [r[0] for r in self.db.execute(
+                "SELECT id FROM forward_clusters WHERE slot=? AND id<>?",
+                (slot, cid if cid is not None else -1))]
+            if taken:
+                raise Problem(f"Tài khoản #{slot} đã thuộc cụm #{taken[0]}.")
         link = _post_link(data.get("link"))
         if not link:
             raise Problem("Link bài viết phải có dạng https://t.me/kenh/123.")
@@ -2695,24 +2704,32 @@ class Backend:
         valid = [i for i in items if i["key"]]
         if len(valid) > FORWARD_LINKS:
             raise Problem(f"Mỗi lượt tối đa {FORWARD_LINKS} nhóm.")
-        return slot, link, text.strip(), items, valid
+        token = slots[0] if cid is not None or len(slots) == 1 else None
+        return slots, token, link, text.strip(), items, valid
 
     def forward_check(self, data):
-        """Validate the form and add it as a new cluster."""
+        """Validate the form and add it as one cluster per ticked account."""
         cid = data.get("id")
         if cid is not None and (type(cid) is not int or cid not in self.forward_clusters()):
             raise Problem("Cụm chuyển tiếp không còn tồn tại.")
-        slot, link, text, items, valid = self.forward_form(data, cid)
+        slots, slot, link, text, items, valid = self.forward_form(data, cid)
         if not valid:
             raise Problem("Không có nhóm hợp lệ để gửi.")
+        made = []
         if cid is None:
-            cid = self.forward_add(slot, link, text, valid)
+            for one in slots:
+                made.append(self.forward_add(one, link, text, valid))
+            cid = made[0]
         else:
             self.forward_replace(cid, slot, link, text, valid)
+            made = [cid]
         bad = len(items) - len(valid)
         self.notice = (f"{len(valid)} nhóm hợp lệ, {bad} dòng bỏ qua."
                        if bad else f"{len(valid)} nhóm hợp lệ.")
+        if len(made) > 1:
+            self.notice += f" Đã tạo {len(made)} cụm."
         return {"items": items, "valid": len(valid), "invalid": bad, "id": cid,
+                "ids": made, "created": len(made), "slots": slots,
                 "link": link, "text": text, "status": self.forward_status()}
 
     def forward_replace(self, cid, slot, link, text, items):
@@ -2776,6 +2793,10 @@ class Backend:
             return []
         bindings = self.registry.proxy_bindings()
         labels = {row["id"]: proxy_label(row) for row in self.registry.proxy_rows()}
+        # Which cluster already owns an account, so the picker can mark it taken
+        # instead of letting the user tick an account the backend will refuse.
+        owner = {row[0]: row[1] for row in self.db.execute(
+            "SELECT slot,id FROM forward_clusters")}
         items = []
         # Only a slot with a session file on disk can be offered, so the shelf is
         # asked for exactly those. Turning all fifty thousand rows into dicts to
@@ -2788,7 +2809,8 @@ class Backend:
                 continue
             items.append({"slot": n, "name": row["name"], "alias": row.get("alias") or "",
                           "username": row["username"],
-                          "proxy": labels.get(bindings.get(n, 0), "")})
+                          "proxy": labels.get(bindings.get(n, 0), ""),
+                          "cluster": owner.get(n, 0)})
         items.sort(key=lambda item: item["slot"])
         return items
 

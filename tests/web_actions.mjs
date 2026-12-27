@@ -283,6 +283,9 @@ for(const id of ["forwardSlot","forwardPost","forwardText","forwardList","forwar
 assert(/id="forwardList"[^>]*rows="8"/.test(markup),"group list box");
 await until(()=>$("forwardSlot").children.length===1);
 assert($("forwardSlot").children[0].textContent.includes("#1"),"picker names the account");
+// The picker is a multi-select: one tick makes one cluster, and an account
+// already owned by a cluster is marked and locked.
+assert($("forwardSlot").children[0].textContent.includes("đang rảnh"),$("forwardSlot").children[0].textContent);
 // The card grid is the face of the tab; the form lives in a dialog that the
 // "+ Thêm cụm" buttons open.
 assert.equal($("forwardEmpty").hidden,false,"empty state first");
@@ -290,7 +293,7 @@ assert.equal($("forwardDialog").open,false,"form starts closed");
 $("forwardNew").onclick();
 assert.equal($("forwardDialog").open,true,"add opens the form");
 assert.equal($("forwardDialogTitle").textContent,"Thêm cụm");
-$("forwardSlot").value="1";$("forwardSlot").onchange();
+$("forwardSlot").children[0].selected=true;$("forwardSlot").onchange();
 $("forwardPost").value="t.me/kenh/12";$("forwardPost").oninput();
 $("forwardText").value="bài mới";$("forwardText").oninput();
 $("forwardList").value="@GiaDinh\nhttps://t.me/ChoTot\nrac\n@GiaDinh";$("forwardList").oninput();

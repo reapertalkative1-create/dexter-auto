@@ -1497,7 +1497,7 @@ class Local(unittest.IsolatedAsyncioTestCase):
         code,body=await self.request("/forward",{"do":"check","slot":5,
                                                  "link":"https://t.me/kenh/13","groups":"@GiaDinh"})
         self.assertEqual(code,409)
-        self.assertIn("đã thuộc một cụm khác",body["error"])
+        self.assertIn("đã thuộc cụm #",body["error"])
         code,body=await self.request("/forward",{"do":"bogus"})
         self.assertEqual(code,409)
         self.assertIn("không hợp lệ",body["error"])
