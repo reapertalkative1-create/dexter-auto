@@ -279,10 +279,17 @@ await until(()=>$("bulkProgress").textContent.includes("xong"));
 // The picker list costs a walk over the whole shelf, so the page asks for it
 // only on the forward tab; say which tab this is, the way the panel does.
 listener({source:parent,origin:"https://dexter-auto.finnhr.workers.dev",data:{kind:"dexter-view",view:"forward"}});
-for(const id of ["forwardSlot","forwardPost","forwardText","forwardList","forwardCheck","forwardStart","forwardStop","forwardRestart","forwardClear","forwardRowsList","forwardReason","forwardInvalidBox"])assert(id in ids,"missing "+id);
+for(const id of ["forwardSlot","forwardPost","forwardText","forwardList","forwardCheck","forwardStart","forwardStop","forwardRestart","forwardClear","forwardRowsList","forwardReason","forwardInvalidBox","forwardClusterList","forwardEmpty","forwardNew","forwardDialog","forwardViewDialog","forwardViewList"])assert(id in ids,"missing "+id);
 assert(/id="forwardList"[^>]*rows="8"/.test(markup),"group list box");
 await until(()=>$("forwardSlot").children.length===1);
 assert($("forwardSlot").children[0].textContent.includes("#1"),"picker names the account");
+// The card grid is the face of the tab; the form lives in a dialog that the
+// "+ Thêm cụm" buttons open.
+assert.equal($("forwardEmpty").hidden,false,"empty state first");
+assert.equal($("forwardDialog").open,false,"form starts closed");
+$("forwardNew").onclick();
+assert.equal($("forwardDialog").open,true,"add opens the form");
+assert.equal($("forwardDialogTitle").textContent,"Thêm cụm");
 $("forwardSlot").value="1";$("forwardSlot").onchange();
 $("forwardPost").value="t.me/kenh/12";$("forwardPost").oninput();
 $("forwardText").value="bài mới";$("forwardText").oninput();
@@ -301,9 +308,21 @@ assert.equal($("forwardStart").disabled,false);
 // the form is editing instead of speaking for a single queue.
 assert($("forwardStatus").textContent.includes("Cụm #"),$("forwardStatus").textContent);
 assert.equal($("forwardClusterList").children.length,1,"one cluster card");
+const card=$("forwardClusterList").children[0];
+assert(card.textContent!=="","card has a label");
+assert.equal($("forwardEmpty").hidden,true,"empty state goes away");
 assert($("forwardClusterNote").textContent.includes("1 cụm"));
 assert.equal($("forwardPost").value,"https://t.me/kenh/12");
 assert.equal($("forwardRowsList").children.length,2);
+// Escape closes the form and leaves the tab on the card grid.
+$("forwardDialog").oncancel({preventDefault(){}});
+assert.equal($("forwardDialog").open,false,"escape closes the form");
+// Clicking the card opens the detail dialog, which lists the same groups.
+card.onclick({target:{closest:()=>null}});
+assert.equal($("forwardViewDialog").open,true,"card opens the detail");
+assert.equal($("forwardViewList").children.length,2,"detail lists both groups");
+$("forwardViewClose").onclick();
+assert.equal($("forwardViewDialog").open,false,"close leaves the detail");
 $("nextPage").onclick();await delay(60);
 await until(()=>$("pageInfo").textContent==="1–1 / 1");
 const rowButtons=()=>menuOf();
