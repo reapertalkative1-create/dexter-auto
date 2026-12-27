@@ -69,7 +69,13 @@ summary span{margin-left:8px;font-weight:400}
 .body label{font-size:12px}
 .body label input[type=checkbox]{accent-color:var(--tone)}
 footer{color:var(--sub);font-size:11.5px;padding:4px 0 16px}
-dialog{margin:auto;width:min(452px,calc(100vw - 24px));max-height:min(92dvh,680px);color:var(--fg);background:var(--card);padding:0;border:1px solid var(--line-strong);border-radius:5px;box-shadow:0 20px 56px rgba(0,0,0,.6);overflow:auto}
+/* The dialog is a column with a scrolling body, so a long form can never push
+   its own action buttons off the bottom of the screen: the header and the footer
+   stay put and only the middle moves. */
+dialog{margin:auto;width:min(452px,calc(100vw - 24px));max-height:min(92dvh,680px);color:var(--fg);background:var(--card);padding:0;border:1px solid var(--line-strong);border-radius:5px;box-shadow:0 20px 56px rgba(0,0,0,.6);overflow:hidden;display:flex;flex-direction:column}
+dialog:not([open]){display:none}
+dialog>form,dialog>.body{overflow:auto;min-height:0;flex:1 1 auto}
+dialog>.bar,dialog>.fw-dialog-foot{flex:none}
 dialog::backdrop{background:rgba(0,0,0,.7)}
 dialog>.bar{padding:12px 16px;margin:0;border-bottom:1px solid var(--line);gap:10px}
 dialog>.bar h2{font:500 11px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--sub)}
@@ -307,7 +313,7 @@ header{background:transparent;border:0}.hero{margin:8px 0}.hero h1{font-size:19p
 #settings{margin-top:6px}.hero button{max-width:100%}
 html[data-view=settings] .hero,html[data-view=settings] section.panel{display:none}
 html[data-view=manager] #settings:has(#configured.saved):not([open]){display:none}
-html[data-view=forward] .hero,html[data-view=forward] #settings,html[data-view=forward] #accountsPage,html[data-view=forward] footer{display:none}
+html[data-view=forward] .hero,html[data-view=forward] #settings,html[data-view=forward] #accountsPage,html[data-view=forward] body>footer{display:none}
 #forwardPage{display:none}
 html[data-view=forward] #forwardPage{display:grid;gap:10px;padding:10px 12px;align-content:start}
 .fw-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}
@@ -316,7 +322,10 @@ html[data-view=forward] #forwardPage{display:grid;gap:10px;padding:10px 12px;ali
 .fw-head-tools{display:flex;align-items:center;gap:6px;flex:none}
 .fw-dialog .bar{gap:8px}
 .fw-dialog .bar h2{flex:1;min-width:0}
-.fw-dialog{max-width:min(980px,96vw)}
+.fw-dialog{max-width:min(980px,96vw);max-height:min(94dvh,900px)}
+/* The form is the scrolling middle: its four blocks can be taller than the
+   window, while the footer that submits them stays visible. */
+.fw-dialog .body{overflow:auto;min-height:0;flex:1 1 auto}
 .fw-form{gap:10px}
 .fw-dialog-foot{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px 14px;border-top:1px solid var(--line);background:var(--card)}
 .fw-dialog-foot .sub{flex:1 1 180px;min-width:0}
@@ -357,14 +366,6 @@ html[data-view=forward] #forwardPage{display:grid;gap:10px;padding:10px 12px;ali
 .fw-tools{justify-content:flex-start}
 .fw-tools button{min-height:30px}
 #forwardCheckNote{flex:1 1 220px}
-#forwardClusterList{list-style:none;margin:0;padding:0;display:grid;gap:6px;max-height:250px;overflow:auto}
-#forwardClusterList li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:7px 9px;border:1px solid var(--line);border-radius:2px;background:var(--card)}
-.cluster-main{display:grid;gap:2px;min-width:0}
-.cluster-main b{font:600 12px var(--mono);overflow-wrap:anywhere}
-.cluster-main small{color:var(--sub);font-size:11.5px;overflow-wrap:anywhere}
-.cluster-main small.pause{color:var(--warn)}
-.cluster-main small.fail{color:var(--error)}
-.cluster-tools{display:flex;align-items:center;gap:5px;flex:none}
 .cluster-tools button{min-height:26px;font-size:11.5px;padding:0 9px}
 .cluster-chip{font:600 10.5px var(--mono);padding:2px 6px;border-radius:2px;background:var(--tint);color:var(--tone);white-space:nowrap}
 .cluster-chip.run{background:color-mix(in srgb,var(--ok) 18%,transparent);color:var(--ok)}
@@ -595,13 +596,13 @@ html[data-standalone] .top{max-width:1090px;margin:auto;padding:2px 26px}
 </div>
 </div>
 </div>
-<footer class="fw-dialog-foot">
+<div class="fw-dialog-foot">
 <button type="button" class="primary" id="forwardStart" disabled>Thêm cụm</button>
 <button type="button" id="forwardStop" hidden>Dừng</button>
 <button type="button" id="forwardRestart" hidden>Bắt đầu lại</button>
 <button type="button" class="ghost danger" id="forwardClear" hidden>Bỏ chọn cụm</button>
 <span class="sub" id="forwardFootNote" role="status"></span>
-</footer>
+</div>
 </dialog>
 <dialog id="forwardViewDialog" class="fw-dialog" aria-labelledby="forwardViewTitle">
 <div class="bar">
@@ -618,11 +619,11 @@ html[data-standalone] .top{max-width:1090px;margin:auto;padding:2px 26px}
 </div>
 <p class="sub" id="forwardViewEmpty" hidden>Chưa có nhóm nào trong cụm này.</p>
 </div>
-<footer class="fw-dialog-foot">
+<div class="fw-dialog-foot">
 <button type="button" class="primary" id="forwardViewEdit">Sửa cụm</button>
 <button type="button" id="forwardViewStop" hidden>Dừng</button>
 <button type="button" class="ghost" id="forwardViewCloseFoot">Đóng</button>
-</footer>
+</div>
 </dialog>
 <dialog id="groupDialog" aria-labelledby="groupDialogTitle">
 <div class="bar"><h2 id="groupDialogTitle">Nhóm tài khoản</h2><button type="button" class="ghost" id="groupDialogClose" aria-label="Đóng">×</button></div>
@@ -1955,20 +1956,20 @@ function drawForwardClusters(clusters){
  $("forwardChip").hidden=!clusters.length;
  $("forwardChip").textContent=clusters.some(c=>c.running)?"Đang gửi":clusters.length+" cụm";
  for(const c of clusters){
-  const li=add("li","fw-card");
+  const li=add("li","","fw-card");
   li.tabIndex=0;
   li.dataset.cid=String(c.id);
   const open=()=>openForwardView(c.id);
   li.onclick=e=>{if(!e.target.closest("button"))open()};
   li.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();open()}};
-  const top=add("div","fw-card-top");
+  const top=add("div","","fw-card-top");
   top.append(add("b","Cụm #"+c.id+" · #"+c.slot));
   const chip=add("span",c.running?"đang gửi":c.phase==="paused"?"tạm dừng":
    (c.pending||0)===0&&(c.total||0)>0?"xong vòng":"sẵn sàng",
    "cluster-chip"+(c.running?" run":"")+(!c.running&&(c.pending||0)===0&&(c.total||0)>0?" wait":""));
   top.append(chip);
   li.append(top);
-  const body=add("div","fw-card-body");
+  const body=add("div","","fw-card-body");
   let line=c.link?c.link.replace("https://t.me/","t.me/"):"Chưa có bài viết";
   body.append(add("b",line));
   let meta=(c.done||0)+"/"+(c.total||0)+" nhóm";
@@ -1987,13 +1988,13 @@ function drawForwardClusters(clusters){
    why.classList.add("fail");
    body.append(why);
   }
-  const bar=add("div","fw-card-bar");
+  const bar=add("div","","fw-card-bar");
   const fill=add("span");
   const pct=c.total?Math.round(((c.done||0)+(c.skipped||0))*100/c.total):0;
   fill.style.width=pct+"%";
   bar.append(fill);
   li.append(bar);
-  const foot=add("div","fw-card-foot");
+  const foot=add("div","","fw-card-foot");
   const cont=add("button",c.running?"Dừng":
    ((c.pending||0)>0&&(c.done||0)>0?"Chạy tiếp":(c.pending||0)===0&&(c.total||0)>0?"Bắt đầu lại":"Bắt đầu"),
    c.running?"ghost":"primary");

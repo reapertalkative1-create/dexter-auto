@@ -89,6 +89,27 @@ try {
  assert.ok(forwardBox.width > frame.width * 0.9,
    "forward panel narrower than its frame: " + Math.round(forwardBox.width) + " of " + Math.round(frame.width));
  assert.equal(await panel.locator("#accountsPage").isVisible(), false, "accounts panel hidden on forward");
+ // The cluster form is taller than a laptop window: its middle may scroll, but
+ // its action row has to stay on screen and on top. A page rule that hid every
+ // footer on this tab used to collapse it to zero height, so the buttons were
+ // unreachable.
+ await panel.locator("#forwardNew").click();
+ const form = panel.locator("#forwardDialog");
+ await form.waitFor({state: "visible", timeout: 8000});
+ const footBox = await form.locator(".fw-dialog-foot").boundingBox();
+ assert.ok(footBox && footBox.height > 20,
+   "cluster form footer collapsed: " + JSON.stringify(footBox));
+ assert.ok(footBox.y + footBox.height <= viewport.height + 1,
+   "cluster form footer off screen: bottom " + Math.round(footBox.y + footBox.height)
+   + " of " + viewport.height);
+ const onTop = await form.locator(".fw-dialog-foot").evaluate(el => {
+  const r = el.getBoundingClientRect();
+  const hit = el.ownerDocument.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  return !!hit && el.contains(hit);
+ });
+ assert.ok(onTop, "cluster form footer is covered by the scrolling body");
+ await form.locator("#forwardDialogClose").click();
+ assert.equal(await form.evaluate(el => el.open), false, "close button leaves the form");
  console.log("PASS layout: " + n + " rows, status x=" + stateX[0] + ", buttons x=" + actionsX[0]
    + ", frame " + Math.round(frame.width) + "/" + viewport.width
    + ", panel " + Math.round(list.width) + ", pages " + JSON.stringify(pageWidths));

@@ -417,12 +417,31 @@ assert.equal($("forwardInvalidBox").hidden,false);
 assert.equal($("forwardInvalid").children.length,1);
 assert.equal($("forwardStart").textContent,"Bắt đầu");
 assert.equal($("forwardStart").disabled,false);
+// A class handed to add() as its second argument used to be printed instead of
+// applied, which is what broke the cluster cards. Check the source once so the
+// mistake cannot come back anywhere else in the page.
+const badAdd=[...markup.matchAll(/add\("([a-z0-9]+)","([a-z][a-z0-9-]*)"\)/g)]
+ .filter(m=>["div","li","span","ul","p","ol","section","article","header","footer","small","b","strong","em","h1","h2","h3","label"].includes(m[1]));
+assert.equal(badAdd.length,0,"add() called with a class where the text belongs: "+
+ badAdd.map(m=>m[0]).join(", "));
 // The page now draws a cluster card list; the status line names the cluster
 // the form is editing instead of speaking for a single queue.
 assert($("forwardStatus").textContent.includes("Cụm #"),$("forwardStatus").textContent);
 assert.equal($("forwardClusterList").children.length,1,"one cluster card");
 const card=$("forwardClusterList").children[0];
-assert(card.textContent!=="","card has a label");
+// The shim does not join child text, so the card's label is read from the body
+// itself: the post link is the first line of a card.
+assert(card.children[1].children[0].textContent.includes("t.me/"),
+ "card body shows the post link: "+card.children[1].children[0].textContent);
+// A card is built from empty shells that carry a class, so the class has to be
+// the third argument of add(tag,text,cls); passing it as the text painted the
+// class name across the card and collapsed the layout.
+assert.equal(card.className,"fw-card","card carries its own class, not its text");
+assert.equal(card.children[0].className,"fw-card-top","card header class");
+assert.equal(card.children[1].className,"fw-card-body","card body class");
+assert.equal(card.children[2].className,"fw-card-bar","progress bar class");
+assert.equal(card.children[3].className,"fw-card-foot","card footer class");
+assert(!/fw-card/.test(card.children[0].textContent),"the class name is never shown as text");
 assert.equal($("forwardEmpty").hidden,true,"empty state goes away");
 assert($("forwardClusterNote").textContent.includes("1 cụm"));
 assert.equal($("forwardPost").value,"https://t.me/kenh/12");
