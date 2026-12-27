@@ -953,9 +953,16 @@ def uninstall_script(home, exe, pid=None, wait=None):
 
 
 def _spawn_detached(script):
-    """Start the removal script outside this process, with no console."""
+    """Start the removal script outside this process, with no console.
+
+    CREATE_NO_WINDOW alone, deliberately. Adding DETACHED_PROCESS looks like the
+    right way to survive this process exiting, but Windows PowerShell started
+    that way reports success and never runs a single line of the script, so the
+    files stay behind. The script still outlives DEXTER: it waits on the pid,
+    not on its parent.
+    """
     import subprocess
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     subprocess.Popen(
         ["powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
          "-ExecutionPolicy", "Bypass", "-File", str(script)],

@@ -12,6 +12,7 @@ folder (which holds the real accounts).
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -108,6 +109,41 @@ class UninstallPlan(unittest.TestCase):
         text = script.read_text(encoding="utf-8-sig")
         self.assertNotIn(str(self.home / "missing"), text)
         self.assertIn(str(self.exe), text)
+
+
+@unittest.skipUnless(os.name == "nt", "PowerShell is the Windows remover")
+class DetachedLaunch(unittest.TestCase):
+    """The script has to actually run once DEXTER is gone.
+
+    A flag combination that starts PowerShell but never executes the body looks
+    fine from Python — the process exits 0 — while the files stay behind. Only a
+    real launch can tell the difference, so this drives it for real and watches
+    the files disappear.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self.tmp.name) / "DexterLogin"
+        (self.home / "telegram").mkdir(parents=True)
+        (self.home / "telegram" / "accounts.sqlite").write_bytes(b"db")
+        self.exe = Path(self.tmp.name) / "DEXTER.exe"
+        self.exe.write_bytes(b"MZ")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_script_deletes_itself_and_both_targets(self):
+        # pid 0 never matches, so the wait gives up at once.
+        script = backend.uninstall_script(self.home, self.exe, pid=0, wait=1)
+        backend._spawn_detached(script)
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            if not self.home.exists() and not self.exe.exists() and not script.exists():
+                break
+            time.sleep(0.25)
+        self.assertFalse(self.home.exists(), "the data folder survived the uninstall")
+        self.assertFalse(self.exe.exists(), "the binary survived the uninstall")
+        self.assertFalse(script.exists(), "the script left itself behind")
 
 
 if __name__ == "__main__":
