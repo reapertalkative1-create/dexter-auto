@@ -1618,6 +1618,34 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(ForwardFake.attempts),3)
         self.assertEqual(len(ForwardFake.sends),2)
 
+    def test_group_reasons_are_written_in_vietnamese(self):
+        # A card shows one short reason per group. Telegram's own text names the
+        # error in English, and a group that is merely slow or half restricted
+        # used to fall through to that raw name.
+        from backend import _post_error
+        slow="Nhóm đang hạn chế gửi tin, chờ 120 giây."
+        for exc in (errors.SlowModeWaitError(None,capture=120),
+                    errors.FloodWaitError(None,capture=120),
+                    errors.FloodPremiumWaitError(None,capture=120)):
+            self.assertEqual(_post_error(exc),slow,type(exc).__name__)
+        # A restriction carries no wait: same line, no number invented.
+        for exc in (errors.ChatRestrictedError(None),errors.SlowModeWaitError(None)):
+            self.assertEqual(_post_error(exc),"Nhóm đang hạn chế gửi tin.",type(exc).__name__)
+        media="Nhóm không cho gửi ảnh hoặc tệp: chỉ gửi được chữ."
+        for exc in (errors.ChatSendMediaForbiddenError(None),
+                    errors.ChatSendGifsForbiddenError(None),
+                    errors.ChatSendStickersForbiddenError(None),
+                    errors.ChatSendPollForbiddenError(None)):
+            self.assertEqual(_post_error(exc),media,type(exc).__name__)
+        self.assertEqual(_post_error(errors.MessageTooLongError(None)),
+                         "Bài đăng dài quá giới hạn của Telegram.")
+        # The older wording still stands where it is more precise.
+        self.assertEqual(_post_error(errors.ChatWriteForbiddenError(None)),
+                         "Không có quyền gửi tin trong nhóm.")
+        # An error with no wording of its own still names its class: a card is
+        # never blank.
+        self.assertIn("ValueError",_post_error(ValueError("boom")))
+
     async def test_forward_joins_a_public_group_before_sending(self):
         # The links the user pastes are public groups the account is not in yet.
         # Telegram refuses that send, so the run has to join first, and a join it

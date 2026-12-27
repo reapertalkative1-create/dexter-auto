@@ -1606,6 +1606,18 @@ def _forward_transient(exc):
 def _post_error(exc):
     """A short Vietnamese reason for one failed send."""
     text = _probe_text(exc).lower()
+    # A wait is the one case where the number belongs in the line: a card that
+    # says only "restricted" leaves the user with no idea whether to retry now.
+    wait = getattr(exc, "seconds", 0) if isinstance(exc, errors.FloodError) else 0
+    if wait:
+        return f"Nhóm đang hạn chế gửi tin, chờ {int(wait)} giây."
+    if isinstance(exc, (errors.ChatRestrictedError, errors.FloodError)):
+        return "Nhóm đang hạn chế gửi tin."
+    if isinstance(exc, (errors.ChatSendMediaForbiddenError, errors.ChatSendGifsForbiddenError,
+                        errors.ChatSendStickersForbiddenError, errors.ChatSendPollForbiddenError)):
+        return "Nhóm không cho gửi ảnh hoặc tệp: chỉ gửi được chữ."
+    if isinstance(exc, errors.MessageTooLongError):
+        return "Bài đăng dài quá giới hạn của Telegram."
     if isinstance(exc, errors.ChatWriteForbiddenError):
         return "Không có quyền gửi tin trong nhóm."
     if isinstance(exc, errors.ChatAdminRequiredError):
