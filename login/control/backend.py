@@ -196,6 +196,17 @@ class Registry:
         self.proxy_table()
         self.db.execute("CREATE TABLE IF NOT EXISTS bindings(slot INTEGER PRIMARY KEY,"
                         " proxy INTEGER NOT NULL, since INTEGER NOT NULL DEFAULT 0)")
+        # A label is one per account and made for filtering; a group is the set
+        # the user seeds in the list and then ticks in one go on the forward
+        # tab, so membership is many-to-many. Dropping a group drops its rows
+        # here and never the accounts themselves.
+        self.db.execute("CREATE TABLE IF NOT EXISTS account_groups("
+                        " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                        " name TEXT NOT NULL UNIQUE)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS group_members("
+                        " group_id INTEGER NOT NULL, slot INTEGER NOT NULL,"
+                        " PRIMARY KEY(group_id, slot))")
+        self.db.execute("CREATE INDEX IF NOT EXISTS group_members_slot ON group_members(slot)")
         # One row per saved choice that is not tied to a proxy or an account.
         self.db.execute("CREATE TABLE IF NOT EXISTS settings("
                         " key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '')")
@@ -242,13 +253,17 @@ class Registry:
                 f"SELECT * FROM accounts WHERE slot IN ({marks}) ORDER BY slot", chunk))
         return found
 
-    def page(self, query="", state="", label="", offset=0, limit=PAGE_SIZE):
+    def page(self, query="", state="", label="", offset=0, limit=PAGE_SIZE, group=0):
         clauses, args = [], []
         if query:
             like = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            # A group name finds its members, so typing "ban-hang" in the search
+            # box shows the accounts in that group instead of nothing at all.
             clauses.append(r"(name LIKE ? ESCAPE '\' OR alias LIKE ? ESCAPE '\' OR username LIKE ? ESCAPE '\'"
-                           r" OR label LIKE ? ESCAPE '\' OR CAST(slot AS TEXT)=?)")
-            args += [like, like, like, like, query.lstrip("@#")]
+                           r" OR label LIKE ? ESCAPE '\' OR CAST(slot AS TEXT)=?"
+                           r" OR slot IN (SELECT m.slot FROM group_members m JOIN account_groups g"
+                           r" ON g.id=m.group_id WHERE g.name LIKE ? ESCAPE '\'))")
+            args += [like, like, like, like, query.lstrip("@#"), like]
         if state == "attention":
             clauses.append("(state IN ('reauth','unknown') OR health IN ('revoked','banned','deleted','missing'))")
         elif state == "spam":
@@ -276,19 +291,24 @@ class Registry:
         if label:
             clauses.append("label=?")
             args.append(label)
+        if group:
+            clauses.append("slot IN (SELECT slot FROM group_members WHERE group_id=?)")
+            args.append(int(group))
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
         total = self.db.execute("SELECT COUNT(*) FROM accounts" + where, args).fetchone()[0]
         rows = [dict(row) for row in self.db.execute(
             "SELECT * FROM accounts" + where + " ORDER BY slot LIMIT ? OFFSET ?", args + [limit, offset])]
         return total, rows
 
-    def select(self, query="", state="", label=""):
+    def select(self, query="", state="", label="", group=0):
         clauses, args = [], []
         if query:
             like = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
             clauses.append(r"(name LIKE ? ESCAPE '\' OR alias LIKE ? ESCAPE '\' OR username LIKE ? ESCAPE '\'"
-                           r" OR label LIKE ? ESCAPE '\' OR CAST(slot AS TEXT)=?)")
-            args += [like, like, like, like, query.lstrip("@#")]
+                           r" OR label LIKE ? ESCAPE '\' OR CAST(slot AS TEXT)=?"
+                           r" OR slot IN (SELECT m.slot FROM group_members m JOIN account_groups g"
+                           r" ON g.id=m.group_id WHERE g.name LIKE ? ESCAPE '\'))")
+            args += [like, like, like, like, query.lstrip("@#"), like]
         if state == "attention":
             clauses.append("(state IN ('reauth','unknown') OR health IN ('revoked','banned','deleted','missing'))")
         elif state == "spam":
@@ -313,6 +333,9 @@ class Registry:
         if label:
             clauses.append("label=?")
             args.append(label)
+        if group:
+            clauses.append("slot IN (SELECT slot FROM group_members WHERE group_id=?)")
+            args.append(int(group))
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
         return [row[0] for row in self.db.execute(
             "SELECT slot FROM accounts" + where + " ORDER BY slot LIMIT ?", args + [BULK_LIMIT])]
@@ -320,6 +343,89 @@ class Registry:
     def labels(self):
         return self._cached("labels", lambda: [row[0] for row in self.db.execute(
             "SELECT label FROM accounts WHERE label<>'' GROUP BY label ORDER BY label")])
+
+    # --- account groups ---------------------------------------------------
+
+    def groups(self):
+        """Every group with how many accounts it holds, in name order."""
+        def build():
+            return [{"id": row[0], "name": row[1], "count": row[2]} for row in self.db.execute(
+                "SELECT g.id, g.name, (SELECT COUNT(*) FROM group_members m WHERE m.group_id=g.id)"
+                " FROM account_groups g ORDER BY g.name")]
+        return self._cached("groups", build)
+
+    def group_id(self, name):
+        row = self.db.execute("SELECT id FROM account_groups WHERE name=?", (name,)).fetchone()
+        return row[0] if row else 0
+
+    def group_create(self, name):
+        """Make a group; a name already in use is refused, never silently reused."""
+        name = (name or "").strip()
+        if not name:
+            raise Problem("Tên nhóm không được để trống.")
+        if len(name) > MAX_LABEL:
+            raise Problem(f"Tên nhóm tối đa {MAX_LABEL} ký tự.")
+        if self.group_id(name):
+            raise Problem("Đã có nhóm trùng tên.")
+        with self.db:
+            self.db.execute("INSERT INTO account_groups(name) VALUES(?)", (name,))
+        return self.group_id(name)
+
+    def group_rename(self, gid, name):
+        name = (name or "").strip()
+        if not name:
+            raise Problem("Tên nhóm không được để trống.")
+        if len(name) > MAX_LABEL:
+            raise Problem(f"Tên nhóm tối đa {MAX_LABEL} ký tự.")
+        if not self.db.execute("SELECT 1 FROM account_groups WHERE id=?", (gid,)).fetchone():
+            raise Problem("Nhóm không còn tồn tại.")
+        taken = self.db.execute("SELECT id FROM account_groups WHERE name=? AND id<>?",
+                                (name, gid)).fetchone()
+        if taken:
+            raise Problem("Đã có nhóm trùng tên.")
+        with self.db:
+            self.db.execute("UPDATE account_groups SET name=? WHERE id=?", (name, gid))
+        return gid
+
+    def group_remove(self, gid):
+        """Drop the group and its membership; the accounts stay untouched."""
+        with self.db:
+            self.db.execute("DELETE FROM group_members WHERE group_id=?", (gid,))
+            self.db.execute("DELETE FROM account_groups WHERE id=?", (gid,))
+
+    def group_assign(self, gid, slots, on=True):
+        """Add or remove these slots, ignoring unknown groups and accounts."""
+        if not self.db.execute("SELECT 1 FROM account_groups WHERE id=?", (gid,)).fetchone():
+            return 0
+        known = self.slots()
+        wanted = sorted({int(n) for n in slots if isinstance(n, int) and n in known})
+        if not wanted:
+            return 0
+        with self.db:
+            if on:
+                self.db.executemany(
+                    "INSERT OR IGNORE INTO group_members(group_id,slot) VALUES(?,?)",
+                    [(gid, n) for n in wanted])
+            else:
+                self.db.executemany("DELETE FROM group_members WHERE group_id=? AND slot=?",
+                                    [(gid, n) for n in wanted])
+        return len(wanted)
+
+    def group_slots(self, gid):
+        return [row[0] for row in self.db.execute(
+            "SELECT slot FROM group_members WHERE group_id=? ORDER BY slot", (gid,))]
+
+    def group_names(self, slots):
+        """Group names per slot, so a row can show every group it belongs to."""
+        found = {n: [] for n in slots}
+        if not found:
+            return found
+        marks = ",".join("?" * len(found))
+        for slot, name in self.db.execute(
+                "SELECT m.slot, g.name FROM group_members m JOIN account_groups g ON g.id=m.group_id"
+                f" WHERE m.slot IN ({marks}) ORDER BY g.name", list(found)):
+            found[slot].append(name)
+        return found
 
     def saved_files(self):
         """The slots whose session file exists on disk.
@@ -339,7 +445,7 @@ class Registry:
                     if not name.startswith("slot-") or not name.endswith(".session"):
                         continue
                     digits = name[5:-8]
-                    if not digits.isdigit() or len(digits) > 5:
+                    if not digits.isdigit() or len(digits) > len(str(MAX_SLOTS)):
                         continue
                     if entry.is_file() and entry.stat().st_size:
                         found.add(int(digits))
@@ -1460,6 +1566,17 @@ def _resolve_link(text):
     return ("", "")
 
 
+def _group_arg(data):
+    """The account group a list request is filtered by, or 0 for every group.
+
+    The panel sends the group id it picked; anything that is not a positive
+    integer means "no group filter" rather than an error, so a stale page
+    keeps showing the plain list.
+    """
+    gid = data.get("group") if isinstance(data, dict) else 0
+    return gid if type(gid) is int and gid > 0 else 0
+
+
 def _group_key(text):
     """Identity of one group: "username:x", "id:n" or "invite:hash"."""
     kind, value = _resolve_link(text)
@@ -1759,14 +1876,16 @@ class Backend:
                             (state, note[:120], int(time.time()), round_no, key))
 
     def snapshot(self, query="", state="", label="", offset=0, limit=PAGE_SIZE,
-                 view=""):
+                 view="", group=0):
         # `view` is the tab the panel is showing. Only the forward tab needs the
         # account picker, and building it walks every account and session file;
         # the account list and the settings must not pay that on every poll.
         forward_tab = view == "forward"
         offset = max(0, min(int(offset), MAX_SLOTS))
         limit = max(1, min(int(limit), 500))
-        total, rows = self.registry.page(query.strip()[:60], state, label.strip()[:MAX_LABEL], offset, limit)
+        group = _group_arg({"group": group})
+        total, rows = self.registry.page(query.strip()[:60], state, label.strip()[:MAX_LABEL],
+                                         offset, limit, group)
         paused = self.paused()
         now = int(time.time())
         # One label map per snapshot: the page asks for up to a page of rows and
@@ -1790,6 +1909,10 @@ class Backend:
                 row["health"] = "unknown"
                 row["health_note"] = ""
                 row["health_until"] = 0
+        # Group names per row, in one query for the page rather than one per row.
+        names = self.registry.group_names([r["slot"] for r in rows])
+        for row in rows:
+            row["groups"] = names.get(row["slot"], [])
         counts = self.registry.counts()
         return {"accounts": rows, "note": self.notice, "configured": bool(self.config),
                 "autostart": autostart_registered(), "autostart_path": str(DEXTER_EXE),
@@ -1797,6 +1920,8 @@ class Backend:
                 "counts": counts, "health_counts": self.registry.health_summary(),
                 "max_slots": MAX_SLOTS, "bulk_limit": BULK_LIMIT,
                 "labels": self.registry.labels(),
+                "groups": self.registry.groups(),
+                "group": _group_arg({"group": group}),
                 # Counts only: the panel polls import_state() for the rows, so a
                 # running import does not ship a 500-row list on every refresh.
                 "imports": self.import_counts(),
@@ -1823,6 +1948,45 @@ class Backend:
                 "done": self.bulk["done"], "running": self.bulk["running"],
                 "active": self.bulk.get("active", 0),
                 "started": self.bulk.get("started", 0)}
+
+    # --- account groups ---------------------------------------------------
+
+    def groups_start(self, data):
+        """One entry point for the group bar: list, create, rename, remove, assign."""
+        op = data.get("do")
+        reg = self.registry
+        if op in (None, "list"):
+            return {"groups": reg.groups()}
+        if op == "create":
+            gid = reg.group_create(data.get("name"))
+            self.notice = f"Đã tạo nhóm {data.get('name').strip()}."
+            return {"groups": reg.groups(), "group": next(g for g in reg.groups() if g["id"] == gid)}
+        if op == "rename":
+            gid = data.get("id")
+            if type(gid) is not int:
+                raise Problem("Nhóm không còn tồn tại.")
+            reg.group_rename(gid, data.get("name"))
+            self.notice = f"Đã đổi tên nhóm thành {data.get('name').strip()}."
+            return {"groups": reg.groups()}
+        if op == "remove":
+            gid = data.get("id")
+            if type(gid) is not int or not any(g["id"] == gid for g in reg.groups()):
+                raise Problem("Nhóm không còn tồn tại.")
+            reg.group_remove(gid)
+            self.notice = "Đã xoá nhóm. Tài khoản vẫn được giữ nguyên."
+            return {"groups": reg.groups()}
+        if op == "assign":
+            gid, slots = data.get("id"), data.get("slots")
+            if type(gid) is not int or not any(g["id"] == gid for g in reg.groups()):
+                raise Problem("Nhóm không còn tồn tại.")
+            if not isinstance(slots, list) or len(slots) > BULK_LIMIT:
+                raise Problem("Danh sách tài khoản không hợp lệ.")
+            on = data.get("on") is not False
+            moved = reg.group_assign(gid, slots, on)
+            self.notice = (f"Đã thêm {moved} tài khoản vào nhóm." if on
+                           else f"Đã gỡ {moved} tài khoản khỏi nhóm.")
+            return {"groups": reg.groups(), "assigned": moved}
+        raise Problem("Thao tác nhóm không hợp lệ.")
 
     def annotate(self, data):
         slots = data.get("slots")
@@ -2508,7 +2672,7 @@ class Backend:
         """
         slots = self.registry.select(
             str(data.get("query", ""))[:60], str(data.get("state", "")),
-            str(data.get("label", ""))[:MAX_LABEL])
+            str(data.get("label", ""))[:MAX_LABEL], _group_arg(data))
         return slots
 
     def targets(self, data, what="chạy"):
@@ -2516,7 +2680,7 @@ class Backend:
         if slots is None:
             slots = self.registry.select(
                 str(data.get("query", ""))[:60], str(data.get("state", "")),
-                str(data.get("label", ""))[:MAX_LABEL])
+                str(data.get("label", ""))[:MAX_LABEL], _group_arg(data))
         if not isinstance(slots, list) or not slots:
             raise Problem("Chưa chọn tài khoản nào.")
         if len(slots) > BULK_LIMIT:
@@ -2811,13 +2975,49 @@ class Backend:
                           "username": row["username"],
                           "proxy": labels.get(bindings.get(n, 0), ""),
                           "cluster": owner.get(n, 0)})
+        names = self.registry.group_names([item["slot"] for item in items])
+        for item in items:
+            item["groups"] = names.get(item["slot"], [])
         items.sort(key=lambda item: item["slot"])
         return items
+
+    def forward_group_picks(self, gid):
+        """The members of one group the forward picker may offer.
+
+        Built on `forward_saved` so a group tick follows the same rule as the
+        whole list: a usable session, API credentials, no dead or reauth
+        account. Accounts already owned by a cluster stay in the answer with
+        their cluster number, so the panel can say how many were skipped
+        instead of quietly ticking fewer accounts than the group holds.
+        """
+        if not gid:
+            return []
+        members = set(self.registry.group_slots(gid))
+        if not members:
+            return []
+        names = self.registry.group_names(sorted(members))
+        picked = []
+        for item in self.forward_saved():
+            if item["slot"] not in members:
+                continue
+            picked.append({**item, "groups": names.get(item["slot"], [])})
+        return picked
 
     def forward_start(self, data):
         op = data.get("do")
         if op == "status":
             return self.forward_status()
+        if op == "group":
+            gid = data.get("group")
+            if type(gid) is not int:
+                raise Problem("Nhóm không còn tồn tại.")
+            name = next((g["name"] for g in self.registry.groups() if g["id"] == gid), "")
+            if not name:
+                raise Problem("Nhóm không còn tồn tại.")
+            picks = self.forward_group_picks(gid)
+            return {"group": gid, "name": name, "picks": picks,
+                    "free": [a["slot"] for a in picks if not a["cluster"]],
+                    "taken": [a["slot"] for a in picks if a["cluster"]]}
         if op == "check":
             return self.forward_check(data)
         if op == "remove":

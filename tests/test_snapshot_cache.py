@@ -57,7 +57,7 @@ class SnapshotCache(unittest.TestCase):
 
         self.assertEqual(misses, [])
         self.assertEqual(sorted(set(hits)),
-                         ["counts", "health_summary", "labels", "proxy_bindings",
+                         ["counts", "groups", "health_summary", "labels", "proxy_bindings",
                           "proxy_count", "proxy_rows"])
         self.assertEqual(view["total"], 3)
         self.assertEqual(view["labels"], ["Nhóm A"])

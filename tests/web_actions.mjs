@@ -265,6 +265,59 @@ $("labelFilter").value="team-A";$("labelFilter").onchange();
 await until(()=>$("pageInfo").textContent==="1–1 / 1");
 $("labelFilter").value="";$("labelFilter").onchange();
 await until(()=>$("pageInfo").textContent==="1–1 / 1");
+// Account groups: the chip bar sits above the selection bar, "+ Nhóm" opens
+// the group dialog, and the bulk action row assigns or removes a group.
+for(const id of ["groupBar","groupChips","groupManage","groupDialog","groupName","groupSave",
+                 "groupEditCancel","groupList","groupListEmpty","bulkGroup","bulkGroupAdd",
+                 "bulkGroupRemove","forwardGroup","forwardGroupNote"])assert(id in ids,"missing "+id);
+assert(markup.indexOf('id="groupBar"')<markup.indexOf('id="bulkBar"'),"group bar above selection bar");
+assert(markup.indexOf('id="labelFilter"')<markup.indexOf('id="groupBar"'),"group bar under the label row");
+$("groupManage").onclick();
+assert.equal($("groupDialog").open,true,"+ Nhóm opens the dialog");
+assert.equal($("groupListEmpty").hidden,false,"empty list hint");
+$("groupName").value="ban-hang";
+await $("groupSave").onclick();
+await until(()=>$("groupList").children.length===1&&$("groupChips").children.length===1);
+assert($("groupChips").children[0].textContent.includes("ban-hang"));
+assert($("groupChips").children[0].textContent.includes("0"),"new group starts empty");
+// The same name is refused inside the dialog instead of adding a duplicate.
+$("groupName").value="ban-hang";
+await $("groupSave").onclick();
+assert($("groupDialogNote").textContent.includes("trùng"),$("groupDialogNote").textContent);
+assert.equal($("groupList").children.length,1);
+// Rename from the list's Đổi tên button.
+$("groupList").children[0].children[2].onclick();
+assert.equal($("groupName").value,"ban-hang");
+assert.equal($("groupEditCancel").hidden,false);
+$("groupName").value="ban-hang-moi";
+await $("groupSave").onclick();
+await until(()=>$("groupChips").children[0].textContent.includes("ban-hang-moi"));
+assert.equal($("groupList").children.length,1,"rename keeps one group");
+$("groupDialogClose").onclick();
+assert.equal($("groupDialog").open,false);
+// Account #1 is still selected from the label step; assign it in bulk.
+assert.equal($("selectCount").textContent,"1 đã chọn");
+const gid=$("bulkGroup").children[1].value;
+assert(gid,"group option in the bulk picker");
+$("bulkGroup").value=gid;
+await $("bulkGroupAdd").onclick();
+await until(()=>$("groupChips").children[0].textContent.includes("1")&&
+               $("accounts").children[0].children[2].children.some(c=>String(c.className).includes("tag group")&&c.textContent==="ban-hang-moi"));
+assert($("bulkGroup").children.some(o=>o.value===gid&&o.textContent.includes("ban-hang-moi")),"pick kept after refresh");
+// The chip toggles the group filter for the account list (AND with labels).
+$("groupChips").children[0].onclick();
+await until(()=>$("groupChips").children[0].getAttribute("aria-pressed")==="true"&&$("pageInfo").textContent==="1–1 / 1");
+$("labelFilter").value="team-A";$("labelFilter").onchange();
+await until(()=>$("pageInfo").textContent==="1–1 / 1");
+$("labelFilter").value="";$("labelFilter").onchange();
+await until(()=>$("pageInfo").textContent==="1–1 / 1");
+// "Chọn theo bộ lọc" carries the active group filter to the backend too.
+$("selectAll").checked=false;$("selectAll").onchange();
+assert.equal($("selectCount").textContent,"0 đã chọn");
+await $("selectMatching").onclick();
+assert.equal($("selectCount").textContent,"1 đã chọn","select matching honours the group filter");
+$("groupChips").children[0].onclick();
+await until(()=>$("groupChips").children[0].getAttribute("aria-pressed")==="false");
 $("selectAll").checked=true;$("selectAll").onchange();
 await $("bulkCheck").onclick();
 await until(()=>$("bulkProgress").textContent.includes("xong"));
@@ -293,7 +346,14 @@ assert.equal($("forwardDialog").open,false,"form starts closed");
 $("forwardNew").onclick();
 assert.equal($("forwardDialog").open,true,"add opens the form");
 assert.equal($("forwardDialogTitle").textContent,"Thêm cụm");
-$("forwardSlot").children[0].selected=true;$("forwardSlot").onchange();
+// Picking a group ticks every free member and names the group in the note.
+assert.equal($("forwardGroup").disabled,false,"group pick available for a new cluster");
+assert($("forwardGroup").children.some(o=>o.value===gid&&o.textContent.includes("ban-hang-moi")),"group in the FORWARD picker");
+$("forwardGroup").value=gid;$("forwardGroup").onchange();
+await until(()=>$("forwardGroupNote").textContent.includes("ban-hang-moi"));
+assert($("forwardGroupNote").textContent.includes("1 tài khoản rảnh"),$("forwardGroupNote").textContent);
+assert.equal($("forwardSlot").children[0].selected,true,"group pick ticks the free account");
+$("forwardPost").value="t.me/kenh/12";$("forwardPost").oninput();
 $("forwardPost").value="t.me/kenh/12";$("forwardPost").oninput();
 $("forwardText").value="bài mới";$("forwardText").oninput();
 $("forwardList").value="@GiaDinh\nhttps://t.me/ChoTot\nrac\n@GiaDinh";$("forwardList").oninput();
@@ -326,6 +386,32 @@ assert.equal($("forwardViewDialog").open,true,"card opens the detail");
 assert.equal($("forwardViewList").children.length,2,"detail lists both groups");
 $("forwardViewClose").onclick();
 assert.equal($("forwardViewDialog").open,false,"close leaves the detail");
+// Back in a new-cluster form, picking the group again leaves the member that
+// already owns a cluster locked and unticked, and says how many were skipped.
+$("forwardNew").onclick();
+$("forwardGroup").value=gid;$("forwardGroup").onchange();
+await until(()=>$("forwardGroupNote").textContent.includes("Bỏ qua 1"),$("forwardGroupNote").textContent);
+assert($("forwardGroupNote").textContent.includes("0 tài khoản rảnh"),$("forwardGroupNote").textContent);
+assert.equal($("forwardSlot").children[0].disabled,true,"owned account stays locked");
+assert.equal($("forwardSlot").children[0].selected,false,"owned account stays unticked");
+// Editing an existing cluster disables the quick group pick (one account only).
+const editCard=$("forwardClusterList").children[0];
+editCard.children[3].children[1].onclick({stopPropagation(){}});
+assert.equal($("forwardDialog").open,true,"edit opens the form");
+assert.equal($("forwardGroup").disabled,true,"group pick waits for a new cluster");
+$("forwardDialog").oncancel({preventDefault(){}});
+assert.equal($("forwardDialog").open,false);
+// Deleting a group from the dialog leaves its accounts alone: the list, the
+// chips and the cluster that owns the account all survive.
+$("groupManage").onclick();
+const removing=(async()=>{for(let i=0;i<80&&!$("ask").open;i++)await delay(15);
+ assert($("question").textContent.includes("nhóm vẫn được giữ"));$("yes").onclick()})();
+await $("groupList").children[0].children[3].onclick();await removing;
+await until(()=>$("groupList").children.length===0);
+assert($("groupChips").children[0].textContent.includes("Chưa có nhóm nào"));
+assert.equal($("groupDialog").open,true,"the group dialog stays open");
+$("groupDialogClose").onclick();
+assert.equal($("groupDialog").open,false);
 $("nextPage").onclick();await delay(60);
 await until(()=>$("pageInfo").textContent==="1–1 / 1");
 const rowButtons=()=>menuOf();
@@ -346,4 +432,4 @@ listener({source:parent,origin:"https://dexter-auto.finnhr.workers.dev",data:{ki
 await until(()=>fresh.configured.textContent.includes("Đã lưu"));
 assert(events.some(e=>e.state==="ready"));assert(fresh.settings.open&&fresh.apiForm.hidden&&!fresh.tgModal.open);
 assert.equal(writes,1);
-console.log("PASS: embedded web actions, session import dialog, one-time API autosave, edit cancellation, reuse, phone, OTP, 2FA, QR canvas, cancel, pause, resume. Simulated DOM + Telegram, real HTTP backend.");
+console.log("PASS: embedded web actions, account groups, session import dialog, one-time API autosave, edit cancellation, reuse, phone, OTP, 2FA, QR canvas, cancel, pause, resume. Simulated DOM + Telegram, real HTTP backend.");

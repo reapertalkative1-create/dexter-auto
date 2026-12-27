@@ -256,6 +256,28 @@ details.more[open]>summary{border-color:var(--tone);color:var(--tone);background
 .row details.more .menu button{border:0;border-radius:2px;background:none;text-align:left;justify-content:flex-start;min-height:26px}
 .row details.more .menu button:hover:not(:disabled){background:var(--tint)}
 .tag{display:inline-block;margin-top:2px;padding:0 5px;border-radius:2px;background:var(--tint);color:var(--tone);font:10px var(--mono)}
+.tag.group{background:color-mix(in srgb,var(--ok) 14%,transparent);color:var(--ok);margin-left:4px}
+.group-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.group-chips{display:flex;align-items:center;gap:4px;flex-wrap:wrap;flex:1 1 auto;min-width:0}
+.group-chip{display:inline-flex;align-items:center;gap:5px;min-height:24px;padding:3px 8px;border:1px solid var(--line);border-radius:2px;background:var(--card);color:var(--sub);font:11px/1.3 inherit;cursor:pointer}
+.group-chip:hover{border-color:var(--tone);color:var(--fg)}
+.group-chip:focus-visible{outline:2px solid var(--tone);outline-offset:2px}
+.group-chip[aria-pressed=true]{border-color:var(--ok);box-shadow:inset 0 0 0 1px var(--ok);background:var(--tint);color:var(--fg)}
+.group-chip b{font:600 11px/1 var(--mono);color:var(--fg);font-variant-numeric:tabular-nums}
+.group-chip small{font-size:10.5px;color:var(--sub)}
+.group-empty{font-size:11.5px;color:var(--sub)}
+.group-new{display:flex;align-items:flex-end;gap:6px;flex-wrap:wrap}
+.group-new .fw-field{flex:1 1 180px}
+.group-new button{min-height:32px}
+.group-ops{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.group-ops select{min-height:26px;font-size:11.5px;max-width:180px}
+.group-ops button{min-height:26px;font-size:11.5px;padding:0 8px}
+.group-list{list-style:none;margin:0;padding:0;display:grid;gap:4px;max-height:260px;overflow:auto}
+.group-list li{display:flex;align-items:center;gap:6px;padding:5px 8px;border:1px solid var(--line);border-radius:2px;background:var(--card)}
+.group-list li span{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+.group-list li small{flex:none;color:var(--sub);font:10.5px var(--mono)}
+.group-list li button{min-height:24px;font-size:11px;padding:0 8px;flex:none}
+#forwardGroupNote:empty{display:none}
 section.panel{container-type:inline-size}
 @container (min-width:560px){.bulk{flex-direction:row;flex-wrap:wrap;align-items:center;row-gap:6px}.bulk>.line{width:auto}.bulk>.line~.line{margin-left:auto}.bulk-ops{flex:0 1 auto;grid-template-columns:repeat(4,auto);justify-content:flex-end}.bulk-ops button{padding-inline:9px}}
 .dash{display:grid;gap:6px;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));padding:8px 10px;border-bottom:1px solid var(--line)}
@@ -474,7 +496,12 @@ html[data-standalone] .top{max-width:1090px;margin:auto;padding:2px 26px}
 <button type="button" class="tile" id="tileSelected" data-clear="1" aria-pressed="false" title="Bỏ chọn tất cả tài khoản đang chọn"><b id="dashSelected">0</b><span>Đang chọn</span><small id="dashLabels">0 nhãn</small></button>
 </div>
 <div class="states" id="states" role="group" aria-label="Hiển thị theo tình trạng kiểm tra"><span class="sub" id="statesNote">Chưa kiểm tra tài khoản nào.</span></div>
-<div class="tools"><input type="search" id="accountSearch" placeholder="Tìm tên, nhãn hoặc @username" aria-label="Tìm tài khoản"><select id="accountFilter" aria-label="Lọc trạng thái"><option value="">Tất cả trạng thái</option><option value="live">Đang kết nối</option><option value="saved">Đã lưu</option><option value="attention">Cần chú ý</option><option value="reauth">Cần đăng nhập</option><option value="unknown">Chưa xác định</option><option value="ok">Sạch (SpamBot báo OK)</option><option value="spam">Spam / bị giới hạn gửi</option><option value="blocked">Tạm khoá</option><option value="dead">Die · thu hồi · khoá</option><option value="proxy">Lỗi proxy</option><option value="h:ok">Sạch (SpamBot báo OK)</option><option value="h:limited">Chỉ giới hạn</option><option value="h:spam">Spam</option><option value="h:restricted">Bị hạn chế</option><option value="h:blocked">Tạm khoá</option><option value="h:banned">Bị khoá</option><option value="h:deleted">Đã xoá</option><option value="h:revoked">Thu hồi</option><option value="h:missing">Thiếu tệp</option><option value="h:proxy">Lỗi proxy</option><option value="h:error">Lỗi kiểm tra</option><option value="h:unknown">Chưa rõ</option></select><select id="labelFilter" aria-label="Lọc theo nhãn"><option value="">Tất cả nhãn</option></select><button id="reload">Làm mới</button></div>
+<div class="tools"><input type="search" id="accountSearch" placeholder="Tìm tên, nhãn, nhóm hoặc @username" aria-label="Tìm tài khoản"><select id="accountFilter" aria-label="Lọc trạng thái"><option value="">Tất cả trạng thái</option><option value="live">Đang kết nối</option><option value="saved">Đã lưu</option><option value="attention">Cần chú ý</option><option value="reauth">Cần đăng nhập</option><option value="unknown">Chưa xác định</option><option value="ok">Sạch (SpamBot báo OK)</option><option value="spam">Spam / bị giới hạn gửi</option><option value="blocked">Tạm khoá</option><option value="dead">Die · thu hồi · khoá</option><option value="proxy">Lỗi proxy</option><option value="h:ok">Sạch (SpamBot báo OK)</option><option value="h:limited">Chỉ giới hạn</option><option value="h:spam">Spam</option><option value="h:restricted">Bị hạn chế</option><option value="h:blocked">Tạm khoá</option><option value="h:banned">Bị khoá</option><option value="h:deleted">Đã xoá</option><option value="h:revoked">Thu hồi</option><option value="h:missing">Thiếu tệp</option><option value="h:proxy">Lỗi proxy</option><option value="h:error">Lỗi kiểm tra</option><option value="h:unknown">Chưa rõ</option></select><select id="labelFilter" aria-label="Lọc theo nhãn"><option value="">Tất cả nhãn</option></select><button id="reload">Làm mới</button></div>
+<div class="tools group-bar" id="groupBar" role="group" aria-label="Lọc theo nhóm">
+<span class="sub" id="groupBarNote">Nhóm</span>
+<div id="groupChips" class="group-chips"></div>
+<button type="button" id="groupManage" class="ghost">+ Nhóm</button>
+</div>
 <div id="bulkBar" class="tools bulk" hidden>
 <div class="line">
 <label class="check"><input type="checkbox" id="selectAll"> Chọn trang này</label>
@@ -489,6 +516,11 @@ html[data-standalone] .top{max-width:1090px;margin:auto;padding:2px 26px}
 <button id="bulkConnect" type="button">Kết nối</button>
 <button id="bulkPause" type="button">Tạm dừng</button>
 <button id="bulkForget" type="button" class="danger">Xoá</button>
+</div>
+<div class="bulk-ops group-ops">
+<select id="bulkGroup" aria-label="Chọn nhóm để gán hoặc gỡ"><option value="">Chọn nhóm…</option></select>
+<button id="bulkGroupAdd" type="button">Gán nhóm</button>
+<button id="bulkGroupRemove" type="button" class="ghost">Gỡ nhóm</button>
 </div>
 </div>
 </div>
@@ -529,6 +561,8 @@ html[data-standalone] .top{max-width:1090px;margin:auto;padding:2px 26px}
 <div class="fw-grid">
 <div class="fw-block">
 <h3><span>1</span> Tài khoản gửi</h3>
+<label class="fw-field" for="forwardGroup">Chọn nhanh theo nhóm<select id="forwardGroup"><option value="">— Chọn nhóm —</option></select></label>
+<p class="sub" id="forwardGroupNote" role="status"></p>
 <label class="fw-field" for="forwardSlot">Tài khoản gửi (giữ Ctrl để chọn nhiều)<select id="forwardSlot" multiple size="6"></select></label>
 <p class="sub" id="forwardSlotNote" role="status"></p>
 <div class="fw-line fw-tools">
@@ -590,6 +624,20 @@ html[data-standalone] .top{max-width:1090px;margin:auto;padding:2px 26px}
 <button type="button" id="forwardViewStop" hidden>Dừng</button>
 <button type="button" class="ghost" id="forwardViewCloseFoot">Đóng</button>
 </footer>
+</dialog>
+<dialog id="groupDialog" aria-labelledby="groupDialogTitle">
+<div class="bar"><h2 id="groupDialogTitle">Nhóm tài khoản</h2><button type="button" class="ghost" id="groupDialogClose" aria-label="Đóng">×</button></div>
+<div class="body">
+<p class="sub">Nhóm gom nhiều tài khoản để lọc nhanh trong danh sách và tick hàng loạt ở tab Chuyển tiếp. Một tài khoản thuộc được nhiều nhóm; xoá nhóm không xoá tài khoản.</p>
+<div class="group-new">
+<label class="fw-field" for="groupName">Tên nhóm<input id="groupName" maxlength="24" autocomplete="off" placeholder="Ví dụ: ban-hang"></label>
+<button type="button" class="primary" id="groupSave">Thêm nhóm</button>
+<button type="button" id="groupEditCancel" hidden>Huỷ sửa</button>
+</div>
+<p class="sub" id="groupDialogNote" role="status"></p>
+<p class="sub" id="groupListEmpty" hidden>Chưa có nhóm nào. Gõ tên rồi bấm Thêm nhóm.</p>
+<ul id="groupList" class="group-list"></ul>
+</div>
 </dialog>
 <footer class="bar"><span id="footNote">Đóng tab vẫn giữ kết nối.</span></footer>
 </main>
@@ -693,6 +741,9 @@ window.addEventListener("message",e=>{
 });
 let data=null,slot=0,screen="",busy=false,polling=false,previous="",activeId="",stopped=false,qrEnd=0,seq=0,offset=0;
 const pageSize=100;
+// The group the account list is filtered by (0 = all) and the group being
+// renamed in the group dialog (0 = the form creates a new one).
+let groupFilter=0,groupEditing=0,bulkGroupSig="";
 const states={live:"Đang kết nối",saved:"Đã lưu",reauth:"Cần đăng nhập",unknown:"Chưa xác định"};
 const healths={ok:["Sạch","ok"],limited:["Chờ giới hạn","warn"],spam:["Spam","bad"],restricted:["Bị hạn chế","warn"],blocked:["Tạm khoá","warn"],banned:["Bị khoá","bad"],deleted:["Đã xoá","bad"],revoked:["Thu hồi","bad"],missing:["Thiếu tệp","bad"],error:["Lỗi kiểm tra","warn"],proxy:["Lỗi proxy","bad"],unknown:["Chưa rõ","warn"]};
 // The 12 verdicts a probe can leave, in the order an operator wants them:
@@ -841,6 +892,7 @@ function updateSelectionUi(){
  $("bulkBar").hidden=!(data?.accounts?.length);
  $("bulkOps").hidden=!n;
  for(const id of ["bulkCheck","bulkHealth","bulkConnect","bulkPause","bulkForget"])$(id).disabled=!n||busy||!!data?.bulk?.running;
+ $("bulkGroupAdd").disabled=$("bulkGroupRemove").disabled=!n||busy||!(data?.groups||[]).length;
  $("aliasForm").hidden=!(aliasOpen&&n);
  const first=selectedRows()[0];
  if(aliasOpen&&n===1){
@@ -859,6 +911,82 @@ function pruneSelection(){
  const slots=new Set((data?.accounts||[]).map(r=>r.slot));
  if(!slots.size)return;
  for(const n of [...selection])if(!slots.has(n))selection.delete(n);
+}
+function drawGroups(){
+ const groups=data?.groups||[];
+ if(groupFilter&&!groups.some(g=>g.id===groupFilter))groupFilter=0;
+ $("groupBarNote").textContent=groups.length?groups.length+" nhóm":"Nhóm";
+ const chips=$("groupChips");chips.replaceChildren();
+ if(!groups.length)chips.append(add("span","Chưa có nhóm nào. Bấm + Nhóm để tạo.","group-empty"));
+ for(const g of groups){
+  const b=add("button",g.name+" · "+g.count,"group-chip");
+  b.type="button";
+  b.setAttribute("aria-pressed",String(groupFilter===g.id));
+  b.title="Lọc danh sách theo nhóm "+g.name;
+  b.onclick=()=>{groupFilter=groupFilter===g.id?0:g.id;offset=0;refresh()};
+  chips.append(b);
+ }
+ // The bulk-assign list mirrors the same groups and keeps the pick while the
+ // group still exists.
+ const sel=$("bulkGroup"),keep=sel.value||"",sig=JSON.stringify(groups.map(g=>[g.id,g.name,g.count]));
+ if(sig!==bulkGroupSig||sel.children.length!==groups.length+1){
+  bulkGroupSig=sig;
+  sel.replaceChildren();
+  const blank=add("option","Chọn nhóm…");blank.value="";sel.append(blank);
+  for(const g of groups){const o=add("option",g.name+" · "+g.count);o.value=String(g.id);sel.append(o)}
+  sel.value=groups.some(g=>String(g.id)===keep)?keep:"";
+ }
+ if($("groupDialog").open)drawGroupDialog();
+}
+function drawGroupDialog(){
+ const groups=data?.groups||[];
+ $("groupListEmpty").hidden=!!groups.length;
+ const ul=$("groupList");ul.replaceChildren();
+ for(const g of groups){
+  const li=add("li");
+  li.append(add("span",g.name),add("small",g.count+" tài khoản"));
+  const edit=add("button","Đổi tên");edit.type="button";
+  edit.onclick=()=>{
+   groupEditing=g.id;$("groupName").value=g.name;$("groupSave").textContent="Lưu tên";
+   $("groupEditCancel").hidden=false;$("groupDialogNote").textContent="Đang đổi tên nhóm "+g.name+".";
+  };
+  const del=add("button","Xoá","danger");del.type="button";
+  del.onclick=async()=>{
+   if(!await confirmAction("Xoá nhóm "+g.name+"? "+g.count+" tài khoản trong nhóm vẫn được giữ."))return;
+   // Dropping the group the list is filtered by must also drop the filter,
+   // otherwise the next poll would still ask for the id that just vanished.
+   if(groupFilter===g.id){groupFilter=0;offset=0}
+   await groupSend({do:"remove",id:g.id},"Đã xoá nhóm "+g.name+".");
+  };
+  li.append(edit,del);ul.append(li);
+ }
+}
+function resetGroupForm(){
+ groupEditing=0;$("groupName").value="";$("groupSave").textContent="Thêm nhóm";
+ $("groupEditCancel").hidden=true;
+}
+function openGroupDialog(){
+ resetGroupForm();$("groupDialogNote").textContent="";drawGroupDialog();
+ const dlg=$("groupDialog");if(!dlg.open)dlg.showModal();
+}
+function closeGroupDialog(){
+ const dlg=$("groupDialog");if(dlg.open)dlg.close();
+ resetGroupForm();$("groupDialogNote").textContent="";
+}
+async function groupSend(body,note){
+ if(busy||stopped)return false;
+ busy=true;seq++;
+ try{
+  await api("/groups",body);
+  await refresh();
+  resetGroupForm();
+  $("groupDialogNote").textContent=note||"";
+  drawGroupDialog();
+  return true;
+ }catch(e){
+  $("groupDialogNote").textContent=e.message;
+  return false;
+ }finally{busy=false;if(data){updateSelectionUi();drawForward()}}
 }
 function render(){
  if(!data)return;
@@ -881,6 +1009,7 @@ function render(){
  $("labelFilter").replaceChildren(add("option","",""));$("labelFilter").children[0].value="";$("labelFilter").children[0].textContent="Tất cả nhãn";
  for(const tag of labels){const o=add("option",tag);o.value=tag;$("labelFilter").append(o)}
  $("labelFilter").value=labels.includes(current)?current:"";
+ drawGroups();
  $("accounts").replaceChildren();
  if(!data.accounts.length){const blank=add("div","","quiet");blank.append(add("strong",stored?"Không tìm thấy tài khoản":"Chưa có tài khoản"),add("span",stored?"Hãy thử bộ lọc khác.":"Chọn Đăng nhập Telegram để thêm tài khoản đầu tiên."));$("accounts").append(blank)}
  for(const r of data.accounts){
@@ -893,6 +1022,7 @@ function render(){
   if(r.configured)info.append(add("small",r.proxy?"Proxy "+r.proxy:"Mạng nhà"));
   if(r.alias&&r.name)info.append(add("small","Tên Telegram: "+r.name));
   if(r.label){const tag=add("span",r.label,"tag");tag.title="Nhãn "+r.label;info.append(tag)}
+  for(const gname of r.groups||[]){const tag=add("span",gname,"tag group");tag.title="Nhóm "+gname;info.append(tag)}
   state.append(add("span",r.pending?"Đang xử lý…":r.paused?"Đã tạm dừng":!r.configured?"Cần cấu hình API":states[r.state],"status "+r.state));
   // The badge sits on the same line as the state, then the timestamp and the
   // reason stack underneath, so every row keeps the same shape.
@@ -952,7 +1082,7 @@ function listQuery(){
  // The picker list costs a walk over every account and session file, so it is
  // asked for only while the forward tab is the one on screen.
  const view=document.documentElement.dataset.view==="forward"?"&view=forward":"";
- return "?offset="+offset+"&limit="+pageSize+"&q="+encodeURIComponent(q)+"&state="+encodeURIComponent(state)+"&label="+encodeURIComponent(label)+view;
+ return "?offset="+offset+"&limit="+pageSize+"&q="+encodeURIComponent(q)+"&state="+encodeURIComponent(state)+"&label="+encodeURIComponent(label)+"&group="+groupFilter+view;
 }
 async function refresh(){
  if(stopped||!token)return;
@@ -968,7 +1098,7 @@ async function refresh(){
   // The hub holds both jobs; a login started elsewhere closes the session tab's
   // form job by itself, so the dialog only redraws whatever is on screen.
   if($("hubModal").open){drawImportResults();drawProxy()}
-  const signature=JSON.stringify([data.accounts,data.total,data.offset,data.counts,data.bulk,data.labels]);
+  const signature=JSON.stringify([data.accounts,data.total,data.offset,data.counts,data.bulk,data.labels,data.groups,groupFilter]);
   if(signature!==previous){previous=signature;render()}
   if(data.login&&data.login.method!=="import")displayLogin(data.login);
   else if(activeId){closeLogin();requestId=preferred=""}
@@ -1026,7 +1156,7 @@ $("selectMatching").onclick=async()=>{
  const q=$("accountSearch").value.trim();
  const state=$("accountFilter").value,label=$("labelFilter").value;
  try{
-  const r=await api("/select",{query:q,state,label});
+  const r=await api("/select",{query:q,state,label,group:groupFilter});
   const slots=r?.slots||[];
   if(!slots.length){showError("Không có tài khoản nào khớp bộ lọc.");return}
   selection.clear();
@@ -1053,6 +1183,26 @@ $("aliasSave").onclick=async()=>{
  aliasOpen=false;$("aliasNote").textContent="Đã lưu.";
 };
 $("aliasCancel").onclick=()=>{aliasOpen=false;$("aliasNote").textContent="";render()};
+// --- account groups: chip filter, dialog and bulk assignment -------------
+$("groupManage").onclick=openGroupDialog;
+$("groupDialogClose").onclick=closeGroupDialog;
+$("groupDialog").oncancel=e=>{e.preventDefault();closeGroupDialog()};
+$("groupEditCancel").onclick=()=>{resetGroupForm();$("groupDialogNote").textContent=""};
+$("groupSave").onclick=async()=>{
+ if(busy)return;
+ const name=$("groupName").value.trim();
+ if(!name){$("groupDialogNote").textContent="Tên nhóm không được để trống.";return}
+ if(groupEditing)await groupSend({do:"rename",id:groupEditing,name},"Đã đổi tên nhóm thành "+name+".");
+ else await groupSend({do:"create",name},"Đã tạo nhóm "+name+".");
+};
+async function bulkGroup(on){
+ if(!selection.size||busy)return;
+ const gid=Number($("bulkGroup").value)||0;
+ if(!gid){showError("Chọn nhóm trước khi gán hoặc gỡ.");return}
+ await post("/groups",{do:"assign",id:gid,slots:[...selection],on});
+}
+$("bulkGroupAdd").onclick=()=>bulkGroup(true);
+$("bulkGroupRemove").onclick=()=>bulkGroup(false);
 $("teleLogin").onclick=()=>openLogin();
 // --- hub: one dialog, two tabs ---------------------------------------
 // The tab a user arrives on decides the dialog; both jobs can run at once and
@@ -1659,7 +1809,7 @@ modal.oncancel=e=>{e.preventDefault();cancel()};
 // The backend owns each cluster's queue, round and countdown. This page lists
 // the clusters, lets one be added or picked for editing, and sends every
 // action with the cluster id it belongs to.
-const forwardState={touched:false,dirty:false,savedSig:"",rowsSig:"",checkNote:null,invalid:[],error:"",cid:0,listSig:"",editing:0,view:0};
+const forwardState={touched:false,dirty:false,savedSig:"",rowsSig:"",groupSig:"",checkNote:null,invalid:[],error:"",cid:0,listSig:"",editing:0,view:0};
 // One click ticks every free account; there is no cap on the count, the same
 // way nothing else in DEXTER truncates a selection at a fixed number.
 function forwardSlotLabel(a){
@@ -1698,8 +1848,13 @@ function forwardChanged(f){
  const sameSlot=form.slots.length===1&&form.slots[0]===(f.slot||0);
  return forwardState.dirty||!sameSlot||form.link!==(f.link||"")||form.text!==(f.text||"");
 }
+function forwardResetGroupPick(){
+ if($("forwardGroup"))$("forwardGroup").value="";
+ if($("forwardGroupNote"))$("forwardGroupNote").textContent="";
+}
 function forwardClearForm(){
  $("forwardPost").value="";$("forwardText").value="";$("forwardList").value="";
+ forwardResetGroupPick();
  for(const o of $("forwardSlot").children||[])o.selected=false;
  forwardState.dirty=true;forwardState.invalid=[];forwardState.checkNote=null;
  forwardState.error="";forwardState.editing=0;forwardState.touched=true;
@@ -1713,6 +1868,7 @@ function forwardLoadForm(f){
   .map(r=>r.link||r.key).join("\n");
  forwardState.editing=f.id||0;forwardState.dirty=false;forwardState.invalid=[];
  forwardState.checkNote=null;forwardState.error="";forwardState.touched=true;
+ forwardResetGroupPick();
 }
 function drawForwardClusters(clusters){
  const cid=forwardState.editing;
@@ -1806,7 +1962,7 @@ function closeForwardForm(){
  const dlg=$("forwardDialog");
  if(dlg.open)dlg.close();
  forwardState.invalid=[];forwardState.error="";forwardState.checkNote=null;
- drawForward();
+ forwardResetGroupPick();drawForward();
 }
 function openForwardView(cid){
  const c=forwardCluster(cid);
@@ -1873,6 +2029,20 @@ function drawForward(){
   }
  }
  sel.disabled=running||busy;
+ // Quick pick by group: the group list mirrors data.groups, and is only usable
+ // while adding new clusters (an existing cluster has exactly one account).
+ const groupList=data.groups||[];
+ const groupSel=$("forwardGroup"),groupSig=JSON.stringify(groupList.map(g=>[g.id,g.name,g.count]));
+ if(groupSig!==forwardState.groupSig||groupSel.children.length!==groupList.length+1){
+  forwardState.groupSig=groupSig;
+  const keep=groupSel.value||"";
+  groupSel.replaceChildren();
+  const blank=add("option","— Chọn nhóm —");blank.value="";groupSel.append(blank);
+  for(const g of groupList){const o=add("option",g.name+" ("+g.count+")");o.value=String(g.id);groupSel.append(o)}
+  groupSel.value=groupList.some(g=>String(g.id)===keep)?keep:"";
+ }
+ groupSel.disabled=running||busy||!!forwardState.editing;
+ if(forwardState.editing&&groupSel.value){groupSel.value="";}
  const free=saved.filter(a=>!a.cluster||a.cluster===forwardState.editing).length;
  const picked=forwardPicked();
  $("forwardSlotNote").textContent=!saved.length
@@ -1969,23 +2139,45 @@ async function forwardSend(body){
   if(data)drawForward();
  }
 }
-// Ticks: "chọn tài khoản rảnh" ticks every free account (capped so one click
-// never creates thousands of clusters), "bỏ chọn" clears the list.
+// Ticks: "chọn tài khoản rảnh" ticks every free account (there is no cap on
+// the count), "bỏ chọn" clears the list.
 $("forwardPickFree").onclick=()=>{
  if(busy)return;
  for(const o of $("forwardSlot").children||[]){
   if(!o.disabled)o.selected=true;
  }
- forwardState.dirty=true;forwardState.error="";
+ forwardState.dirty=true;forwardState.error="";forwardResetGroupPick();
  drawForward();
 };
 $("forwardPickNone").onclick=()=>{
  if(busy)return;
  for(const o of $("forwardSlot").children||[])o.selected=false;
- forwardState.dirty=true;forwardState.error="";
+ forwardState.dirty=true;forwardState.error="";forwardResetGroupPick();
  drawForward();
 };
 $("forwardSlot").onchange=()=>{forwardState.dirty=true;forwardState.error="";drawForward()};
+// Picking a group ticks every free member of it; members already owned by a
+// cluster stay locked in the list and are counted in the note instead of being
+// silently dropped.
+async function forwardGroupPick(gid){
+ const res=await forwardSend({do:"group",group:gid});
+ if(!res)return;
+ const free=new Set((res.free||[]).map(String));
+ for(const o of $("forwardSlot").children||[])o.selected=!o.disabled&&free.has(o.value);
+ forwardState.dirty=true;forwardState.error="";
+ const taken=(res.taken||[]).length;
+ const total=Number((data.groups||[]).find(g=>g.id===gid)?.count||(res.picks||[]).length);
+ const missing=Math.max(0,total-(res.picks||[]).length);
+ let note="Nhóm "+res.name+": đã chọn "+free.size+" tài khoản rảnh.";
+ if(taken)note+=" Bỏ qua "+taken+" tài khoản đã thuộc cụm khác.";
+ if(missing)note+=" "+missing+" tài khoản chưa có phiên dùng được.";
+ $("forwardGroupNote").textContent=note;
+ drawForward();
+}
+$("forwardGroup").onchange=()=>{
+ const gid=Number($("forwardGroup").value)||0;
+ if(gid)forwardGroupPick(gid);else $("forwardGroupNote").textContent="";
+};
 for(const id of ["forwardPost","forwardText","forwardList"])$(id).oninput=()=>{
  forwardState.dirty=true;forwardState.error="";forwardState.checkNote=null;drawForward();
 };

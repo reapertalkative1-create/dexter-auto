@@ -243,10 +243,12 @@ class Controller:
             from urllib.parse import parse_qs, urlparse
             q=parse_qs(urlparse(path).query)
             def one(k,d=""):return (q.get(k) or [d])[0]
-            try:offset=int(one("offset","0"));limit=int(one("limit",str(PAGE_SIZE)))
+            try:
+                offset=int(one("offset","0"));limit=int(one("limit",str(PAGE_SIZE)))
+                group=int(one("group","0"))
             except ValueError:raise ValueError()
             return 200,{**self.backend.snapshot(one("q"),one("state"),one("label"),offset,limit,
-                                                 one("view")),"web":self.monitor.snapshot()},""
+                                                 one("view"),group),"web":self.monitor.snapshot()},""
         if verb!="POST" or h.get("origin")!=self.origin or h.get("content-type","").split(";")[0]!="application/json":
             return 403,{},""
         data=json.loads(body)
@@ -271,6 +273,7 @@ class Controller:
                 await self.backend.forget_many(data)
             else:self.backend.bulk_start(data)
         elif path=="/label":self.backend.annotate(data)
+        elif path=="/groups":reply={"ok":True,**self.backend.groups_start(data)}
         elif path=="/select":reply={"slots":self.backend.select_slots(data)}
         elif path=="/forward":
             reply={"ok":True,**self.backend.forward_start(data)}
