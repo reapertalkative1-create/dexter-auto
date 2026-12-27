@@ -91,11 +91,14 @@ class ForwardFake(Fake):
     fail={}        # entity -> list of exceptions for the next attempts (None = success)
     invites={}     # invite hash -> chat returned by the preview, or an exception
     dialogs=[]     # entities the account has already joined, for t.me/c/<id>
+    joins=[]       # public groups the run asked Telegram to join
+    can_join=True  # False raises ChannelsTooMuchError on every join
     stop_after=0   # call backend.forward_stop() after this many more attempts
     backend=None
     @classmethod
     def reset(cls,backend):
         cls.sends=[]; cls.attempts=[]; cls.fail={}; cls.invites={}; cls.dialogs=[]
+        cls.joins=[]; cls.can_join=True
         cls.stop_after=0; cls.backend=backend
     @classmethod
     def _strike(cls):
@@ -124,6 +127,15 @@ class ForwardFake(Fake):
         finally:
             ForwardFake._strike()
     async def __call__(self,request):
+        if hasattr(request,"channel"):
+            # The forward run joins a public group before sending to it. That is
+            # not a send attempt: only the second strike can stop a round, so it
+            # must not consume stop_after.
+            entity=request.channel
+            if not ForwardFake.can_join:
+                raise errors.ChannelsTooMuchError(None)
+            ForwardFake.joins.append(entity)
+            return SimpleNamespace(chats=[entity])
         name=getattr(request,"hash",None)
         ForwardFake.attempts.append("invite:"+str(name))
         try:
@@ -1605,6 +1617,37 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows["username:mevabe"]["state"],"sent")
         self.assertEqual(len(ForwardFake.attempts),3)
         self.assertEqual(len(ForwardFake.sends),2)
+
+    async def test_forward_joins_a_public_group_before_sending(self):
+        # The links the user pastes are public groups the account is not in yet.
+        # Telegram refuses that send, so the run has to join first, and a join it
+        # is not allowed to make is a skip with a reason, not a silent loss.
+        round_no=await self.forward_queue(["@GiaDinh","@ChoTot"])
+        ForwardFake.stop_after=2
+        code,body=await self.request("/forward",{"do":"start","gap":[0,0],"retry_wait":0})
+        self.assertEqual(code,202,body)
+        await self.forward_finished()
+        rows=self.forward_states(round_no)
+        self.assertEqual(rows["username:giadinh"]["state"],"sent")
+        self.assertEqual(rows["username:chotot"]["state"],"sent")
+        # The round shuffles its groups, so only the pairing is fixed: each
+        # group was joined, and the send for it happened after that join.
+        self.assertEqual(set(ForwardFake.joins),{"giadinh","chotot"})
+        self.assertEqual(set(ForwardFake.attempts),{"giadinh","chotot"})
+        self.assertEqual(len(ForwardFake.joins),len(ForwardFake.attempts))
+
+    async def test_forward_skips_a_group_it_cannot_join(self):
+        # Checked at the join step itself: a whole round where nothing can be
+        # joined is rebuilt immediately, so driving it through a run would only
+        # prove that the round loops, not what the account is told.
+        await self.forward_queue(["@GiaDinh"])
+        ForwardFake.can_join=False
+        client=ForwardFake(self.b.folder/"slot-5.session","1","2")
+        with self.assertRaises(backend_module.ForwardSkip) as caught:
+            await self.b._forward_chat(client,5,"username:giadinh")
+        self.assertEqual(str(caught.exception),
+                         "Tài khoản đã chạm giới hạn nhóm, không vào được nhóm này.")
+        self.assertEqual(ForwardFake.sends,[])
 
     async def test_forward_private_id_link_finds_joined_group(self):
         round_no=await self.forward_queue(["https://t.me/c/1234567/9",

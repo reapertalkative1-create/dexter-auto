@@ -48,9 +48,29 @@ class Client:
     async def get_entity(self, name):
         return name
 
+    async def __call__(self, request):
+        return True
+
     async def send_message(self, entity, message, **kw):
         self.sent.append(entity)
         return type("Message", (), {"id": len(self.sent)})()
+
+
+class Joining(Client):
+    """A client that records joins and can refuse one, the way Telegram does."""
+
+    refusals = {}
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.joins = []
+
+    async def __call__(self, request):
+        name = str(getattr(request, "channel", ""))
+        self.joins.append(name)
+        if name in self.refusals:
+            raise self.refusals[name]
+        return True
 
 
 class Cluster(unittest.TestCase):
@@ -159,6 +179,43 @@ class Cluster(unittest.TestCase):
         second_view = self.b.forward_cluster(second)
         self.assertEqual(3, second_view["total"])
         self.assertGreaterEqual(sum(len(c.sent) for c in Client.made), 3)
+
+    def test_a_public_group_is_joined_before_the_post_is_sent(self):
+        # These are the links the user pastes: public groups by name. Telegram
+        # refuses a send from an account that is not in the group, so the group
+        # has to be joined first instead of being skipped.
+        self.b.factory = Joining
+        cid = self.cluster(1, ["https://t.me/asd123121233", "https://t.me/gfhfgh123132132"])
+        self.start(cid)
+        self.run_all()
+        client = Client.made[0]
+        self.assertEqual({"asd123121233", "gfhfgh123132132"}, set(client.joins))
+        self.assertEqual({"asd123121233", "gfhfgh123132132"}, set(client.sent))
+        self.assertEqual(2, self.b.forward_cluster(cid)["done"])
+
+    def test_a_group_that_refuses_joining_is_skipped_and_the_run_goes_on(self):
+        Joining.refusals = {"nhomday": backend_mod.errors.ChannelsTooMuchError(request=None)}
+        self.addCleanup(setattr, Joining, "refusals", {})
+        self.b.factory = Joining
+        cid = self.cluster(1, ["https://t.me/nhomday", "https://t.me/nhomthu"])
+        self.start(cid)
+        self.run_all()
+        rows = {r["key"]: r for r in self.b.forward_cluster(cid)["items"]}
+        self.assertEqual("skipped", rows["username:nhomday"]["state"])
+        self.assertIn("giới hạn", rows["username:nhomday"]["note"])
+        self.assertEqual("sent", rows["username:nhomthu"]["state"])
+
+    def test_joining_is_remembered_so_a_round_does_not_join_again(self):
+        self.b.factory = Joining
+        cid = self.cluster(1, ["https://t.me/nhoma1"])
+        self.start(cid)
+        self.run_all()
+        client = Client.made[0]
+        self.assertEqual(["nhoma1"], client.joins)
+        # A new round of the same cluster sends to the same group again; it must
+        # not ask Telegram to join a group this account is already in.
+        self.loop.run_until_complete(self.b._forward_chat(client, 1, "username:nhoma1"))
+        self.assertEqual(["nhoma1"], client.joins)
 
     def test_one_account_cannot_own_two_clusters(self):
         self.cluster(1, ["https://t.me/nhoma1"])

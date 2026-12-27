@@ -3289,16 +3289,21 @@ class Backend:
         return "skipped"
 
     async def _forward_chat(self, client, slot, key):
-        """The chat behind one queue key.
+        """The chat behind one queue key, joining a public group on the way.
 
-        A public name is resolved as usual. An invite link can only be joined
-        once: the account is already in the group from an earlier round, so a
-        "already a participant" answer is fed back into the join request and
-        the chat is taken from whatever entity Telegram returned.
+        A public name is resolved as usual, then joined: these lists are public
+        groups the user is not in yet, and Telegram refuses a send from an
+        account that has not joined. An account already in the group answers
+        "already a participant", which is a normal reply, not a failure.
+
+        An invite link can only be joined once: the account is already in the
+        group from an earlier round, so a "already a participant" answer is fed
+        back into the join request and the chat is taken from whatever entity
+        Telegram returned.
         """
         kind, _, value = key.partition(":")
         if kind == "username":
-            return await client.get_entity(value)
+            return await self._forward_join(client, slot, value)
         if kind == "id":
             # t.me/c/<id> carries no username and no access hash. The group must
             # be one the account has already joined, so look it up in its chat
@@ -3332,6 +3337,38 @@ class Backend:
             raise ForwardSkip("Đã tham gia nhóm nhưng không lấy được nhóm.")
         except errors.InviteRequestSentError:
             raise ForwardSkip("Đã gửi yêu cầu tham gia, chưa được duyệt.")
+
+    async def _forward_join(self, client, slot, name):
+        """The public group behind a name, joined first if the account is out.
+
+        Only the run's own client remembers what it joined, so a new round of the
+        same cluster does not ask Telegram to join a group it is already in.
+        Everything Telegram calls permanent is a skip with a reason the panel can
+        show; a network error is left alone so the caller retries the send.
+        """
+        entity = await client.get_entity(name)
+        joined = getattr(client, "_dexter_joined", None)
+        if joined is None:
+            joined = set()
+            with suppress(AttributeError):
+                client._dexter_joined = joined
+        if name in joined:
+            return entity
+        from telethon.tl.functions.channels import JoinChannelRequest
+        try:
+            await client(JoinChannelRequest(entity))
+        except errors.UserAlreadyParticipantError:
+            pass
+        except errors.ChannelsTooMuchError:
+            raise ForwardSkip("Tài khoản đã chạm giới hạn nhóm, không vào được nhóm này.")
+        except errors.InviteRequestSentError:
+            raise ForwardSkip("Đã gửi yêu cầu tham gia, chưa được duyệt.")
+        except (errors.ChannelPrivateError, errors.ChatForbiddenError):
+            raise ForwardSkip("Nhóm riêng tư, tài khoản không tự vào được.")
+        except errors.ChannelInvalidError:
+            raise ForwardSkip("Link nhóm không hợp lệ.")
+        joined.add(name)
+        return entity
 
     def _forward_halt(self, state, reason):
         state["running"] = False
