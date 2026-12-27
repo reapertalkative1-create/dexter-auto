@@ -491,6 +491,34 @@ class Local(unittest.IsolatedAsyncioTestCase):
         # All 201 files are bad, and each gets its own failure row.
         self.assertEqual(self.b.import_state()["failed"],201)
         self.assertEqual(self.b.snapshot()["imports"]["failed"],201)
+    async def test_import_puts_successful_files_in_the_chosen_group(self):
+        await self.config()
+        gid=self.b.groups_start({"do":"create","name":"ban-hang"})["group"]["id"]
+        await self.post("/import",{"files":[{"name":"a.session","content":session_b64(4)}],
+                                   "first":True,"total":1,"group":gid})
+        await self.finish()
+        self.assertEqual(self.b.registry.group_slots(gid),[1])
+        self.assertEqual(self.b.snapshot()["groups"][0]["count"],1)
+
+    async def test_import_never_puts_a_failed_file_in_the_group(self):
+        await self.config()
+        gid=self.b.groups_start({"do":"create","name":"ban-hang"})["group"]["id"]
+        await self.post("/import",{"files":[{"name":"broken.session","content":"bm90"}],
+                                   "first":True,"total":1,"group":gid})
+        await self.finish()
+        self.assertEqual(self.b.import_state()["failed"],1)
+        self.assertEqual(self.b.registry.group_slots(gid),[])
+        self.assertEqual(self.b.snapshot()["groups"][0]["count"],0)
+
+    async def test_import_refuses_a_group_that_is_gone(self):
+        gid=self.b.groups_start({"do":"create","name":"ban-hang"})["group"]["id"]
+        self.b.groups_start({"do":"remove","id":gid})
+        code,body=await self.request("/import",{"files":[
+            {"name":"a.session","content":session_b64(4)}],"first":True,"total":1,"group":gid})
+        self.assertEqual(code,409,body)
+        self.assertIn("Nhóm không còn tồn tại",body["error"])
+        self.assertIsNone(self.b.imports)
+
     async def test_newer_telethon_session_is_downgraded(self):
         await self.config()
         # Telethon schema 8 stores tmp_auth_key and a version of 8. This build reads

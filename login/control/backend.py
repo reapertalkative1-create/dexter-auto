@@ -1719,6 +1719,9 @@ class Backend:
         self.import_more=True
         self.import_results={}
         self.import_next=0
+        # One optional group per import run; every account that imports
+        # successfully in this run joins it (chosen in the panel's form).
+        self.import_group=0
         self.bulk_task=None
         self.proxy_task=None
         self.proxy_job=None
@@ -3512,6 +3515,10 @@ class Backend:
         if outcome.get("ok"):
             self.imports["done"]+=1
             self.imports["ok"]+=1
+            # The group is attached after the account exists, and only to a
+            # successful file: a broken session never joins a group.
+            if self.import_group:
+                self.registry.group_assign(self.import_group,[n],True)
             self._import_record({"name":name,"slot":n})
             return {"name":name,"slot":n}
         return self._import_failed(name,outcome.get("message")
@@ -3568,6 +3575,12 @@ class Backend:
             self.check_import_close(data.get("close"))
         first=data.get("first") is True or not self.imports
         if first:
+            # A new run takes its group from this request, so a later run that
+            # sends none never inherits the previous choice.
+            self.import_group=_group_arg(data) if "group" in data else 0
+            if self.import_group and not any(g["id"]==self.import_group
+                                             for g in self.registry.groups()):
+                raise Problem("Nhóm không còn tồn tại.")
             if self.import_task or (self.imports and self.imports["running"]):
                 raise Problem("Đang nhập phiên khác. Vui lòng chờ.")
             if self.job:

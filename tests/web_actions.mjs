@@ -269,7 +269,8 @@ await until(()=>$("pageInfo").textContent==="1–1 / 1");
 // the group dialog, and the bulk action row assigns or removes a group.
 for(const id of ["groupBar","groupChips","groupManage","groupDialog","groupName","groupSave",
                  "groupEditCancel","groupList","groupListEmpty","bulkGroup","bulkGroupAdd",
-                 "bulkGroupRemove","forwardGroup","forwardGroupNote"])assert(id in ids,"missing "+id);
+                 "bulkGroupRemove","forwardGroup","forwardGroupNote","importGroup",
+                 "importGroupNote"])assert(id in ids,"missing "+id);
 assert(markup.indexOf('id="groupBar"')<markup.indexOf('id="bulkBar"'),"group bar above selection bar");
 assert(markup.indexOf('id="labelFilter"')<markup.indexOf('id="groupBar"'),"group bar under the label row");
 $("groupManage").onclick();
@@ -304,6 +305,19 @@ await $("bulkGroupAdd").onclick();
 await until(()=>$("groupChips").children[0].textContent.includes("1")&&
                $("accounts").children[0].children[2].children.some(c=>String(c.className).includes("tag group")&&c.textContent==="ban-hang-moi"));
 assert($("bulkGroup").children.some(o=>o.value===gid&&o.textContent.includes("ban-hang-moi")),"pick kept after refresh");
+// The import form can put the files it brings into one group. Its picker
+// reuses the same group list, and nothing is uploaded until a file is picked.
+const impGroupText=markup.match(/<label class="import-group">[\s\S]*?<\/label>/);
+assert(impGroupText&&/Gán vào nhóm \(không bắt buộc\)/.test(impGroupText[0]),"import group picker in the form");
+$("importSession").onclick();
+assert.equal($("hubModal").open,true,"import opens the hub");
+assert($("importGroup").children.some(o=>o.value===gid&&o.textContent.includes("ban-hang-moi")),"import group picker lists the group");
+$("importGroup").value=gid;$("importGroup").onchange();
+assert($("importGroupNote").textContent.includes("ban-hang-moi"),$("importGroupNote").textContent);
+$("importGroup").value="";$("importGroup").onchange();
+assert.equal($("importGroupNote").textContent,"");
+$("hubClose").onclick();
+assert.equal($("hubModal").open,false);
 // The chip toggles the group filter for the account list (AND with labels).
 $("groupChips").children[0].onclick();
 await until(()=>$("groupChips").children[0].getAttribute("aria-pressed")==="true"&&$("pageInfo").textContent==="1–1 / 1");

@@ -140,6 +140,9 @@ canvas{display:block;max-width:100%;width:min(240px,100%);height:auto;margin:aut
 .hub-tab.live .dot{background:var(--tone);animation:hubPulse 1s ease-in-out infinite}
 @keyframes hubPulse{50%{opacity:.25}}
 .hub-pane{display:grid;gap:10px}
+.import-group{display:grid;gap:4px}
+.import-group select{min-height:30px;font-size:12px}
+#importGroupNote:empty{display:none}
 .hub-row{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:8px;align-items:start}
 .hub-actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding-top:9px;border-top:1px solid var(--line)}
 .hub-actions .grow{flex:1 1 auto}
@@ -652,6 +655,8 @@ html[data-standalone] .top{max-width:1090px;margin:auto;padding:2px 26px}
 <form id="importForm">
 <label><span>Tệp phiên (chọn được nhiều tệp)</span><input id="importFile" type="file" accept=".session,.txt" multiple required></label>
 <p class="sub">Chọn một hoặc nhiều tệp <b>.session</b> của DEXTER hoặc Telethon, tối đa <span id="importCap">1000</span> tệp mỗi lượt. Tệp nào lỗi vẫn hiện trong danh sách kèm lý do; các tệp còn lại vẫn được nhập. Tài khoản vẫn đăng nhập bình thường trên điện thoại.</p>
+<label class="import-group"><span>Gán vào nhóm (không bắt buộc)</span><select id="importGroup"><option value="">Không gán nhóm</option></select></label>
+<p class="sub" id="importGroupNote" role="status"></p>
 <label class="check"><input id="importCloseAfter" type="checkbox" checked><span>Kiểm tra xong thì tắt kết nối</span></label>
 <p class="sub">Mỗi tệp được đăng nhập thử, ghi kết quả sống hoặc bị hạn chế vào cột sức khoẻ, rồi tắt ngay. Tài khoản chỉ mở lại khi bạn chạy forward.</p>
 <details class="pair" id="pairBox"><summary>Ghép proxy riêng cho từng phiên (không bắt buộc)</summary>
@@ -937,6 +942,7 @@ function drawGroups(){
   sel.value=groups.some(g=>String(g.id)===keep)?keep:"";
  }
  if($("groupDialog").open)drawGroupDialog();
+ if($("hubModal").open)drawImportGroups();
 }
 function drawGroupDialog(){
  const groups=data?.groups||[];
@@ -1227,12 +1233,35 @@ function hubOpen(tab){
  hubTab(tab);
  hubLive();
 }
+let importGroupSig="";
+function drawImportGroups(){
+ const sel=$("importGroup");if(!sel)return;
+ const groups=data?.groups||[];
+ const sig=JSON.stringify(groups.map(g=>[g.id,g.name,g.count]));
+ if(sig!==importGroupSig||sel.children.length!==groups.length+1){
+  importGroupSig=sig;
+  const keep=sel.value||"";
+  sel.replaceChildren();
+  const blank=add("option","Không gán nhóm");blank.value="";sel.append(blank);
+  for(const g of groups){const o=add("option",g.name+" ("+g.count+")");o.value=String(g.id);sel.append(o)}
+  sel.value=groups.some(g=>String(g.id)===keep)?keep:"";
+ }
+ sel.disabled=!groups.length||busy;
+ const gid=Number(sel.value)||0;
+ const shown=groups.find(g=>g.id===gid);
+ $("importGroupNote").textContent=shown
+  ?"Tài khoản nhập thành công trong lượt này sẽ được gán vào nhóm "+shown.name+"."
+  :(groups.length?"":"Chưa có nhóm nào. Tạo nhóm bằng + Nhóm ở Quản lý Session.");
+}
+$("importGroup").onchange=drawImportGroups;
 function openImport(){
  $("importFile").value="";$("importError").textContent="";
  // The box starts ticked; only a choice the user actually saved overrides it.
  if(data)$("importCloseAfter").checked=data.import_close_set?!!data.import_close:true;
  $("importForm").hidden=false;
  $("importCap").textContent=importMax().toLocaleString("vi-VN");
+ $("importGroup").value="";
+ drawImportGroups();
  drawImportResults();
  hubOpen("sessions");
 }
@@ -1675,7 +1704,8 @@ $("importForm").onsubmit=async e=>{
    // draws the progress, so sending many chunks never blocks the page.
    const more=i+part.length<run.files.length;
    const res=await api("/import",{files:part,first:i===0,total:run.files.length,more,
-    close:$("importCloseAfter").checked},600000);
+    close:$("importCloseAfter").checked,
+     ...(i===0?{group:Number($("importGroup").value)||0}:{})},600000);
    showImport(res);
   }
  }catch(err){
