@@ -197,6 +197,17 @@ class Cluster(unittest.TestCase):
         self.assertEqual("username:nhoma1", one["items"][0]["key"])
         self.assertEqual("username:nhomb1", two["items"][0]["key"])
 
+    def test_cluster_messages_are_tagged_for_the_forward_tab(self):
+        # The panel only shows a message on the tab that caused it, so the
+        # "created clusters" line has to carry the forward tag. It is written by
+        # the form route, which is what the dialog posts to.
+        self.account(1)
+        self.b.forward_check({"slots": [1], "link": "https://t.me/kenh/9",
+                              "groups": "https://t.me/nhoma1"})
+        self.assertTrue(self.b.notice)
+        self.assertEqual(self.b.notice_tab, "forward")
+        self.assertEqual(self.b.snapshot()["note_tab"], "forward")
+
     def test_legacy_single_queue_still_reads_cluster_zero(self):
         cid = self.cluster(1, ["https://t.me/nhoma1", "https://t.me/nhoma2"])
         self.assertGreater(cid, 0)

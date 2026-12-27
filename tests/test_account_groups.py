@@ -235,6 +235,14 @@ class GroupOps(unittest.TestCase):
         self.assertEqual(out["assigned"], 1)
         self.assertIn("1 tài khoản", self.b.notice)
 
+    def test_a_group_message_says_it_came_from_the_account_tab(self):
+        # The panel shows a message only on the tab that caused it, so the
+        # backend has to name that tab or a rename would surface over the
+        # forwarding cards.
+        self.b.groups_start({"do": "create", "name": "ban-hang"})
+        self.assertEqual(self.b.notice_tab, "manager")
+        self.assertEqual(self.b.snapshot()["note_tab"], "manager")
+
     def test_an_unknown_operation_is_refused(self):
         with self.assertRaises(backend_mod.Problem):
             self.b.groups_start({"do": "bogus"})

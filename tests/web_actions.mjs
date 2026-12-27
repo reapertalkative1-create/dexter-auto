@@ -70,6 +70,9 @@ const ctx={window,parent,setTimeout,clearTimeout,Option,document:{getElementById
  }
  return res;
 }};
+// The page starts on the account tab; a message that belongs to one tab is
+// shown only while that tab is open, so the shim has to start there too.
+ctx.document.documentElement.dataset.view="manager";
 runInNewContext(source,ctx);
 async function until(ok){
  for(let i=0;i<120;i++){if(ok())return;await delay(15);await tick()}

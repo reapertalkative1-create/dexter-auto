@@ -1688,7 +1688,11 @@ class Backend:
         self.factory=factory
         self.clients={}
         self.tasks={}
+        # Every message in notice says which tab caused it, so a finished
+        # action does not reappear on an unrelated tab. Each setter names its
+        # own tab right next to the text it writes.
         self.notice=""
+        self.notice_tab=""
         # One interactive login at a time, but an import batch runs many files
         # at once, so each file keeps its own tiny job record here.
         self.job=None
@@ -1917,7 +1921,8 @@ class Backend:
         for row in rows:
             row["groups"] = names.get(row["slot"], [])
         counts = self.registry.counts()
-        return {"accounts": rows, "note": self.notice, "configured": bool(self.config),
+        return {"accounts": rows, "note": self.notice, "note_tab": self.notice_tab,
+                "configured": bool(self.config),
                 "autostart": autostart_registered(), "autostart_path": str(DEXTER_EXE),
                 "total": total, "stored": sum(counts.values()), "offset": offset, "limit": limit,
                 "counts": counts, "health_counts": self.registry.health_summary(),
@@ -1962,6 +1967,7 @@ class Backend:
             return {"groups": reg.groups()}
         if op == "create":
             gid = reg.group_create(data.get("name"))
+            self.notice_tab="manager"
             self.notice = f"Đã tạo nhóm {data.get('name').strip()}."
             return {"groups": reg.groups(), "group": next(g for g in reg.groups() if g["id"] == gid)}
         if op == "rename":
@@ -1969,6 +1975,7 @@ class Backend:
             if type(gid) is not int:
                 raise Problem("Nhóm không còn tồn tại.")
             reg.group_rename(gid, data.get("name"))
+            self.notice_tab="manager"
             self.notice = f"Đã đổi tên nhóm thành {data.get('name').strip()}."
             return {"groups": reg.groups()}
         if op == "remove":
@@ -1976,6 +1983,7 @@ class Backend:
             if type(gid) is not int or not any(g["id"] == gid for g in reg.groups()):
                 raise Problem("Nhóm không còn tồn tại.")
             reg.group_remove(gid)
+            self.notice_tab="manager"
             self.notice = "Đã xoá nhóm. Tài khoản vẫn được giữ nguyên."
             return {"groups": reg.groups()}
         if op == "assign":
@@ -1986,6 +1994,7 @@ class Backend:
                 raise Problem("Danh sách tài khoản không hợp lệ.")
             on = data.get("on") is not False
             moved = reg.group_assign(gid, slots, on)
+            self.notice_tab="manager"
             self.notice = (f"Đã thêm {moved} tài khoản vào nhóm." if on
                            else f"Đã gỡ {moved} tài khoản khỏi nhóm.")
             return {"groups": reg.groups(), "assigned": moved}
@@ -2008,6 +2017,7 @@ class Backend:
                 n,
                 old_alias if alias is None else alias.strip(),
                 old_label if label is None else label.strip())
+        self.notice_tab="manager"
         self.notice = f"Đã cập nhật {len(rows)} tài khoản."
         return len(rows)
 
@@ -2040,6 +2050,7 @@ class Backend:
             self.registry.health_clear_kind("proxy")
             if healed:
                 parts.append(f"đã xoá trạng thái cũ của {healed} proxy để kiểm tra lại")
+        self.notice_tab="manager"
         self.notice = (", ".join(parts) + f", bỏ qua {duplicate} proxy trùng."
                        if parts else "Không có proxy mới.")
         return {"added": added, "repaired": repaired, "read": len(rows),
@@ -2168,6 +2179,7 @@ class Backend:
             raise Problem("Chưa có proxy nào. Chọn tệp proxy.txt trước.")
         self.proxy_job = {"total": len(rows), "done": 0, "alive": 0, "dead": 0, "running": True}
         self.proxy_task = asyncio.create_task(self._proxy_run(rows))
+        self.notice_tab="manager"
         self.notice = f"Đang kiểm tra {len(rows)} proxy."
         return len(rows)
 
@@ -2176,6 +2188,7 @@ class Backend:
             self.proxy_task.cancel()
         if self.proxy_job:
             self.proxy_job["running"] = False
+        self.notice_tab="manager"
         self.notice = "Đã dừng kiểm tra proxy."
 
     async def _proxy_run(self, rows):
@@ -2212,6 +2225,7 @@ class Backend:
             if self.proxy_job:
                 self.proxy_job["running"] = False
                 self.proxy_job["done"] = self.proxy_job["total"]
+                self.notice_tab="manager"
                 self.notice = (f"Đã kiểm tra {len(rows)} proxy: {self.proxy_job['alive']} sống, "
                                f"{self.proxy_job['dead']} chết.")
 
@@ -2292,6 +2306,7 @@ class Backend:
         if value not in PROXY_MODES:
             raise Problem("Chế độ mạng không hợp lệ.")
         self.registry.set_setting("proxy_mode", value)
+        self.notice_tab="manager"
         self.notice = ("Đã chọn proxy cho mọi thao tác; hết proxy thì thao tác dừng, "
                        "không dùng mạng nhà." if value == "shared"
                        else "Đã chọn mạng nhà cho mọi thao tác; proxy được bỏ qua.")
@@ -2333,6 +2348,7 @@ class Backend:
         # "Proxy (nếu có)" means exactly that: when no proxy in the pool works the
         # operation still goes through, but the warning names the reason so the
         # pool can be fixed. Choosing "Mạng nhà" is how a user forbids proxies.
+        self.notice_tab="manager"
         self.notice = (f"{dead} proxy không kết nối được. Tài khoản dùng mạng trực tiếp; "
                        "hãy nhập và kiểm tra proxy.txt khác.")
         return None
@@ -2357,6 +2373,7 @@ class Backend:
         """Bind proxies to accounts: explicit slot|proxy list or auto round-robin."""
         if data.get("clear") is True:
             self.registry.proxy_release_all()
+            self.notice_tab="manager"
             self.notice = "Đã bỏ gán proxy cho tất cả tài khoản."
             return 0
         known = self.registry.slots()
@@ -2382,6 +2399,7 @@ class Backend:
                 if slot in known and pid in rows:
                     self.registry.proxy_bind(slot, pid)
                     done += 1
+            self.notice_tab="manager"
             self.notice = f"Đã gán proxy cho {done} tài khoản."
             return done
         slots = data.get("slots")
@@ -2393,6 +2411,7 @@ class Backend:
         slots = sorted({n for n in slots if n in known})
         for index, n in enumerate(slots):
             self.registry.proxy_bind(n, pool[index % len(pool)]["id"])
+        self.notice_tab="manager"
         self.notice = f"Đã gán {len(slots)} tài khoản vào {len(pool)} proxy sống."
         return len(slots)
 
@@ -2708,6 +2727,7 @@ class Backend:
         self.bulk = {"op": op, "slots": targets, "done": 0, "running": True,
                      "active": 0, "started": int(time.time())}
         self.bulk_task = asyncio.create_task(self._bulk_run(op, targets))
+        self.notice_tab="manager"
         self.notice = (f"Đang kiểm tra sức khoẻ {len(targets)} tài khoản." if op == "health"
                        else f"Đang chạy hàng loạt cho {len(targets)} tài khoản.")
         return len(targets)
@@ -2804,6 +2824,7 @@ class Backend:
                 self.bulk["running"] = False
                 self.bulk["active"] = 0
                 self.bulk["done"] = len(self.bulk["slots"])
+            self.notice_tab="manager"
             self.notice = (f"Đã kiểm tra sức khoẻ {len(slots)} tài khoản." if op == "health"
                            else f"Đã hoàn tất thao tác hàng loạt cho {len(slots)} tài khoản.")
 
@@ -2891,9 +2912,11 @@ class Backend:
             self.forward_replace(cid, slot, link, text, valid)
             made = [cid]
         bad = len(items) - len(valid)
+        self.notice_tab="forward"
         self.notice = (f"{len(valid)} nhóm hợp lệ, {bad} dòng bỏ qua."
                        if bad else f"{len(valid)} nhóm hợp lệ.")
         if len(made) > 1:
+            self.notice_tab="forward"
             self.notice += f" Đã tạo {len(made)} cụm."
         return {"items": items, "valid": len(valid), "invalid": bad, "id": cid,
                 "ids": made, "created": len(made), "slots": slots,
@@ -3029,12 +3052,14 @@ class Backend:
                 raise Problem("Cụm chuyển tiếp không còn tồn tại.")
             self.forward_stop(cid)
             self.forward_remove(cid)
+            self.notice_tab="forward"
             self.notice = "Đã xoá cụm chuyển tiếp."
             return self.forward_status()
         if op == "clear":
             for cid in self.forward_clusters():
                 self.forward_stop(cid)
             self.forward_clear()
+            self.notice_tab="forward"
             self.notice = "Đã xoá mọi cụm chuyển tiếp."
             return self.forward_status()
         if op == "stop":
@@ -3105,6 +3130,7 @@ class Backend:
         self.forward_set(cid, "running", "")
         self.forward_tasks[cid] = asyncio.create_task(self._forward_run(cid))
         total = sum(1 for r in self.forward_rows(round_no) if r["state"] == "pending")
+        self.notice_tab="forward"
         self.notice = (f"Đang chuyển tiếp vào {total} nhóm còn lại, "
                        "mỗi lần cách nhau 150–180 giây.")
         return {"running": True, "total": total, "round": round_no, "id": cid,
@@ -3130,6 +3156,7 @@ class Backend:
             state["next_in"] = 0
         if cid is not None and cid in self.forward_clusters():
             self.forward_set(cid, "paused", "")
+        self.notice_tab="forward"
         self.notice = "Đã dừng chuyển tiếp. Danh sách còn lại được giữ để chạy tiếp."
         return {"running": False, "id": cid or 0, "status": self.forward_status()}
 
@@ -3173,6 +3200,7 @@ class Backend:
                         # one, across rounds too, so a new round never starts
                         # with two messages back to back.
                         state["next_in"] = random.randint(*state.get("gap") or FORWARD_GAP)
+                        self.notice_tab="forward"
                         self.notice = (f"Đã gửi {state['sent']} nhóm. "
                                        f"Nhóm kế tiếp sau {state['next_in']} giây.")
                         await self._forward_wait(state, state["next_in"])
@@ -3183,6 +3211,7 @@ class Backend:
                 state["sent"] = 0
                 state["failed"] = 0
                 state["round"] = self.forward_runs[cid]["round"]
+                self.notice_tab="forward"
                 self.notice = f"Xong một vòng, đã dựng vòng mới {total} nhóm."
         except asyncio.CancelledError:
             state["phase"] = "paused"
@@ -3239,6 +3268,7 @@ class Backend:
                     wait = state.get("retry_wait")
                     wait = FORWARD_RETRY_WAIT if wait is None else wait
                     state["next_in"] = wait
+                    self.notice_tab="forward"
                     self.notice = (f"Lỗi mạng khi gửi nhóm {row['link'] or row['key']}. "
                                    f"Thử lại sau {wait} giây.")
                     await self._forward_wait(state, wait)
@@ -3254,6 +3284,7 @@ class Backend:
     def _forward_skip(self, state, round_no, row, note):
         state["failed"] += 1
         self.forward_mark(round_no, row["key"], "skipped", note)
+        self.notice_tab="forward"
         self.notice = f"Bỏ qua {row['key']}: {note}"
         return "skipped"
 
@@ -3306,6 +3337,7 @@ class Backend:
         state["running"] = False
         state["phase"] = "paused"
         state["reason"] = reason
+        self.notice_tab="forward"
         self.notice = reason
 
     def forward_cycle(self, cid):
@@ -3379,6 +3411,7 @@ class Backend:
             self._wipe(self.folder / f"slot-{n}.session")
             with suppress(OSError):
                 (self.folder / f"config-{n}").rmdir()
+            self.notice_tab="manager"
             self.notice = f"Phiên {n:02d} · Đã xoá khỏi DEXTER. Telegram vẫn giữ đăng nhập trên điện thoại."
             return True
         except (sqlite3.Error, OSError):
@@ -3394,6 +3427,7 @@ class Backend:
                 done += bool(await self.forget(n))
         if not done:
             raise Problem("Không xoá được tài khoản nào. Hãy đóng bản DEXTER cũ rồi thử lại.")
+        self.notice_tab="manager"
         self.notice = f"Đã xoá {done} tài khoản khỏi DEXTER. Telegram vẫn giữ đăng nhập trên điện thoại."
         return done
 
@@ -3411,6 +3445,7 @@ class Backend:
         write_config(self.folder/"app.cfg", cfg, read_workers(self.folder/"app.cfg"))
         self.config=cfg
         self.workers=resolve_workers(read_workers(self.folder/"app.cfg"))
+        self.notice_tab="settings"
         self.notice="Đã lưu API trên backend."
 
     def set_autostart(self, enabled):
@@ -3424,6 +3459,7 @@ class Backend:
         applied = autostart_apply(enabled)
         if applied != enabled:
             raise Problem("Không sửa được mục khởi động cùng Windows.")
+        self.notice_tab="settings"
         self.notice = ("Đã bật tự khởi động cùng Windows." if applied
                        else "Đã tắt tự khởi động cùng Windows.")
         return applied
@@ -3606,6 +3642,7 @@ class Backend:
         self.import_more=data.get("more") is True
         if not self.import_task:
             self.import_task=asyncio.create_task(self._import_run())
+            self.notice_tab="manager"
             self.notice=f"Đang nhập {self.imports['total']} tệp phiên…"
         return self.import_state()
 
@@ -3661,6 +3698,7 @@ class Backend:
                 self.import_queue.clear()
                 self.import_done()
                 good,bad=self.imports["ok"],self.imports["failed"]
+                self.notice_tab="manager"
                 self.notice=(f"Đã nhập {good} tệp phiên." if not bad else
                              f"Đã nhập {good} tệp phiên, {bad} tệp lỗi.")
 
@@ -3781,11 +3819,13 @@ class Backend:
             raise Problem("Nhập API ID và API Hash trong Cài đặt → API Telegram.")
         if op=="login":
             self.job={"id":secrets.token_hex(16),"slot":n,"method":method,"phase":"connecting"}
+            self.notice_tab="manager"
             self.notice="Đang kết nối Telegram…"
         elif op=="import":
             # Many files import at once, so their phases live per slot. self.job
             # stays for the one interactive login that needs a prompt.
             self._jobs[n]={"id":secrets.token_hex(16),"slot":n,"method":"import","phase":"working"}
+            self.notice_tab="manager"
             if not self.job:self.notice="Đang mở tệp phiên…"
         self.tasks[n]=asyncio.create_task(self.run(op,n,method,op=="login" and n not in known))
         def release(task):
@@ -3796,8 +3836,10 @@ class Backend:
                 if op in ("login","import"):
                     self.job=self.prompt=self.answer=None
                     if op=="login":
+                        self.notice_tab="manager"
                         self.notice="Đã hủy đăng nhập." if task.cancelled() else "Kiểm tra quyền ghi thư mục phiên."
                     elif task.cancelled():
+                        self.notice_tab="manager"
                         self.notice="Đã hủy nhập tệp phiên."
             if not task.cancelled():task.exception()
             self.reserved.discard(n)
@@ -4087,6 +4129,7 @@ class Backend:
                         self.imports["ok"]=max(0,self.imports["ok"]-1)
                         self.imports["failed"]+=1
                         break
+            self.notice_tab="manager"
             if message:self.notice=f"Phiên {n:02d} · {message}"
             self.tasks.pop(n,None)
         outcome = {"slot": n, "ok": success, "message": message}
