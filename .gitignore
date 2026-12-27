@@ -27,3 +27,7 @@ controller.key
 web-link.bin
 .web-link.bin.*
 *.dpapi
+
+# Screenshots and scratch output from local UI checks
+PWPATH/
+*.png
