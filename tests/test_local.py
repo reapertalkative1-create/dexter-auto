@@ -88,11 +88,13 @@ class ForwardFake(Fake):
     The knobs are class attributes because the backend builds its own client
     from the factory; each test sets them right before starting a run.
     """
-    sends=[]       # entities that received a message
+    sends=[]       # entities that received the post
+    forwards=[]    # (entity, post_id, from_peer) each successful forward carried
     texts=[]       # the message body each successful send carried
     entities=[]    # formatting entities each successful send carried
-    attempts=[]    # every send_message call, failed ones included
+    attempts=[]    # every send_message/forward_messages call, failed ones included
     fail={}        # entity -> list of exceptions for the next attempts (None = success)
+    forward_fail={}  # entity -> list of exceptions for the next forwards (None = success)
     invites={}     # invite hash -> chat returned by the preview, or an exception
     dialogs=[]     # entities the account has already joined, for t.me/c/<id>
     joins=[]       # public groups the run asked Telegram to join
@@ -102,6 +104,7 @@ class ForwardFake(Fake):
     @classmethod
     def reset(cls,backend):
         cls.sends=[]; cls.attempts=[]; cls.texts=[]; cls.entities=[]
+        cls.forwards=[]; cls.forward_fail={}
         cls.fail={}; cls.invites={}; cls.dialogs=[]
         cls.joins=[]; cls.can_join=True
         cls.stop_after=0; cls.backend=backend
@@ -132,6 +135,18 @@ class ForwardFake(Fake):
             ForwardFake.texts.append(message)
             ForwardFake.entities.append(kw.get("formatting_entities"))
             return SimpleNamespace(id=len(ForwardFake.sends))
+        finally:
+            ForwardFake._strike()
+    async def forward_messages(self,entity,message_ids,from_peer=None,**kw):
+        ForwardFake.attempts.append(entity)
+        try:
+            queue=ForwardFake.forward_fail.get(entity)
+            if queue:
+                exc=queue.pop(0)
+                if exc is not None:raise exc
+            ForwardFake.sends.append(entity)
+            ForwardFake.forwards.append((entity,message_ids,from_peer))
+            return [SimpleNamespace(id=len(ForwardFake.sends))]
         finally:
             ForwardFake._strike()
     async def __call__(self,request):
@@ -1613,7 +1628,7 @@ class Local(unittest.IsolatedAsyncioTestCase):
 
     async def test_forward_bad_group_is_skipped_others_still_send(self):
         round_no=await self.forward_queue(["@GiaDinh","@ChoTot","@MeVaBe"])
-        ForwardFake.fail={"chotot":[errors.ChatWriteForbiddenError(None)]*10}
+        ForwardFake.forward_fail={"chotot":[errors.ChatWriteForbiddenError(None)]*10}
         ForwardFake.stop_after=3
         code,body=await self.request("/forward",{"do":"start","gap":[0,0],"retry_wait":0})
         self.assertEqual(code,202,body)
@@ -1757,7 +1772,7 @@ class Local(unittest.IsolatedAsyncioTestCase):
 
     async def test_forward_revoked_session_halts_and_continue_resumes(self):
         round_no=await self.forward_queue(["@GiaDinh","@ChoTot","@MeVaBe"])
-        ForwardFake.fail={"mevabe":[errors.AuthKeyUnregisteredError(None)]}
+        ForwardFake.forward_fail={"mevabe":[errors.AuthKeyUnregisteredError(None)]}
         code,body=await self.request("/forward",{"do":"start","gap":[0,0],"retry_wait":0})
         self.assertEqual(code,202,body)
         await self.forward_finished()
@@ -1772,7 +1787,7 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(done,len(ForwardFake.sends))
         self.assertLess(done,3)
         # Sign in again and continue: only the pending groups are sent.
-        ForwardFake.fail={}
+        ForwardFake.forward_fail={}
         ForwardFake.stop_after=3-done
         code,body=await self.request("/forward",{"do":"continue","gap":[0,0],"retry_wait":0})
         self.assertEqual(code,202,body)
@@ -1790,7 +1805,7 @@ class Local(unittest.IsolatedAsyncioTestCase):
         # dropped connection instead of being dropped for good.
         from telethon.errors.common import TypeNotFoundError
         round_no=await self.forward_queue(["@GiaDinh","@ChoTot"])
-        ForwardFake.fail={"giadinh":[TypeNotFoundError(int("d49f34",16),b""),None]}
+        ForwardFake.forward_fail={"giadinh":[TypeNotFoundError(int("d49f34",16),b""),None]}
         ForwardFake.stop_after=3
         code,body=await self.request("/forward",{"do":"start","gap":[0,0],"retry_wait":0})
         self.assertEqual(code,202,body)
@@ -1802,8 +1817,8 @@ class Local(unittest.IsolatedAsyncioTestCase):
 
     async def test_forward_network_error_retries_once(self):
         round_no=await self.forward_queue(["@GiaDinh","@ChoTot","@MeVaBe"])
-        ForwardFake.fail={"chotot":[ConnectionError("rớt mạng"),None],
-                          "mevabe":[ConnectionError("rớt 1"),ConnectionError("rớt 2")]}
+        ForwardFake.forward_fail={"chotot":[ConnectionError("rớt mạng"),None],
+                                 "mevabe":[ConnectionError("rớt 1"),ConnectionError("rớt 2")]}
         ForwardFake.stop_after=5
         code,body=await self.request("/forward",{"do":"start","gap":[0,0],"retry_wait":0})
         self.assertEqual(code,202,body)
@@ -1834,6 +1849,30 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sum(r["state"]=="pending" for r in rows.values()),1)
         self.assertEqual(len(ForwardFake.sends),3)
         self.assertEqual(len(set(ForwardFake.sends)),2)
+
+    async def test_forward_all_refused_round_waits_instead_of_halting(self):
+        # A protected source channel refuses every forward. The cluster must not
+        # die instantly: it waits the normal gap and rebuilds a fresh round.
+        round_no=await self.forward_queue(["@GiaDinh","@ChoTot"])
+        ForwardFake.forward_fail={"giadinh":[errors.ChatForwardsRestrictedError(None)],
+                                  "chotot":[errors.ChatForwardsRestrictedError(None)]}
+        code,body=await self.request("/forward",{"do":"start","gap":[1,1],"retry_wait":0})
+        self.assertEqual(code,202,body)
+        for _ in range(300):
+            if not ForwardFake.sends and all(
+                    r["state"]=="skipped" for r in self.forward_states(round_no).values()
+                    if r["state"]!="pending"):
+                break
+            await asyncio.sleep(0.01)
+        rows=self.forward_states(round_no)
+        self.assertEqual({r["state"] for r in rows.values()},{"skipped"})
+        self.assertIn("không cho chuyển tiếp",rows["username:giadinh"]["note"])
+        status=self.b.forward_status()
+        self.assertTrue(status["running"])
+        self.assertGreater(status["next_in"],0)
+        # Stop only so the background task does not outlive the test.
+        await self.request("/forward",{"do":"stop"})
+        await self.forward_finished()
 
     async def test_forward_stop_ends_long_wait_at_once(self):
         round_no=await self.forward_queue(["@GiaDinh","@ChoTot","@MeVaBe"])

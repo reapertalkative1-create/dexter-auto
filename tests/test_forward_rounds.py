@@ -48,6 +48,10 @@ class Client:
         self.sent.append(entity)
         return type("Message", (), {"id": len(self.sent)})()
 
+    async def forward_messages(self, entity, message_ids, from_peer=None, **kw):
+        self.sent.append(entity)
+        return [type("Message", (), {"id": len(self.sent)})()]
+
 
 class Rounds(unittest.TestCase):
     def setUp(self):

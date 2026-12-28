@@ -55,6 +55,10 @@ class Client:
         self.sent.append(entity)
         return type("Message", (), {"id": len(self.sent)})()
 
+    async def forward_messages(self, entity, message_ids, from_peer=None, **kw):
+        self.sent.append(entity)
+        return [type("Message", (), {"id": len(self.sent)})()]
+
 
 class Joining(Client):
     """A client that records joins and can refuse one, the way Telegram does."""

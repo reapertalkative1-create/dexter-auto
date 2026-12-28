@@ -86,7 +86,6 @@ SPAMBOT_CLEAN = ("good news", "no limits", "free as a bird", "no restrictions")
 # about an hour.
 FORWARD_GAP = (150, 180)
 FORWARD_LINKS = 200      # groups accepted in one list
-FORWARD_BLANK = "\u2060" # one invisible word joiner: carries the hidden post link
 FORWARD_TIMEOUT = 60     # seconds per Telegram call
 FORWARD_RETRY = 1        # one retry when the network drops a single send
 FORWARD_RETRY_WAIT = 30  # seconds to wait before that one retry
@@ -745,7 +744,6 @@ import secrets
 import tempfile
 from pathlib import Path
 from telethon import TelegramClient, errors, functions
-from telethon.tl.types import MessageEntityTextUrl
 import qrcode
 
 class Problem(Exception):
@@ -1624,6 +1622,8 @@ def _post_error(exc):
         return "Nhóm không cho gửi ảnh hoặc tệp: chỉ gửi được chữ."
     if isinstance(exc, errors.MessageTooLongError):
         return "Bài đăng dài quá giới hạn của Telegram."
+    if isinstance(exc, errors.ChatForwardsRestrictedError):
+        return "Nhóm này không cho chuyển tiếp."
     if isinstance(exc, errors.ChatWriteForbiddenError):
         return "Không có quyền gửi tin trong nhóm."
     if isinstance(exc, errors.ChatAdminRequiredError):
@@ -1647,25 +1647,16 @@ def _post_error(exc):
     return f"{type(exc).__name__}: {_probe_text(exc)}"[:120]
 
 
-def _forward_utf16(chunk):
-    """Length of text as Telegram counts it: UTF-16 code units."""
-    return len(chunk.encode("utf-16-le")) // 2
-
-
-def _forward_body(link):
-    """The message body for one send: the post card alone, no visible text.
-
-    The post link used to be appended as raw text, so every group saw
-    "https://t.me/kenh/123" above the preview. The body is now a single
-    invisible word joiner carrying the link as a hidden text link: Telegram
-    still builds the same preview card, and the group reads nothing around it.
-
-    Returns (message, entities); entities is empty when there is no link.
-    """
-    body = FORWARD_BLANK
-    if not link:
-        return body, []
-    return body, [MessageEntityTextUrl(offset=0, length=_forward_utf16(body), url=link)]
+def _post_parts(link):
+    """("channel", post id) for one post link, or None when it is not a post."""
+    post = _post_link(link)
+    if not post:
+        return None
+    name, number = post.rsplit("/", 2)[-2:]
+    try:
+        return name, int(number)
+    except ValueError:
+        return None
 
 
 def _probe_text(exc):
@@ -3237,7 +3228,6 @@ class Backend:
         slot, link, round_no = self.db.execute(
             "SELECT slot,link,round FROM forward_clusters WHERE id=?", (cid,)).fetchone()
         state["round"] = round_no
-        unit = _forward_body(link)
         scratch = Path(tempfile.mkdtemp(prefix="dexter-forward-"))
         copy = scratch / "forward.session"
         client = None
@@ -3254,6 +3244,18 @@ class Backend:
                 self.registry.state(slot, "reauth")
                 self._forward_halt(state, "Phiên đã bị thu hồi. Đăng nhập lại tài khoản này.")
                 return
+            try:
+                source = await self._forward_source(client, link)
+            except ForwardSkip as exc:
+                # The link itself is wrong (not a post, channel gone). Every
+                # group of this cluster gets the same Vietnamese reason, and
+                # the run ends with the reason on screen instead of retrying
+                # the same broken link forever.
+                for row in self.forward_rows(round_no):
+                    if row["state"] == "pending":
+                        self._forward_skip(state, round_no, row, str(exc))
+                self._forward_halt(state, str(exc))
+                return
             while state["running"]:
                 round_no = state["round"]
                 targets = [r for r in self.forward_rows(round_no) if r["state"] == "pending"]
@@ -3264,7 +3266,7 @@ class Backend:
                 for row in targets:
                     if not state["running"]:
                         return
-                    result = await self._forward_one(client, state, round_no, row, unit)
+                    result = await self._forward_one(client, state, round_no, row, source)
                     if result == "halt":
                         return
                     if result == "sent":
@@ -3280,12 +3282,25 @@ class Backend:
                 if not state["running"]:
                     return
                 if passed == 0:
-                    # Not a single group went through: rebuilding the same round
-                    # immediately would hammer Telegram in a tight loop. Stop and
-                    # keep the groups pending so the user can resume later.
-                    self._forward_halt(state, "Mất kết nối tới Telegram. "
-                                              "Đã dừng, các nhóm còn lại vẫn trong hàng đợi.")
-                    return
+                    # Nobody took the post this pass: usually the source channel
+                    # blocks forwarding. Wait the normal gap and rebuild rather
+                    # than hammering Telegram or killing the cluster.
+                    wait = state.get("gap") or FORWARD_GAP
+                    state["next_in"] = random.randint(*wait)
+                    self.notice_tab="forward"
+                    self.notice = ("Không nhóm nào nhận được bài ở vòng này. "
+                                   f"Thử lại sau {state['next_in']} giây.")
+                    await self._forward_wait(state, state["next_in"])
+                    if not state["running"]:
+                        return
+                    total = self.forward_cycle(cid)
+                    state["sent"] = 0
+                    state["failed"] = 0
+                    state["retried"] = 0
+                    state["round"] = self.forward_runs[cid]["round"]
+                    self.notice_tab="forward"
+                    self.notice = f"Chưa nhóm nào nhận được bài. Đã dựng lại vòng {total} nhóm."
+                    continue
                 # A full pass is done: clear it and shuffle a fresh round.
                 total = self.forward_cycle(cid)
                 state["sent"] = 0
@@ -3313,7 +3328,23 @@ class Backend:
             with suppress(Exception):
                 self.forward_set(cid, state["phase"], state.get("reason") or "")
 
-    async def _forward_one(self, client, state, round_no, row, unit):
+    async def _forward_source(self, client, link):
+        """(channel, post id) of the post this cluster forwards, resolved once.
+
+        Resolving the channel here, before the pass, means a bad link fails
+        once with a clear reason instead of being retried per group.
+        """
+        parts = _post_parts(link)
+        if not parts:
+            raise ForwardSkip("Link bài viết không hợp lệ. Cần link dạng t.me/kenh/123.")
+        name, post_id = parts
+        try:
+            source = await asyncio.wait_for(client.get_entity(name), FORWARD_TIMEOUT)
+        except Exception as exc:
+            raise ForwardSkip("Không mở được kênh nguồn của bài viết: " + _post_error(exc))
+        return source, post_id
+
+    async def _forward_one(self, client, state, round_no, row, source):
         """One group's send, following the error table in the spec.
 
         Returns "sent", "skipped" (that group is lost, the run goes on) or
@@ -3328,10 +3359,11 @@ class Backend:
                 await self._forward_connect(client)
                 entity = await asyncio.wait_for(
                     self._forward_chat(client, state["slot"], row["key"]), FORWARD_TIMEOUT)
-                body, entities = unit
+                # A real forward, not a link: the group sees
+                # "Được chuyển tiếp từ <kênh>" exactly like a person pressing
+                # Chuyển tiếp, and Telegram builds no preview card for it.
                 await asyncio.wait_for(
-                    client.send_message(entity, body, formatting_entities=entities or None,
-                                        link_preview=True), FORWARD_TIMEOUT)
+                    client.forward_messages(entity, source[1], source[0]), FORWARD_TIMEOUT)
             except errors.FloodWaitError as exc:
                 state["next_in"] = int(exc.seconds)
                 self._forward_halt(state, f"Telegram yêu cầu đợi {int(exc.seconds)} giây.")

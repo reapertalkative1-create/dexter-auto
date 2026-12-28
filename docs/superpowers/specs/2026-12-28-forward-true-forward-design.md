@@ -1,0 +1,77 @@
+# Forward as a real forward — design
+
+**Date:** 2026-12-28
+**Status:** approved by the user in conversation
+
+## Intent
+
+Groups currently receive `send_message(body, formatting_entities=[TextUrl])`: one
+invisible word joiner carrying the post as a hidden link. Telegram turns that
+into a link preview card. That is not what a person gets when they press
+"Forward": there is no "Được chuyển tiếp từ <kênh>" line, the card depends on the
+group's preview setting (groups with previews off see nothing at all), and every
+send makes Telegram fetch the post page to build a preview.
+
+The user wants the groups to see exactly what a real forward looks like, and
+picks the cheapest option that never leaves a group empty-handed by accident.
+
+## Goals
+
+- Each group receives a real forward of the post the cluster points at
+  (`https://t.me/<channel>/<id>`), so Telegram shows "Được chuyển tiếp từ …".
+- A group that refuses the forward is skipped with a Vietnamese reason and the
+  run moves straight on to the next group.
+- Network faults keep today's behaviour: one retry, then the group stays
+  `pending` for the next round.
+
+## Non-goals
+
+- No fallback to the old hidden-link message when the source channel blocks
+  forwarding. The user chose to skip instead.
+- No change to clustering, queues, countdowns, joining, or the UI form.
+- No change to the stored cluster shape: `slot`, `link`, `round`, `phase`,
+  `reason`.
+
+## Constraints
+
+- A channel with "restrict saving content" refuses every forward. Then every
+  group of that cluster is skipped and nothing is sent. The user accepted this
+  and asked that the cluster not be stopped for it.
+- The post is fetched once per run, not once per group: the entity and the
+  message id are resolved after connecting.
+- A cluster whose loop makes no progress at all must not hammer Telegram: the
+  next round still waits the normal gap.
+
+## Approaches considered
+
+1. **Forward only, stop on refusal.** Fewest lines, but one protected channel
+   kills the whole cluster and the user sees nothing.
+2. **Forward, fall back to the hidden link when refused.** Every group receives
+   something, but the two kinds of groups look different and the heavyweight
+   path is still there.
+3. **Forward, skip the refusing group and continue.** Chosen by the user.
+   Uniform: a group either shows a real forward or is marked skipped with a
+   reason.
+
+## Design
+
+- `_forward_one` calls `client.forward_messages(entity, post_id, from_peer)`
+  instead of `send_message`. The source channel is resolved once per run (after
+  connect) together with the message id parsed from the cluster link.
+- Telegram's refusals for forwarding map to `ForwardSkip` with a Vietnamese
+  reason ("Nhóm này không cho chuyển tiếp."), which already marks the row
+  `skipped` and continues the loop.
+- `_forward_body`, `_forward_utf16`, `FORWARD_BLANK` and the
+  `MessageEntityTextUrl` import are deleted.
+- When a whole pass sends to nobody, the cluster keeps running: it rebuilds the
+  round and waits the normal 150–180 s gap before the next attempt, so a
+  protected channel produces a slow retry loop rather than a request storm.
+  This replaces the current `passed == 0 → halt` branch.
+
+## Left to the builder
+
+- Exact Telethon error classes that mean "this chat refuses forwards"
+  (`ChatForwardsRestrictedError`, `ChatAdminRequiredError`,
+  `ChannelPrivateError`, plus the bare `RPCError` message).
+- Whether the source channel resolution happens before the round loop or lazily
+  on the first group.
