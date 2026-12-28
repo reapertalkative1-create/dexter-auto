@@ -111,7 +111,7 @@ class Cluster(unittest.TestCase):
 
     def cluster(self, slot, groups, link="https://t.me/kenh/12"):
         self.account(slot)
-        return self.b.forward_add(slot, link, "", self.b.forward_links("\n".join(groups)))
+        return self.b.forward_add(slot, link, self.b.forward_links("\n".join(groups)))
 
     def run_all(self, seconds=10):
         async def go():

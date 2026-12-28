@@ -86,7 +86,7 @@ SPAMBOT_CLEAN = ("good news", "no limits", "free as a bird", "no restrictions")
 # about an hour.
 FORWARD_GAP = (150, 180)
 FORWARD_LINKS = 200      # groups accepted in one list
-FORWARD_TEXT = 1024      # optional caption sent with the link
+FORWARD_BLANK = "\u2060" # one invisible word joiner: carries the hidden post link
 FORWARD_TIMEOUT = 60     # seconds per Telegram call
 FORWARD_RETRY = 1        # one retry when the network drops a single send
 FORWARD_RETRY_WAIT = 30  # seconds to wait before that one retry
@@ -745,6 +745,7 @@ import secrets
 import tempfile
 from pathlib import Path
 from telethon import TelegramClient, errors, functions
+from telethon.tl.types import MessageEntityTextUrl
 import qrcode
 
 class Problem(Exception):
@@ -1646,6 +1647,27 @@ def _post_error(exc):
     return f"{type(exc).__name__}: {_probe_text(exc)}"[:120]
 
 
+def _forward_utf16(chunk):
+    """Length of text as Telegram counts it: UTF-16 code units."""
+    return len(chunk.encode("utf-16-le")) // 2
+
+
+def _forward_body(link):
+    """The message body for one send: the post card alone, no visible text.
+
+    The post link used to be appended as raw text, so every group saw
+    "https://t.me/kenh/123" above the preview. The body is now a single
+    invisible word joiner carrying the link as a hidden text link: Telegram
+    still builds the same preview card, and the group reads nothing around it.
+
+    Returns (message, entities); entities is empty when there is no link.
+    """
+    body = FORWARD_BLANK
+    if not link:
+        return body, []
+    return body, [MessageEntityTextUrl(offset=0, length=_forward_utf16(body), url=link)]
+
+
 def _probe_text(exc):
     """Short, stable English text saved beside a health verdict."""
     return (str(exc).strip() or type(exc).__name__)[:150]
@@ -1768,8 +1790,16 @@ class Backend:
             # One row per cluster: an account, its post, its counter and its phase.
             self.db.execute("CREATE TABLE IF NOT EXISTS forward_clusters("
                             " id INTEGER PRIMARY KEY, slot INTEGER NOT NULL, link TEXT NOT NULL,"
-                            " text TEXT NOT NULL DEFAULT '', round INTEGER NOT NULL,"
+                            " round INTEGER NOT NULL,"
                             " phase TEXT NOT NULL DEFAULT 'ready', reason TEXT NOT NULL DEFAULT '')")
+            # The optional note is gone: a cluster always sends the post alone.
+            # Old clusters were all test data, so the whole shelf is rebuilt
+            # instead of migrating the removed column.
+            if any(row[1] == "text" for row in
+                   self.db.execute("PRAGMA table_info(forward_clusters)")):
+                self.db.execute("DELETE FROM forward_group")
+                self.db.execute("DELETE FROM forward_clusters")
+                self.db.execute("ALTER TABLE forward_clusters DROP COLUMN text")
         # Only accounts that actually own a config file can contribute one. Asking
         # every stored slot meant one disk open per account at launch (about four
         # seconds on a full 50,000-account shelf) to learn that almost all of them
@@ -1820,29 +1850,29 @@ class Backend:
     # countdown, so removing or stopping one cannot touch another.
 
     def forward_clusters(self):
-        rows = self.db.execute("SELECT id,slot,link,text,round,phase,reason FROM forward_clusters"
+        rows = self.db.execute("SELECT id,slot,link,round,phase,reason FROM forward_clusters"
                                " ORDER BY id").fetchall()
         return [row[0] for row in rows]
 
     def forward_cluster(self, cid):
-        row = self.db.execute("SELECT id,slot,link,text,round,phase,reason FROM forward_clusters"
+        row = self.db.execute("SELECT id,slot,link,round,phase,reason FROM forward_clusters"
                               " WHERE id=?", (cid,)).fetchone()
         if not row:
             raise Problem("Cụm chuyển tiếp không còn tồn tại.")
         state = self.forward_runs.get(cid) or {}
-        rows = self.forward_rows(row[4])
-        return {"id": row[0], "slot": row[1], "link": row[2], "text": row[3],
-                "round": row[4], "phase": state.get("phase") or row[5] or
+        rows = self.forward_rows(row[3])
+        return {"id": row[0], "slot": row[1], "link": row[2],
+                "round": row[3], "phase": state.get("phase") or row[4] or
                 ("ready" if row[2] else "idle"),
                 "running": bool(state.get("running")),
-                "reason": state.get("reason") or row[6] or "",
+                "reason": state.get("reason") or row[5] or "",
                 "next_in": state.get("next_in", 0),
                 "done": sum(1 for r in rows if r["state"] == "sent"),
                 "pending": sum(1 for r in rows if r["state"] == "pending"),
                 "skipped": sum(1 for r in rows if r["state"] == "skipped"),
                 "total": len(rows), "items": rows}
 
-    def forward_add(self, slot, link, text, items):
+    def forward_add(self, slot, link, items):
         """Add a cluster for this account. One cluster per account, at most."""
         if not items:
             raise Problem("Không có nhóm hợp lệ để gửi.")
@@ -1853,8 +1883,8 @@ class Backend:
         round_no = int(self.db.execute("SELECT COALESCE(MAX(round),0) FROM forward_group")
                        .fetchone()[0]) + 1
         with self.db:
-            self.db.execute("INSERT INTO forward_clusters(slot,link,text,round,phase,reason)"
-                            " VALUES(?,?,?,?,'ready','')", (int(slot), link, text, round_no))
+            self.db.execute("INSERT INTO forward_clusters(slot,link,round,phase,reason)"
+                            " VALUES(?,?,?,'ready','')", (int(slot), link, round_no))
             cid = int(self.db.execute("SELECT last_insert_rowid()").fetchone()[0])
             self.db.executemany(
                 "INSERT OR REPLACE INTO forward_group(round,key,link,title,state,note,at)"
@@ -1884,7 +1914,7 @@ class Backend:
         with self.db:
             self.db.execute("DELETE FROM forward_group")
             self.db.execute("DELETE FROM settings WHERE key IN"
-                            " ('forward_slot','forward_link','forward_text','forward_round')")
+                            " ('forward_slot','forward_link','forward_round')")
 
     def forward_rows(self, round_no):
         return [{"key": key, "link": link, "title": title,
@@ -2902,31 +2932,28 @@ class Backend:
         link = _post_link(data.get("link"))
         if not link:
             raise Problem("Link bài viết phải có dạng https://t.me/kenh/123.")
-        text = data.get("text") or ""
-        if not isinstance(text, str) or len(text) > FORWARD_TEXT:
-            raise Problem(f"Lời nhắn tối đa {FORWARD_TEXT} ký tự.")
         items = self.forward_links(data.get("groups"))
         valid = [i for i in items if i["key"]]
         if len(valid) > FORWARD_LINKS:
             raise Problem(f"Mỗi lượt tối đa {FORWARD_LINKS} nhóm.")
         token = slots[0] if cid is not None or len(slots) == 1 else None
-        return slots, token, link, text.strip(), items, valid
+        return slots, token, link, items, valid
 
     def forward_check(self, data):
         """Validate the form and add it as one cluster per ticked account."""
         cid = data.get("id")
         if cid is not None and (type(cid) is not int or cid not in self.forward_clusters()):
             raise Problem("Cụm chuyển tiếp không còn tồn tại.")
-        slots, slot, link, text, items, valid = self.forward_form(data, cid)
+        slots, slot, link, items, valid = self.forward_form(data, cid)
         if not valid:
             raise Problem("Không có nhóm hợp lệ để gửi.")
         made = []
         if cid is None:
             for one in slots:
-                made.append(self.forward_add(one, link, text, valid))
+                made.append(self.forward_add(one, link, valid))
             cid = made[0]
         else:
-            self.forward_replace(cid, slot, link, text, valid)
+            self.forward_replace(cid, slot, link, valid)
             made = [cid]
         bad = len(items) - len(valid)
         self.notice_tab="forward"
@@ -2937,9 +2964,9 @@ class Backend:
             self.notice += f" Đã tạo {len(made)} cụm."
         return {"items": items, "valid": len(valid), "invalid": bad, "id": cid,
                 "ids": made, "created": len(made), "slots": slots,
-                "link": link, "text": text, "status": self.forward_status()}
+                "link": link, "status": self.forward_status()}
 
-    def forward_replace(self, cid, slot, link, text, items):
+    def forward_replace(self, cid, slot, link, items):
         """Point an existing cluster at a new list, starting a fresh round."""
         if not items:
             raise Problem("Không có nhóm hợp lệ để gửi.")
@@ -2950,9 +2977,9 @@ class Backend:
                                   (cid,)).fetchone()
             if old:
                 self.db.execute("DELETE FROM forward_group WHERE round=?", (old[0],))
-            self.db.execute("UPDATE forward_clusters SET slot=?, link=?, text=?, round=?,"
+            self.db.execute("UPDATE forward_clusters SET slot=?, link=?, round=?,"
                             " phase='ready', reason='' WHERE id=?",
-                            (int(slot), link, text, round_no, cid))
+                            (int(slot), link, round_no, cid))
             self.db.executemany(
                 "INSERT OR REPLACE INTO forward_group(round,key,link,title,state,note,at)"
                 " VALUES(?,?,?,?,?,?,?)",
@@ -2972,10 +2999,10 @@ class Backend:
         ids = self.forward_clusters()
         clusters = [self.forward_cluster(cid) for cid in ids]
         head = clusters[0] if clusters else {
-            "id": 0, "slot": 0, "link": "", "text": "", "round": 0, "phase": "idle",
+            "id": 0, "slot": 0, "link": "", "round": 0, "phase": "idle",
             "running": False, "reason": "", "next_in": 0, "done": 0, "pending": 0,
             "skipped": 0, "total": 0, "items": []}
-        view = {key: head[key] for key in ("phase", "running", "slot", "link", "text",
+        view = {key: head[key] for key in ("phase", "running", "slot", "link",
                                            "round", "done", "pending", "total",
                                            "next_in", "reason", "items")}
         view["saved"] = saved
@@ -2988,10 +3015,10 @@ class Backend:
         """The first cluster in the old single-cluster shape, for one queue."""
         ids = self.forward_clusters()
         if not ids:
-            return {"slot": 0, "link": "", "text": "", "round": 0}
-        row = self.db.execute("SELECT slot,link,text,round FROM forward_clusters"
+            return {"slot": 0, "link": "", "round": 0}
+        row = self.db.execute("SELECT slot,link,round FROM forward_clusters"
                               " WHERE id=?", (ids[0],)).fetchone()
-        return {"slot": row[0], "link": row[1], "text": row[2], "round": row[3]}
+        return {"slot": row[0], "link": row[1], "round": row[2]}
 
     def forward_saved(self):
         """Accounts the panel may offer: a usable session file plus API credentials."""
@@ -3097,7 +3124,7 @@ class Backend:
             else:
                 # Same list, from the top: every group is pending again.
                 self.forward_replace(cid, *self.db.execute(
-                    "SELECT slot,link,text FROM forward_clusters WHERE id=?", (cid,)
+                    "SELECT slot,link FROM forward_clusters WHERE id=?", (cid,)
                 ).fetchone(), [{"key": r["key"], "link": r["link"]}
                                for r in self.forward_rows(row[1])])
         elif op == "continue":
@@ -3130,8 +3157,8 @@ class Backend:
         the panel never sends them, so a real run always waits 150-180s between
         groups and 30s before a network retry.
         """
-        slot, link, text, round_no = self.db.execute(
-            "SELECT slot,link,text,round FROM forward_clusters WHERE id=?", (cid,)).fetchone()
+        slot, link, round_no = self.db.execute(
+            "SELECT slot,link,round FROM forward_clusters WHERE id=?", (cid,)).fetchone()
         if not link:
             raise Problem("Hãy chọn bài viết và tài khoản gửi.")
         path = self.folder / f"slot-{slot}.session"
@@ -3207,10 +3234,10 @@ class Backend:
     async def _forward_run(self, cid):
         """Run passes over one cluster's list until stopped."""
         state = self.forward_runs[cid]
-        slot, link, text, round_no = self.db.execute(
-            "SELECT slot,link,text,round FROM forward_clusters WHERE id=?", (cid,)).fetchone()
+        slot, link, round_no = self.db.execute(
+            "SELECT slot,link,round FROM forward_clusters WHERE id=?", (cid,)).fetchone()
         state["round"] = round_no
-        unit = link if not text else f"{text}\n{link}"
+        unit = _forward_body(link)
         scratch = Path(tempfile.mkdtemp(prefix="dexter-forward-"))
         copy = scratch / "forward.session"
         client = None
@@ -3301,8 +3328,10 @@ class Backend:
                 await self._forward_connect(client)
                 entity = await asyncio.wait_for(
                     self._forward_chat(client, state["slot"], row["key"]), FORWARD_TIMEOUT)
+                body, entities = unit
                 await asyncio.wait_for(
-                    client.send_message(entity, unit, link_preview=True), FORWARD_TIMEOUT)
+                    client.send_message(entity, body, formatting_entities=entities or None,
+                                        link_preview=True), FORWARD_TIMEOUT)
             except errors.FloodWaitError as exc:
                 state["next_in"] = int(exc.seconds)
                 self._forward_halt(state, f"Telegram yêu cầu đợi {int(exc.seconds)} giây.")

@@ -82,7 +82,7 @@ class Rounds(unittest.TestCase):
         groups = ["https://t.me/asd123121233", "https://t.me/q4e65q",
                   "https://t.me/dada54654654156", "https://t.me/gfhfgh123132132"]
         self.account(1)
-        cid = self.b.forward_add(1, "https://t.me/kenh/12", "",
+        cid = self.b.forward_add(1, "https://t.me/kenh/12",
                                  self.b.forward_links("\n".join(groups)))
         # Count the real cycles instead of cutting them short: the loop must
         # rebuild the same four groups ten times and then be stopped.

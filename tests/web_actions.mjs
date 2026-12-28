@@ -382,7 +382,7 @@ await until(()=>$("bulkProgress").textContent.includes("xong"));
 // The picker list costs a walk over the whole shelf, so the page asks for it
 // only on the forward tab; say which tab this is, the way the panel does.
 listener({source:parent,origin:"https://dexter-auto.finnhr.workers.dev",data:{kind:"dexter-view",view:"forward"}});
-for(const id of ["forwardSlot","forwardPost","forwardText","forwardList","forwardCheck","forwardStart","forwardStop","forwardRestart","forwardClear","forwardRowsList","forwardReason","forwardInvalidBox","forwardClusterList","forwardEmpty","forwardNew","forwardDialog","forwardViewDialog","forwardViewList"])assert(id in ids,"missing "+id);
+for(const id of ["forwardSlot","forwardPost","forwardList","forwardCheck","forwardStart","forwardStop","forwardRestart","forwardClear","forwardRowsList","forwardReason","forwardInvalidBox","forwardClusterList","forwardEmpty","forwardNew","forwardDialog","forwardViewDialog","forwardViewList"])assert(id in ids,"missing "+id);
 assert(/id="forwardList"[^>]*rows="8"/.test(markup),"group list box");
 await until(()=>$("forwardSlot").children.length===1);
 assert($("forwardSlot").children[0].textContent.includes("#1"),"picker names the account");
@@ -404,11 +404,8 @@ await until(()=>$("forwardGroupNote").textContent.includes("ban-hang-moi"));
 assert($("forwardGroupNote").textContent.includes("1 tài khoản rảnh"),$("forwardGroupNote").textContent);
 assert.equal($("forwardSlot").children[0].selected,true,"group pick ticks the free account");
 $("forwardPost").value="t.me/kenh/12";$("forwardPost").oninput();
-$("forwardPost").value="t.me/kenh/12";$("forwardPost").oninput();
-$("forwardText").value="bài mới";$("forwardText").oninput();
 $("forwardList").value="@GiaDinh\nhttps://t.me/ChoTot\nrac\n@GiaDinh";$("forwardList").oninput();
 assert.equal($("forwardLineCount").textContent,"4 dòng");
-assert.equal($("forwardTextCount").textContent,"7 / 1024");
 await $("forwardCheck").onclick();
 await until(()=>$("forwardProgress").textContent==="0/2");
 assert($("forwardCheckNote").textContent.includes("2 nhóm hợp lệ"),$("forwardCheckNote").textContent);

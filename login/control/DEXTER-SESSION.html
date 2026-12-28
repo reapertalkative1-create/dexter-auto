@@ -579,8 +579,6 @@ html[data-standalone] .top{max-width:1090px;margin:auto;padding:2px 26px}
 <div class="fw-block">
 <h3><span>2</span> Bài viết</h3>
 <label class="fw-field" for="forwardPost">Link bài viết<input id="forwardPost" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://t.me/kenh/123"></label>
-<label class="fw-field" for="forwardText">Lời nhắn kèm theo (không bắt buộc)<textarea id="forwardText" rows="2" maxlength="1024" placeholder="Ví dụ: Xem bài mới của kênh"></textarea></label>
-<p class="sub fw-count" id="forwardTextCount">0 / 1024</p>
 </div>
 </div>
 <div class="fw-block">
@@ -1907,8 +1905,7 @@ function forwardPicked(){
 }
 function forwardForm(){
  return {slots:forwardPicked(),slot:forwardPicked()[0]||0,
-  link:$("forwardPost").value.trim(),
-  text:$("forwardText").value.trim(),groups:$("forwardList").value};
+  link:$("forwardPost").value.trim(),groups:$("forwardList").value};
 }
 function forwardCluster(cid){
  const list=(data?.forward?.clusters)||[];
@@ -1923,14 +1920,14 @@ function forwardChanged(f){
  if(!f)return !!forwardState.dirty;
  const form=forwardForm();
  const sameSlot=form.slots.length===1&&form.slots[0]===(f.slot||0);
- return forwardState.dirty||!sameSlot||form.link!==(f.link||"")||form.text!==(f.text||"");
+ return forwardState.dirty||!sameSlot||form.link!==(f.link||"");
 }
 function forwardResetGroupPick(){
  if($("forwardGroup"))$("forwardGroup").value="";
  if($("forwardGroupNote"))$("forwardGroupNote").textContent="";
 }
 function forwardClearForm(){
- $("forwardPost").value="";$("forwardText").value="";$("forwardList").value="";
+ $("forwardPost").value="";$("forwardList").value="";
  forwardResetGroupPick();
  for(const o of $("forwardSlot").children||[])o.selected=false;
  forwardState.dirty=true;forwardState.invalid=[];forwardState.checkNote=null;
@@ -1940,7 +1937,6 @@ function forwardLoadForm(f){
  if(!f)return;
  for(const o of $("forwardSlot").children||[])o.selected=Number(o.value)===Number(f.slot||0);
  $("forwardPost").value=f.link||"";
- $("forwardText").value=f.text||"";
  $("forwardList").value=(f.items||[]).filter(r=>r.state==="pending")
   .map(r=>r.link||r.key).join("\n");
  forwardState.editing=f.id||0;forwardState.dirty=false;forwardState.invalid=[];
@@ -2029,7 +2025,7 @@ function drawForwardClusters(clusters){
  }
 }
 function openForwardForm(f){
- if(f)forwardLoadForm(f);else forwardLoadForm({slot:0,link:"",text:"",items:[]});
+ if(f)forwardLoadForm(f);else forwardLoadForm({slot:0,link:"",items:[]});
  forwardState.editing=f?f.id:0;
  $("forwardDialogTitle").textContent=f?("Sửa cụm #"+f.id):"Thêm cụm";
  const dlg=$("forwardDialog");
@@ -2130,9 +2126,7 @@ function drawForward(){
    :(free+" / "+saved.length+" tài khoản đang rảnh · đã chọn "+picked.length+
      (picked.length>1?" — mỗi tài khoản sẽ thành một cụm riêng.":"."));
  $("forwardPost").disabled=running;
- $("forwardText").disabled=running;
  $("forwardList").disabled=running;
- $("forwardTextCount").textContent=$("forwardText").value.length+" / 1024";
  const lines=forwardLineCount();
  $("forwardLineCount").textContent=lines+" dòng";
  const bad=forwardState.invalid||[];
@@ -2256,7 +2250,7 @@ $("forwardGroup").onchange=()=>{
  const gid=Number($("forwardGroup").value)||0;
  if(gid)forwardGroupPick(gid);else $("forwardGroupNote").textContent="";
 };
-for(const id of ["forwardPost","forwardText","forwardList"])$(id).oninput=()=>{
+for(const id of ["forwardPost","forwardList"])$(id).oninput=()=>{
  forwardState.dirty=true;forwardState.error="";forwardState.checkNote=null;drawForward();
 };
 $("forwardCheck").onclick=async()=>{
@@ -2271,7 +2265,6 @@ $("forwardCheck").onclick=async()=>{
  forwardState.checkNote=res.valid+" nhóm hợp lệ"+(res.invalid?", "+res.invalid+" dòng bỏ qua.":".")+
   (made>1?" Đã tạo "+made+" cụm.":(res.id?" Đã lưu vào cụm #"+res.id+".":""));
  $("forwardPost").value=res.link||form.link;
- $("forwardText").value=res.text||"";
  forwardState.touched=true;
  forwardState.error="";
  drawForward();

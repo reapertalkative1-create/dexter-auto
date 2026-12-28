@@ -155,7 +155,7 @@ class Group(unittest.TestCase):
     def test_the_forward_picker_can_be_asked_for_one_group(self):
         gid = self.reg.group_create("ban-hang")
         self.reg.group_assign(gid, [1, 2])
-        self.b.forward_add(1, "https://t.me/kenh/12", "", self.b.forward_links("https://t.me/nhom1"))
+        self.b.forward_add(1, "https://t.me/kenh/12", self.b.forward_links("https://t.me/nhom1"))
         view = self.b.snapshot(view="forward")
         saved = {a["slot"]: a for a in view["forward"]["saved"]}
         # Every account shares the one API ID/Hash from app.cfg, so all three
@@ -194,9 +194,9 @@ class Group(unittest.TestCase):
     def test_the_forward_form_still_refuses_two_clusters_for_one_account(self):
         gid = self.reg.group_create("ban-hang")
         self.reg.group_assign(gid, [1, 2])
-        self.b.forward_add(1, "https://t.me/kenh/12", "", self.b.forward_links("https://t.me/nhom1"))
+        self.b.forward_add(1, "https://t.me/kenh/12", self.b.forward_links("https://t.me/nhom1"))
         with self.assertRaises(backend_mod.Problem):
-            self.b.forward_add(1, "https://t.me/kenh/12", "", self.b.forward_links("https://t.me/nhom2"))
+            self.b.forward_add(1, "https://t.me/kenh/12", self.b.forward_links("https://t.me/nhom2"))
 
 
 class GroupOps(unittest.TestCase):

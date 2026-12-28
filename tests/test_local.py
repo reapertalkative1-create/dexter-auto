@@ -89,6 +89,8 @@ class ForwardFake(Fake):
     from the factory; each test sets them right before starting a run.
     """
     sends=[]       # entities that received a message
+    texts=[]       # the message body each successful send carried
+    entities=[]    # formatting entities each successful send carried
     attempts=[]    # every send_message call, failed ones included
     fail={}        # entity -> list of exceptions for the next attempts (None = success)
     invites={}     # invite hash -> chat returned by the preview, or an exception
@@ -99,7 +101,8 @@ class ForwardFake(Fake):
     backend=None
     @classmethod
     def reset(cls,backend):
-        cls.sends=[]; cls.attempts=[]; cls.fail={}; cls.invites={}; cls.dialogs=[]
+        cls.sends=[]; cls.attempts=[]; cls.texts=[]; cls.entities=[]
+        cls.fail={}; cls.invites={}; cls.dialogs=[]
         cls.joins=[]; cls.can_join=True
         cls.stop_after=0; cls.backend=backend
         Fake.opened_opts=[]
@@ -126,6 +129,8 @@ class ForwardFake(Fake):
                 exc=queue.pop(0)
                 if exc is not None:raise exc
             ForwardFake.sends.append(entity)
+            ForwardFake.texts.append(message)
+            ForwardFake.entities.append(kw.get("formatting_entities"))
             return SimpleNamespace(id=len(ForwardFake.sends))
         finally:
             ForwardFake._strike()
