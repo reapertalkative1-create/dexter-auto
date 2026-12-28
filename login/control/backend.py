@@ -1576,6 +1576,18 @@ def _group_arg(data):
     return gid if type(gid) is int and gid > 0 else 0
 
 
+def _forward_span(seconds):
+    """Vietnamese length for a FloodWait notice: "8 giờ 33 phút", "11 phút 54 giây"."""
+    total = max(0, int(seconds))
+    hours, rest = divmod(total, 3600)
+    minutes, secs = divmod(rest, 60)
+    if hours:
+        return f"{hours} giờ {minutes} phút" if minutes else f"{hours} giờ"
+    if minutes:
+        return f"{minutes} phút {secs} giây" if secs else f"{minutes} phút"
+    return f"{secs} giây"
+
+
 def _group_key(text):
     """Identity of one group: "username:x", "id:n" or "invite:hash"."""
     kind, value = _resolve_link(text)
@@ -1856,6 +1868,7 @@ class Backend:
                 "round": row[3], "phase": state.get("phase") or row[4] or
                 ("ready" if row[2] else "idle"),
                 "running": bool(state.get("running")),
+                "hold": state.get("hold", ""),
                 "reason": state.get("reason") or row[5] or "",
                 "next_in": state.get("next_in", 0),
                 "done": sum(1 for r in rows if r["state"] == "sent"),
@@ -2991,9 +3004,9 @@ class Backend:
         clusters = [self.forward_cluster(cid) for cid in ids]
         head = clusters[0] if clusters else {
             "id": 0, "slot": 0, "link": "", "round": 0, "phase": "idle",
-            "running": False, "reason": "", "next_in": 0, "done": 0, "pending": 0,
-            "skipped": 0, "total": 0, "items": []}
-        view = {key: head[key] for key in ("phase", "running", "slot", "link",
+            "running": False, "hold": "", "reason": "", "next_in": 0, "done": 0,
+            "pending": 0, "skipped": 0, "total": 0, "items": []}
+        view = {key: head[key] for key in ("phase", "running", "hold", "slot", "link",
                                            "round", "done", "pending", "total",
                                            "next_in", "reason", "items")}
         view["saved"] = saved
@@ -3151,7 +3164,7 @@ class Backend:
         if not self.credentials(slot):
             raise Problem("Tài khoản này chưa có API ID/Hash.")
         state = {"id": cid, "phase": "running", "round": round_no, "running": True,
-                 "next_in": 0, "reason": "", "sent": 0, "failed": 0,
+                 "next_in": 0, "hold": "", "reason": "", "sent": 0, "failed": 0,
                  "slot": slot, "gap": tuple(gap) if gap else FORWARD_GAP,
                  "retry_wait": retry_wait}
         self.forward_runs[cid] = state
@@ -3182,6 +3195,7 @@ class Backend:
             state["running"] = False
             state["phase"] = "paused"
             state["next_in"] = 0
+            state["hold"] = ""
             state["reason"] = ""
         if cid is not None and cid in self.forward_clusters():
             self.forward_set(cid, "paused", "")
@@ -3233,22 +3247,43 @@ class Backend:
             if proxy:
                 options["proxy"] = proxy
             client = self.factory(str(copy), *self.credentials(slot), **options)
-            await asyncio.wait_for(client.connect(), FORWARD_TIMEOUT * 2)
-            if not await asyncio.wait_for(client.is_user_authorized(), FORWARD_TIMEOUT):
+            authorized = False
+            while state["running"]:
+                try:
+                    await asyncio.wait_for(client.connect(), FORWARD_TIMEOUT * 2)
+                    authorized = await asyncio.wait_for(
+                        client.is_user_authorized(), FORWARD_TIMEOUT)
+                    break
+                except errors.FloodWaitError as exc:
+                    # Even the first authorization check can hit an account-wide
+                    # wait; hold and retry it instead of halting the cluster.
+                    await self._forward_hold(state, exc)
+            if not state["running"]:
+                return
+            if not authorized:
                 self.registry.state(slot, "reauth")
                 self._forward_halt(state, "Phiên đã bị thu hồi. Đăng nhập lại tài khoản này.")
                 return
-            try:
-                source = await self._forward_source(client, link)
-            except ForwardSkip as exc:
-                # The link itself is wrong (not a post, channel gone). Every
-                # group of this cluster gets the same Vietnamese reason, and
-                # the run ends with the reason on screen instead of retrying
-                # the same broken link forever.
-                for row in self.forward_rows(round_no):
-                    if row["state"] == "pending":
-                        self._forward_skip(state, round_no, row, str(exc))
-                self._forward_halt(state, str(exc))
+            while state["running"]:
+                try:
+                    source = await self._forward_source(client, link)
+                    break
+                except ForwardSkip as exc:
+                    # The link itself is wrong (not a post, channel gone). Every
+                    # group of this cluster gets the same Vietnamese reason, and
+                    # the run ends with the reason on screen instead of retrying
+                    # the same broken link forever.
+                    for row in self.forward_rows(round_no):
+                        if row["state"] == "pending":
+                            self._forward_skip(state, round_no, row, str(exc))
+                    self._forward_halt(state, str(exc))
+                    return
+                except errors.FloodWaitError as exc:
+                    # Resolving the source is also the account's request: hold
+                    # the whole cluster and retry the same link, never mark the
+                    # groups skipped because Telegram asked the account to wait.
+                    await self._forward_hold(state, exc)
+            if not state["running"]:
                 return
             while state["running"]:
                 round_no = state["round"]
@@ -3334,6 +3369,10 @@ class Backend:
         name, post_id = parts
         try:
             source = await asyncio.wait_for(client.get_entity(name), FORWARD_TIMEOUT)
+        except errors.FloodWaitError:
+            # An account-wide wait is not a broken source link; the run holds
+            # and retries the resolution instead of skipping every group.
+            raise
         except Exception as exc:
             raise ForwardSkip("Không mở được kênh nguồn của bài viết: " + _post_error(exc))
         return source, post_id
@@ -3344,7 +3383,8 @@ class Backend:
         Returns "sent", "skipped" (that group is lost, the run goes on) or
         "halt" (the whole run stops and keeps the rest of the queue).
         """
-        for attempt in range(FORWARD_RETRY + 1):
+        attempt = 0
+        while True:
             if not state["running"]:
                 return "halt"
             try:
@@ -3359,13 +3399,13 @@ class Backend:
                 await asyncio.wait_for(
                     client.forward_messages(entity, source[1], source[0]), FORWARD_TIMEOUT)
             except errors.FloodWaitError as exc:
-                # A wait belongs to Telegram's answer for this send: skip the
-                # group for this round and move on to the next one instead of
-                # stopping the whole cluster. The next round rebuilds the list,
-                # so the group comes back as pending on its own.
-                return self._forward_skip(
-                    state, round_no, row,
-                    f"Telegram yêu cầu đợi {int(exc.seconds)} giây. Tạm bỏ qua nhóm này.")
+                # FloodWaitError limits the whole account, not just this group:
+                # trying the next group at once only collects more waits. Hold
+                # the cluster, keep the row pending and retry the same group
+                # after the wait expires.
+                if not await self._forward_hold(state, exc):
+                    return "halt"
+                continue
             except errors.UserBannedInChannelError:
                 self.registry.health(state["slot"], "blocked", "Bị chặn gửi tin trong nhóm.")
                 self._forward_halt(state, "Tài khoản bị chặn gửi tin trong nhóm.")
@@ -3381,6 +3421,7 @@ class Backend:
                 if attempt < FORWARD_RETRY and _forward_transient(exc):
                     # A dropped connection is not the group's fault: give the
                     # same send one more chance after a short pause.
+                    attempt += 1
                     wait = state.get("retry_wait")
                     wait = FORWARD_RETRY_WAIT if wait is None else wait
                     state["next_in"] = wait
@@ -3402,7 +3443,6 @@ class Backend:
             self.forward_mark(round_no, row["key"], "sent", "")
             state["sent"] += 1
             return "sent"
-        return "skipped"
 
     def _forward_retry(self, state, round_no, row):
         """Keep a group whose send lost the network for the next round.
@@ -3510,9 +3550,33 @@ class Backend:
     def _forward_halt(self, state, reason):
         state["running"] = False
         state["phase"] = "paused"
+        state["hold"] = ""
         state["reason"] = reason
         self.notice_tab="forward"
         self.notice = reason
+
+    async def _forward_hold(self, state, exc):
+        """Wait out an account-wide FloodWait without dropping or skipping a group.
+
+        FloodWaitError limits the whole account, so trying the next group while
+        it is active only collects more waits and can rebuild rounds in a loop.
+        The current row stays pending, the cluster shows the notice and a
+        countdown, and it retries the same group when the wait expires. Dừng
+        still cancels the task at once.
+        """
+        seconds = max(1, int(getattr(exc, "seconds", 0) or 0))
+        state["hold"] = "flood"
+        state["reason"] = (f"Telegram yêu cầu đợi {_forward_span(seconds)}. "
+                           "Cụm tự chạy tiếp khi hết đợi.")
+        self.notice_tab = "forward"
+        self.notice = state["reason"]
+        try:
+            await self._forward_wait(state, seconds)
+        finally:
+            state["hold"] = ""
+            state["reason"] = ""
+            state["next_in"] = 0
+        return bool(state["running"])
 
     def forward_cycle(self, cid):
         """A finished list is replaced by a fresh round of the same groups.

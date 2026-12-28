@@ -1902,6 +1902,17 @@ function forwardSlotLabel(a){
 function forwardLineCount(){
  return $("forwardList").value.replace(/,/g,"\n").split(/\r?\n/).filter(l=>l.trim()).length;
 }
+// Countdowns stay short under an hour and show hours once a Telegram wait is long.
+function forwardClock(seconds){
+ const left=Math.max(0,Math.floor(Number(seconds)||0));
+ const h=Math.floor(left/3600),m=Math.floor((left%3600)/60),s=left%60;
+ return h?h+":"+String(m).padStart(2,"0")+":"+String(s).padStart(2,"0")
+  :m+":"+String(s).padStart(2,"0");
+}
+function forwardChipLabel(c){
+ return c.hold?"chờ Telegram":c.running?"đang gửi":c.phase==="paused"?"tạm dừng":
+  (c.pending||0)===0&&(c.total||0)>0?"xong vòng":"sẵn sàng";
+}
 // The picker is a multi-select: one tick creates one cluster. While editing an
 // existing cluster only its own account is choosable.
 function forwardPicked(){
@@ -1950,7 +1961,7 @@ function forwardLoadForm(f){
 }
 function drawForwardClusters(clusters){
  const cid=forwardState.editing;
- const sig=JSON.stringify(clusters.map(c=>[c.id,c.slot,c.link,c.round,c.phase,c.done,c.pending,c.skipped,c.next_in,c.running,c.reason]));
+ const sig=JSON.stringify(clusters.map(c=>[c.id,c.slot,c.link,c.round,c.phase,c.done,c.pending,c.skipped,c.next_in,c.running,c.hold,c.reason]));
  if(sig===forwardState.listSig)return;
  forwardState.listSig=sig;
  const ul=$("forwardClusterList");ul.replaceChildren();
@@ -1971,9 +1982,9 @@ function drawForwardClusters(clusters){
   li.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();open()}};
   const top=add("div","","fw-card-top");
   top.append(add("b","Cụm #"+c.id+" · #"+c.slot));
-  const chip=add("span",c.running?"đang gửi":c.phase==="paused"?"tạm dừng":
-   (c.pending||0)===0&&(c.total||0)>0?"xong vòng":"sẵn sàng",
-   "cluster-chip"+(c.running?" run":"")+(!c.running&&(c.pending||0)===0&&(c.total||0)>0?" wait":""));
+  const chip=add("span",forwardChipLabel(c),
+   "cluster-chip"+(c.running&&!c.hold?" run":"")+
+   ((c.hold||(!c.running&&(c.pending||0)===0&&(c.total||0)>0))?" wait":""));
   top.append(chip);
   li.append(top);
   const body=add("div","","fw-card-body");
@@ -1983,7 +1994,7 @@ function drawForwardClusters(clusters){
   if(c.skipped)meta+=" · "+c.skipped+" bỏ qua";
   if(c.running&&c.next_in>0){
    const left=Number(c.next_in);
-   meta+=" · kế tiếp "+Math.floor(left/60)+":"+String(left%60).padStart(2,"0");
+   meta+=c.hold?" · chờ Telegram "+forwardClock(left):" · kế tiếp "+forwardClock(left);
   }
   const small=add("small",meta);
   if(c.reason)small.classList.add("fail");
@@ -2044,10 +2055,10 @@ function openForwardView(cid){
  if(!c)return;
  forwardState.view=cid;
  $("forwardViewTitle").textContent="Cụm #"+c.id+" · #"+c.slot;
- $("forwardViewChip").textContent=c.running?"đang gửi":c.phase==="paused"?"tạm dừng":
-  (c.pending||0)===0&&(c.total||0)>0?"xong vòng":"sẵn sàng";
+ $("forwardViewChip").textContent=forwardChipLabel(c);
  let meta=(c.done||0)+"/"+(c.total||0)+" nhóm";
  if(c.skipped)meta+=" · "+c.skipped+" bỏ qua";
+ if(c.running&&c.hold&&c.next_in>0)meta+=" · chờ Telegram "+forwardClock(c.next_in);
  if(c.link)meta+=" · "+c.link;
  $("forwardViewMeta").textContent=meta;
  $("forwardViewReason").textContent=c.reason||"";
@@ -2159,16 +2170,22 @@ function drawForward(){
  $("forwardClear").textContent=f?"Bỏ chọn cụm":"Xoá danh sách";
  $("forwardCheck").disabled=running||busy||!saved.length;
  let chip=clusters.length?clusters.length+" cụm":"Chưa có cụm";
- if(running)chip="Đang gửi";
+ const holding=!!(f&&f.hold);
+ if(running)chip=holding?"Chờ Telegram":"Đang gửi";
  $("forwardChip").textContent=chip;
  $("forwardProgress").textContent=f?(done+"/"+total+(skipped?" · "+skipped+" bỏ qua":"")):"0/0";
  let statusText;
- if(running){
+ if(running&&holding){
+  statusText="Cụm #"+f.id+" đang đợi Telegram "+
+   (f.next_in>0?forwardClock(f.next_in):"…")+": đã gửi "+done+"/"+total;
+  if(skipped)statusText+=" · "+skipped+" bỏ qua";
+  statusText+=" · sẽ tự chạy tiếp khi hết đợi.";
+ }else if(running){
   statusText="Cụm #"+f.id+" đang gửi "+done+"/"+total;
   if(skipped)statusText+=" · "+skipped+" bỏ qua";
   if(f.next_in>0){
    const left=Number(f.next_in);
-   statusText+=" · nhóm kế tiếp sau "+Math.floor(left/60)+":"+String(left%60).padStart(2,"0");
+   statusText+=" · nhóm kế tiếp sau "+forwardClock(left);
   }else statusText+=" · đang chuẩn bị nhóm kế tiếp…";
  }else if(!f)statusText=clusters.length
   ?("Đang có "+clusters.length+" cụm. Chọn một cụm ở danh sách bên trên hoặc điền form để thêm cụm mới.")

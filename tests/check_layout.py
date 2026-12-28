@@ -153,6 +153,18 @@ try {
  assert.ok(editScroll.scrollable && editScroll.scrolled,
   "edit form group list cannot scroll: " + JSON.stringify(editScroll));
  await form.locator("#forwardDialogClose").click();
+ // A cluster parked by a Telegram FloodWait keeps its counters and shows the
+ // wait chip, countdown and reason; Dừng stays available to cancel the wait.
+ const holdCard=panel.locator(".fw-card").nth(1);
+ assert.equal((await holdCard.locator(".cluster-chip").textContent()).trim(),"chờ Telegram",
+  "held cluster shows the wait chip");
+ const holdMeta=await holdCard.locator(".fw-card-body small").first().textContent();
+ assert.ok(holdMeta.includes("chờ Telegram 8:33:58"),"hold countdown on card: "+holdMeta);
+ assert.ok(holdMeta.includes("0/30 nhóm"),"hold keeps its counters: "+holdMeta);
+ const holdWhy=await holdCard.locator(".fw-card-why").textContent();
+ assert.ok(holdWhy.includes("tự chạy tiếp"),"hold reason on card: "+holdWhy);
+ assert.equal((await holdCard.locator(".fw-card-foot button").first().textContent()).trim(),"Dừng",
+  "held cluster can still be stopped");
  console.log("PASS layout: " + n + " rows, status x=" + stateX[0] + ", buttons x=" + actionsX[0]
    + ", frame " + Math.round(frame.width) + "/" + viewport.width
    + ", panel " + Math.round(list.width) + ", pages " + JSON.stringify(pageWidths));
@@ -194,6 +206,20 @@ def seed(c):
             [(f"username:nhom{i}", f"https://t.me/baobanthantai7979yoko{i}", "",
               "sent" if i == 1 else "pending")
              for i in range(1, 41)])
+    # A second cluster parked by a Telegram FloodWait: the card has to show the
+    # wait chip, countdown and reason while its queue stays untouched.
+    with b.db:
+        b.db.execute("INSERT INTO forward_clusters(slot,link,round,phase,reason)"
+                     " VALUES(2,'https://t.me/kenh/99',2,'running','')")
+        b.db.executemany(
+            "INSERT INTO forward_group(round,key,link,title,state,note,at)"
+            " VALUES(2,?,?,?,?,'',0)",
+            [(f"username:nhomc{i}", f"https://t.me/nhomc{i}", "", "pending")
+             for i in range(1, 31)])
+    b.forward_runs[2]={"id":2,"phase":"running","round":2,"running":True,
+                       "hold":"flood","next_in":30838,
+                       "reason":"Telegram yêu cầu đợi 8 giờ 33 phút. Cụm tự chạy tiếp khi hết đợi.",
+                       "sent":0,"failed":0,"slot":2,"gap":(150,180)}
 
 
 async def main():

@@ -1,4 +1,5 @@
 import asyncio, os, tempfile, sys, time, unittest, json
+from contextlib import suppress
 from types import SimpleNamespace
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
@@ -98,6 +99,9 @@ class ForwardFake(Fake):
     invites={}     # invite hash -> chat returned by the preview, or an exception
     dialogs=[]     # entities the account has already joined, for t.me/c/<id>
     joins=[]       # public groups the run asked Telegram to join
+    join_fail={}   # entity -> list of exceptions for the next join requests
+    entity_fail={} # entity -> list of exceptions for the next get_entity calls
+    auth_fail=[]   # exceptions raised by the next is_user_authorized calls
     can_join=True  # False raises ChannelsTooMuchError on every join
     stop_after=0   # call backend.forward_stop() after this many more attempts
     backend=None
@@ -106,7 +110,8 @@ class ForwardFake(Fake):
         cls.sends=[]; cls.attempts=[]; cls.texts=[]; cls.entities=[]
         cls.forwards=[]; cls.forward_fail={}
         cls.fail={}; cls.invites={}; cls.dialogs=[]
-        cls.joins=[]; cls.can_join=True
+        cls.joins=[]; cls.join_fail={}; cls.entity_fail={}; cls.auth_fail=[]
+        cls.can_join=True
         cls.stop_after=0; cls.backend=backend
         Fake.opened_opts=[]
     @classmethod
@@ -117,7 +122,16 @@ class ForwardFake(Fake):
             cls.stop_after-=1
             if cls.stop_after==0:
                 cls.backend.forward_stop()
+    async def is_user_authorized(self):
+        if ForwardFake.auth_fail:
+            exc=ForwardFake.auth_fail.pop(0)
+            if exc is not None:raise exc
+        return await super().is_user_authorized()
     async def get_entity(self,name):
+        queue=ForwardFake.entity_fail.get(name)
+        if queue:
+            exc=queue.pop(0)
+            if exc is not None:raise exc
         if isinstance(name,int) and not any(getattr(e,"id",None)==name for e in ForwardFake.dialogs):
             raise ValueError(f"Could not find the input entity for PeerChannel(channel_id={name}).")
         return await super().get_entity(name)
@@ -155,6 +169,10 @@ class ForwardFake(Fake):
             # not a send attempt: only the second strike can stop a round, so it
             # must not consume stop_after.
             entity=request.channel
+            queue=ForwardFake.join_fail.get(entity)
+            if queue:
+                exc=queue.pop(0)
+                if exc is not None:raise exc
             if not ForwardFake.can_join:
                 raise errors.ChannelsTooMuchError(None)
             ForwardFake.joins.append(entity)
@@ -1583,6 +1601,15 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cleared["total"],0)
         self.assertEqual(self.b.forward_restore()["link"],"")
 
+    async def stop_forward_tasks(self):
+        """Stop any cluster still cycling so a failed test cannot hang teardown."""
+        for cid in list(self.b.forward_tasks):
+            with suppress(Exception):
+                self.b.forward_stop(cid)
+        tasks=[t for t in list(self.b.forward_tasks.values()) if t]
+        if tasks:
+            await asyncio.gather(*tasks,return_exceptions=True)
+
     async def forward_queue(self,groups,slot=5):
         """One saved account with a session file and a checked queue."""
         await self.config()
@@ -1593,6 +1620,7 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.b.factory=ForwardFake
         ForwardFake.reset(self.b)
         self.addCleanup(ForwardFake.reset,None)
+        self.addAsyncCleanup(self.stop_forward_tasks)
         code,body=await self.request("/forward",{"do":"check","slot":slot,
                                                  "link":"https://t.me/kenh/12",
                                                  "groups":"\n".join(groups)})
@@ -1656,25 +1684,192 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(ForwardFake.attempts),3)
         self.assertEqual(len(ForwardFake.sends),2)
 
-    async def test_forward_flood_wait_skips_group_and_continues(self):
-        # Telegram asked this account to wait 714 s. The group is skipped for
-        # this round and the run moves straight on: the cluster must stay
-        # running instead of halting with "Telegram yêu cầu đợi 714 giây.".
+    async def test_forward_flood_wait_holds_cluster_and_retries_same_group(self):
+        # FloodWaitError is Telegram limiting the whole account, not one group:
+        # the cluster must stop sending anything, keep the current group pending
+        # with a countdown, and retry that same group once the wait is over.
         round_no=await self.forward_queue(["@GiaDinh","@ChoTot","@MeVaBe"])
-        ForwardFake.forward_fail={"chotot":[errors.FloodWaitError(None,capture=714)]}
+        ForwardFake.forward_fail={"chotot":[errors.FloodWaitError(None,capture=1)]}
         ForwardFake.stop_after=3
-        code,body=await self.request("/forward",{"do":"start","gap":[0,0],"retry_wait":0})
+        from unittest.mock import patch
+        with patch.object(backend_module.random,"shuffle",lambda rows:None):
+            code,body=await self.request("/forward",{"do":"start","gap":[0,0],"retry_wait":0})
+            self.assertEqual(code,202,body)
+            hold=None
+            for _ in range(300):
+                view=self.b.forward_status()
+                if view.get("hold")=="flood":
+                    hold=view;break
+                await asyncio.sleep(0.01)
+            self.assertIsNotNone(hold,"cluster did not enter FloodWait hold")
+            self.assertTrue(hold["running"])
+            self.assertEqual(hold["phase"],"running")
+            self.assertGreaterEqual(hold["next_in"],1)
+            self.assertIn("Telegram yêu cầu đợi 1 giây",hold["reason"])
+            self.assertIn("tự chạy tiếp",hold["reason"])
+            rows=self.forward_states(round_no)
+            self.assertEqual(rows["username:chotot"]["state"],"pending")
+            self.assertEqual(rows["username:chotot"]["note"],"")
+            self.assertEqual(ForwardFake.attempts,["chotot"])
+            self.assertEqual(ForwardFake.sends,[])
+            self.assertEqual(self.b.forward_restore()["round"],round_no)
+            await self.forward_finished()
+        rows=self.forward_states(round_no)
+        self.assertEqual(rows["username:chotot"]["state"],"sent")
+        self.assertEqual(rows["username:giadinh"]["state"],"sent")
+        self.assertEqual(rows["username:mevabe"]["state"],"pending")
+        # Same round: nothing was skipped, rebuilt or sent twice.
+        self.assertEqual(self.b.forward_restore()["round"],round_no)
+        self.assertEqual(ForwardFake.attempts.count("chotot"),2)
+        self.assertEqual(ForwardFake.attempts.count("giadinh"),1)
+        self.assertEqual(ForwardFake.attempts.count("mevabe"),0)
+        self.assertEqual(ForwardFake.sends.count("chotot"),1)
+        view=self.b.forward_status()
+        self.assertEqual(view["hold"],"")
+        self.assertEqual(view["reason"],"")
+        self.assertEqual(view["phase"],"paused")
+
+    async def test_forward_stop_during_flood_wait_keeps_group_pending(self):
+        round_no=await self.forward_queue(["@ChoTot"])
+        ForwardFake.forward_fail={"chotot":[errors.FloodWaitError(None,capture=714)]}
+        # A real gap keeps the old code yielding if this test ever fails: with
+        # [0,0] a wrong build would spin rounds synchronously and hang the suite.
+        code,body=await self.request("/forward",{"do":"start","gap":[1,1],"retry_wait":0})
         self.assertEqual(code,202,body)
-        await self.forward_finished()
+        for _ in range(300):
+            if self.b.forward_status().get("hold")=="flood":break
+            await asyncio.sleep(0.01)
+        else:
+            self.fail("cluster did not hold for FloodWait")
+        view=self.b.forward_status()
+        self.assertIn("11 phút 54 giây",view["reason"])
+        task=next(iter(self.b.forward_tasks.values()))
+        self.assertIsNotNone(task)
+        started=time.monotonic()
+        code,body=await self.request("/forward",{"do":"stop"})
+        self.assertEqual(code,202,body)
+        self.assertFalse(body["running"])
+        await asyncio.wait_for(asyncio.gather(task,return_exceptions=True),2)
+        self.assertLess(time.monotonic()-started,2)
+        view=self.b.forward_status()
+        self.assertFalse(view["running"])
+        self.assertEqual(view["phase"],"paused")
+        self.assertEqual(view["hold"],"")
+        self.assertEqual(view["next_in"],0)
+        self.assertEqual(view["reason"],"")
+        rows=self.forward_states(round_no)
+        self.assertEqual(rows["username:chotot"]["state"],"pending")
+        self.assertEqual(rows["username:chotot"]["note"],"")
+        self.assertEqual(ForwardFake.attempts,["chotot"])
+        self.assertEqual(ForwardFake.sends,[])
+        self.assertEqual(self.b.forward_restore()["round"],round_no)
+        await asyncio.sleep(0.05)
+        self.assertEqual(ForwardFake.attempts,["chotot"])
+
+    async def test_forward_slow_mode_skips_group_without_holding_cluster(self):
+        # SlowModeWaitError belongs to one group; only FloodWaitError is an
+        # account-wide limit. Slow mode must keep the old skip-and-continue path.
+        round_no=await self.forward_queue(["@ChoTot","@GiaDinh"])
+        ForwardFake.forward_fail={"chotot":[errors.SlowModeWaitError(None,capture=120)]}
+        ForwardFake.stop_after=2
+        from unittest.mock import patch
+        with patch.object(backend_module.random,"shuffle",lambda rows:None):
+            code,body=await self.request("/forward",{"do":"start","gap":[0,0],"retry_wait":0})
+            self.assertEqual(code,202,body)
+            await self.forward_finished()
         rows=self.forward_states(round_no)
         self.assertEqual(rows["username:chotot"]["state"],"skipped")
         self.assertEqual(rows["username:chotot"]["note"],
-                         "Telegram yêu cầu đợi 714 giây. Tạm bỏ qua nhóm này.")
+                         "Nhóm đang hạn chế gửi tin, chờ 120 giây.")
         self.assertEqual(rows["username:giadinh"]["state"],"sent")
-        self.assertEqual(rows["username:mevabe"]["state"],"sent")
-        self.assertEqual(len(ForwardFake.attempts),3)
-        self.assertEqual(len(ForwardFake.sends),2)
-        self.assertNotIn("yêu cầu đợi",self.b.forward_status()["reason"])
+        view=self.b.forward_status()
+        self.assertEqual(view["hold"],"")
+        self.assertEqual(ForwardFake.attempts,["chotot","giadinh"])
+        self.assertEqual(ForwardFake.sends,["giadinh"])
+
+    async def test_forward_source_flood_wait_holds_then_resolves_source(self):
+        # Resolving the source channel happens before the first group. A
+        # FloodWait there is still the account limit, not a bad source link:
+        # the run must wait and retry instead of skipping every group.
+        round_no=await self.forward_queue(["@GiaDinh"])
+        ForwardFake.entity_fail={"kenh":[errors.FloodWaitError(None,capture=1)]}
+        ForwardFake.stop_after=1
+        code,body=await self.request("/forward",{"do":"start","gap":[0,0],"retry_wait":0})
+        self.assertEqual(code,202,body)
+        for _ in range(300):
+            view=self.b.forward_status()
+            if view.get("hold")=="flood":
+                self.assertIn("Telegram yêu cầu đợi 1 giây",view["reason"])
+                self.assertEqual(view["pending"],1)
+                self.assertEqual(ForwardFake.sends,[])
+                break
+            await asyncio.sleep(0.01)
+        else:
+            self.fail("cluster did not hold for a source FloodWait")
+        await self.forward_finished()
+        rows=self.forward_states(round_no)
+        self.assertEqual(rows["username:giadinh"]["state"],"sent")
+        self.assertEqual(self.b.forward_restore()["round"],round_no)
+        self.assertEqual(ForwardFake.sends,["giadinh"])
+        view=self.b.forward_status()
+        self.assertEqual(view["hold"],"")
+        self.assertEqual(view["reason"],"")
+
+    async def test_forward_auth_flood_wait_holds_before_first_group(self):
+        # Pressing Bắt đầu while Telegram still limits the account can hit the
+        # wait on the first authorization check. It is the same account-wide
+        # wait: hold, show the countdown and then start the round normally.
+        round_no=await self.forward_queue(["@ChoTot"])
+        ForwardFake.auth_fail=[errors.FloodWaitError(None,capture=1)]
+        ForwardFake.stop_after=1
+        code,body=await self.request("/forward",{"do":"start","gap":[0,0],"retry_wait":0})
+        self.assertEqual(code,202,body)
+        for _ in range(300):
+            view=self.b.forward_status()
+            if view.get("hold")=="flood":
+                self.assertTrue(view["running"])
+                self.assertIn("Telegram yêu cầu đợi 1 giây",view["reason"])
+                rows=self.forward_states(round_no)
+                self.assertEqual(rows["username:chotot"]["state"],"pending")
+                self.assertEqual(rows["username:chotot"]["note"],"")
+                self.assertEqual(ForwardFake.sends,[])
+                break
+            await asyncio.sleep(0.01)
+        else:
+            self.fail("cluster did not hold for an auth FloodWait")
+        await self.forward_finished()
+        rows=self.forward_states(round_no)
+        self.assertEqual(rows["username:chotot"]["state"],"sent")
+        self.assertEqual(ForwardFake.sends,["chotot"])
+        self.assertEqual(self.b.forward_restore()["round"],round_no)
+        self.assertEqual(self.b.forward_status()["hold"],"")
+
+    async def test_forward_join_flood_wait_holds_and_retries_join(self):
+        # The real incident started on JoinChannelRequest: the wait is still
+        # account-wide, so the group stays pending and the same join is retried
+        # after the wait instead of skipping it and hammering the next group.
+        round_no=await self.forward_queue(["@ChoTot"])
+        ForwardFake.join_fail={"chotot":[errors.FloodWaitError(None,capture=1)]}
+        ForwardFake.stop_after=1
+        code,body=await self.request("/forward",{"do":"start","gap":[0,0],"retry_wait":0})
+        self.assertEqual(code,202,body)
+        for _ in range(300):
+            view=self.b.forward_status()
+            if view.get("hold")=="flood":
+                self.assertEqual(ForwardFake.joins,[])
+                self.assertEqual(ForwardFake.sends,[])
+                rows=self.forward_states(round_no)
+                self.assertEqual(rows["username:chotot"]["state"],"pending")
+                break
+            await asyncio.sleep(0.01)
+        else:
+            self.fail("cluster did not hold for a join FloodWait")
+        await self.forward_finished()
+        rows=self.forward_states(round_no)
+        self.assertEqual(rows["username:chotot"]["state"],"sent")
+        self.assertEqual(ForwardFake.joins,["chotot"])
+        self.assertEqual(ForwardFake.sends,["chotot"])
+        self.assertEqual(self.b.forward_restore()["round"],round_no)
 
     def test_group_reasons_are_written_in_vietnamese(self):
         # A card shows one short reason per group. Telegram's own text names the

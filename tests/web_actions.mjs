@@ -499,6 +499,22 @@ assert.equal($("accounts").children[0].children[0].textContent,"Chưa có tài k
 assert.equal($("count").textContent,"0 tài khoản đã lưu · 0 đang kết nối");
 assert($("bulkForget").disabled);
 assert.equal(writes,1);
+// A cluster held by a Telegram FloodWait keeps its progress, says why it is
+// waiting with a countdown, and still offers Dừng instead of looking idle.
+assert.equal(typeof ctx.drawForwardClusters,"function","forward card drawer");
+assert.equal(ctx.forwardClock(30838),"8:33:58","long wait shows hours");
+assert.equal(ctx.forwardClock(179),"2:59","short wait stays m:ss");
+ctx.drawForwardClusters([{id:9,slot:17,link:"https://t.me/kenh/12",round:5,phase:"running",
+ running:true,hold:"flood",reason:"Telegram yêu cầu đợi 8 giờ 33 phút. Cụm tự chạy tiếp khi hết đợi.",
+ next_in:30838,done:2,pending:27,skipped:1,total:30,items:[]}]);
+const holdCard=$("forwardClusterList").children[0];
+assert.equal(holdCard.children[0].children[1].textContent,"chờ Telegram","held chip");
+assert(holdCard.children[0].children[1].className.includes("wait"),"held chip uses wait tone");
+const holdMeta=holdCard.children[1].children[1].textContent;
+assert(holdMeta.includes("chờ Telegram 8:33:58"),"hold countdown: "+holdMeta);
+assert(holdMeta.includes("2/30 nhóm"),"progress stays: "+holdMeta);
+assert(holdCard.children[1].children[2].textContent.includes("tự chạy tiếp"),"reason on card");
+assert.equal(holdCard.children[3].children[0].textContent,"Dừng","held cluster offers Dừng");
 const fresh=Object.fromEntries(Object.keys(ids).map(id=>[id,new Element()]));
 const next={...ctx,location:{hash:"",pathname:"/desktop/panel"},document:{...ctx.document,getElementById:id=>fresh[id]},setInterval(){}};
 runInNewContext(source,next);

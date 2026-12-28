@@ -82,6 +82,30 @@ picks the cheapest option that never leaves a group empty-handed by accident.
 - `POST /forward` accepts only `start` and `stop`; `continue` and `restart` are
   rejected as invalid actions.
 
+## FloodWait hold (added 2026-12-29)
+
+- `FloodWaitError` is an account-wide limit, unlike per-group
+  `SlowModeWaitError`. It must never skip the current group, try the next group
+  in the same pass, or rebuild the round.
+- On `FloodWaitError` (authorization check, source resolution, join, forward or
+  reconnect) the cluster holds: `running` stays true, `hold` is `"flood"`, the
+  current group stays `pending` with no note, `reason` reads
+  "Telegram yêu cầu đợi <span>. Cụm tự chạy tiếp khi hết đợi." and `next_in`
+  counts the seconds down. No Telegram request is issued while holding.
+- When the wait expires the run retries the exact same operation/group and
+  continues the same round; nothing is rebuilt or sent twice. If Telegram asks
+  again, the cluster holds again.
+- **Dừng** cancels a hold immediately: the row stays `pending`, `hold`,
+  `next_in` and `reason` are cleared, and the cluster is paused.
+- `SlowModeWaitError` remains a single-group refusal: the group is skipped with
+  its Vietnamese reason and the pass continues.
+- UI: the card/detail chip reads "chờ Telegram", the countdown reads
+  "chờ Telegram H:MM:SS" (or M:SS), the form says the cluster will continue on
+  its own, and **Dừng** stays available.
+- This replaces the skip-and-continue rule from `0f1885b`. In a real 30-group
+  run a 30838 s FloodWait made that rule skip 28 groups in about 15 seconds,
+  rebuild the round, and keep sending requests at a limited account.
+
 ## Left to the builder
 
 - Exact Telethon error classes that mean "this chat refuses forwards"
