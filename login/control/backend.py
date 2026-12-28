@@ -3177,6 +3177,25 @@ class Backend:
         self.notice = "Đã dừng chuyển tiếp. Danh sách còn lại được giữ để chạy tiếp."
         return {"running": False, "id": cid or 0, "status": self.forward_status()}
 
+    async def _forward_connect(self, client):
+        """Make sure the session still has a live connection, reconnecting if not.
+
+        The gap between two sends is 150-180 seconds, long enough for the proxy
+        to drop an idle socket. Telethon then fails every call on that dead
+        connection, which showed up as "Mất kết nối tới Telegram" on every group
+        after the first two even though all the links were alive and joinable
+        through the same proxy. Checking before each send turns that into one
+        reconnect instead of a whole pass of skipped groups.
+        """
+        alive = getattr(client, "is_connected", None)
+        if alive is not None and alive():
+            return
+        self.notice_tab = "forward"
+        self.notice = "Mất kết nối tới Telegram. Đang kết nối lại."
+        with suppress(Exception):
+            await asyncio.wait_for(client.disconnect(), 8)
+        await asyncio.wait_for(client.connect(), FORWARD_TIMEOUT * 2)
+
     async def _forward_run(self, cid):
         """Run passes over one cluster's list until stopped."""
         state = self.forward_runs[cid]
@@ -3259,6 +3278,9 @@ class Backend:
             if not state["running"]:
                 return "halt"
             try:
+                # The socket may have died during the gap since the last send;
+                # reconnect first so this group is not lost to a dead connection.
+                await self._forward_connect(client)
                 entity = await asyncio.wait_for(
                     self._forward_chat(client, state["slot"], row["key"]), FORWARD_TIMEOUT)
                 await asyncio.wait_for(
