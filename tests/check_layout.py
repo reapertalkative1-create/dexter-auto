@@ -110,6 +110,35 @@ try {
  assert.ok(onTop, "cluster form footer is covered by the scrolling body");
  await form.locator("#forwardDialogClose").click();
  assert.equal(await form.evaluate(el => el.open), false, "close button leaves the form");
+ // A cluster with many groups: the detail dialog and the edit form must each
+ // give the rows list its own scrollbar. Before this check the detail list had
+ // no height limit, so it grew past the dialog and the last groups were
+ // unreachable; the edit form clipped its list the same way on a short window.
+ await panel.locator(".fw-card .fw-card-top").first().click();
+ const view = panel.locator("#forwardViewDialog");
+ await view.waitFor({state: "visible", timeout: 8000});
+ const viewScroll = await view.locator("#forwardViewList").evaluate(el => {
+  const moved = el.scrollTop;
+  el.scrollTop = 400;
+  const box = el.getBoundingClientRect();
+  const body = el.closest(".body").getBoundingClientRect();
+  return {rows: el.children.length, scrollable: el.scrollHeight > el.clientHeight + 4,
+   scrolled: el.scrollTop > moved, inside: box.bottom <= body.bottom + 1};
+ });
+ assert.ok(viewScroll.scrollable && viewScroll.scrolled,
+  "detail group list cannot scroll: " + JSON.stringify(viewScroll));
+ assert.ok(viewScroll.inside, "detail group list clipped by its dialog: " + JSON.stringify(viewScroll));
+ await view.locator("#forwardViewEdit").click();
+ await form.waitFor({state: "visible", timeout: 8000});
+ const editScroll = await form.locator("#forwardRowsList").evaluate(el => {
+  el.scrollTop = 0;
+  el.scrollTop = 400;
+  return {rows: el.children.length, scrollable: el.scrollHeight > el.clientHeight + 4,
+   scrolled: el.scrollTop > 0};
+ });
+ assert.ok(editScroll.scrollable && editScroll.scrolled,
+  "edit form group list cannot scroll: " + JSON.stringify(editScroll));
+ await form.locator("#forwardDialogClose").click();
  console.log("PASS layout: " + n + " rows, status x=" + stateX[0] + ", buttons x=" + actionsX[0]
    + ", frame " + Math.round(frame.width) + "/" + viewport.width
    + ", panel " + Math.round(list.width) + ", pages " + JSON.stringify(pageWidths));
@@ -140,6 +169,16 @@ def seed(c):
     # hides the health badge, so seed the config the other tests use.
     from backend import check_config
     b.config = check_config("1234", "b" * 32)
+    # One paused cluster with more groups than fit in the list: the detail
+    # dialog and the edit form both have to scroll it, never clip it.
+    with b.db:
+        b.db.execute("INSERT INTO forward_clusters(slot,link,round,phase,reason)"
+                     " VALUES(1,'https://t.me/kenh/12',1,'paused','')")
+        b.db.executemany(
+            "INSERT INTO forward_group(round,key,link,title,state,note,at)"
+            " VALUES(1,?,?,?,'pending','',0)",
+            [(f"username:nhom{i}", f"https://t.me/baobanthantai7979yoko{i}", "")
+             for i in range(1, 41)])
 
 
 async def main():

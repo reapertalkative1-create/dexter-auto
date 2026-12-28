@@ -383,13 +383,20 @@ html[data-view=forward] #forwardPage{display:grid;gap:10px;padding:10px 12px;ali
 .fw-reason:empty{display:none}
 .fw-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .fw-actions button{min-height:30px}
-.fw-rows{border:1px solid var(--line);border-radius:3px;overflow:hidden;background:var(--card)}
+/* The rows list can hold hundreds of groups. It owns its own scroller, and it
+   must be allowed to shrink inside the dialog grid (min-height:0) or the
+   scrollbar gets squeezed away and the list cannot be read to the end. */
+.fw-rows{border:1px solid var(--line);border-radius:3px;overflow:hidden;background:var(--card);min-height:0;display:flex;flex-direction:column}
 .fw-row{display:grid;grid-template-columns:minmax(0,1fr) 84px minmax(0,1.35fr);gap:8px;padding:6px 9px;border-top:1px solid var(--line);font-size:11.5px;line-height:1.45;align-items:start}
 /* The reason column is the one that carries a sentence, so it gets the room and
    never breaks mid-word. */
 .fw-row> :last-child{hyphens:auto}
 .fw-row-head{border-top:0;background:var(--base);color:var(--sub);font:600 10px var(--mono);text-transform:uppercase;letter-spacing:.05em}
-#forwardRowsList{list-style:none;margin:0;padding:0;max-height:300px;overflow:auto}
+/* Both lists must own a scroller. In the detail dialog the list used to have
+   no height limit, so it grew to thousands of pixels and the dialog clipped it:
+   with no scrollbar inside the list and no overflow in the body, the rest of
+   the groups could never be reached. */
+#forwardRowsList,#forwardViewList{list-style:none;margin:0;padding:0;flex:0 1 auto;min-height:0;max-height:300px;overflow:auto}
 .fw-row b{font-weight:500;overflow-wrap:anywhere}
 .fw-row small{overflow-wrap:anywhere}
 .fw-state{font:600 11px var(--mono);white-space:nowrap}
