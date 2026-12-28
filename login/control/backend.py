@@ -3186,15 +3186,23 @@ class Backend:
         after the first two even though all the links were alive and joinable
         through the same proxy. Checking before each send turns that into one
         reconnect instead of a whole pass of skipped groups.
+
+        A failed reconnect is reported, never raised: one dead socket must not
+        stop the whole cluster. The caller retries, then lets the group wait for
+        the next round so the other groups still get their turn.
         """
         alive = getattr(client, "is_connected", None)
         if alive is not None and alive():
-            return
+            return True
         self.notice_tab = "forward"
         self.notice = "Mất kết nối tới Telegram. Đang kết nối lại."
         with suppress(Exception):
             await asyncio.wait_for(client.disconnect(), 8)
-        await asyncio.wait_for(client.connect(), FORWARD_TIMEOUT * 2)
+        try:
+            await asyncio.wait_for(client.connect(), FORWARD_TIMEOUT * 2)
+        except Exception:
+            return False
+        return alive is None or alive()
 
     async def _forward_run(self, cid):
         """Run passes over one cluster's list until stopped."""
@@ -3225,6 +3233,7 @@ class Backend:
                 if not targets:
                     break
                 random.shuffle(targets)
+                passed = 0
                 for row in targets:
                     if not state["running"]:
                         return
@@ -3232,6 +3241,7 @@ class Backend:
                     if result == "halt":
                         return
                     if result == "sent":
+                        passed += 1
                         # The gap is measured from a finished send to the next
                         # one, across rounds too, so a new round never starts
                         # with two messages back to back.
@@ -3242,10 +3252,18 @@ class Backend:
                         await self._forward_wait(state, state["next_in"])
                 if not state["running"]:
                     return
+                if passed == 0:
+                    # Not a single group went through: rebuilding the same round
+                    # immediately would hammer Telegram in a tight loop. Stop and
+                    # keep the groups pending so the user can resume later.
+                    self._forward_halt(state, "Mất kết nối tới Telegram. "
+                                              "Đã dừng, các nhóm còn lại vẫn trong hàng đợi.")
+                    return
                 # A full pass is done: clear it and shuffle a fresh round.
                 total = self.forward_cycle(cid)
                 state["sent"] = 0
                 state["failed"] = 0
+                state["retried"] = 0
                 state["round"] = self.forward_runs[cid]["round"]
                 self.notice_tab="forward"
                 self.notice = f"Xong một vòng, đã dựng vòng mới {total} nhóm."
@@ -3311,7 +3329,14 @@ class Backend:
                     self.notice = (f"Lỗi mạng khi gửi nhóm {row['link'] or row['key']}. "
                                    f"Thử lại sau {wait} giây.")
                     await self._forward_wait(state, wait)
+                    if not state["running"]:
+                        return "halt"
                     continue
+                if _forward_transient(exc):
+                    # Even the retry lost the network. Keep the group for the
+                    # next round instead of dropping it for good: meanwhile the
+                    # other groups of this pass still get their turn.
+                    return self._forward_retry(state, round_no, row)
                 # A group that refuses one message (left, banned, no rights)
                 # is skipped by name; it must never stop the whole run.
                 return self._forward_skip(state, round_no, row, _post_error(exc))
@@ -3319,6 +3344,20 @@ class Backend:
             state["sent"] += 1
             return "sent"
         return "skipped"
+
+    def _forward_retry(self, state, round_no, row):
+        """Keep a group whose send lost the network for the next round.
+
+        The row goes back to "pending" with a short note, so the group is tried
+        again when the list is rebuilt. It is deliberately not "skipped": a dead
+        socket says nothing about the group.
+        """
+        state["retried"] = state.get("retried", 0) + 1
+        self.forward_mark(round_no, row["key"], "pending", "Mất kết nối tới Telegram.")
+        self.notice_tab="forward"
+        self.notice = (f"Mất kết nối khi gửi nhóm {row['link'] or row['key']}. "
+                       "Nhóm này được để lại cho vòng sau.")
+        return "retry"
 
     def _forward_skip(self, state, round_no, row, note):
         state["failed"] += 1

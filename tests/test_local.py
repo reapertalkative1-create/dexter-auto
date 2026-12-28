@@ -1806,7 +1806,9 @@ class Local(unittest.IsolatedAsyncioTestCase):
         rows=self.forward_states(round_no)
         self.assertEqual(rows["username:giadinh"]["state"],"sent")
         self.assertEqual(rows["username:chotot"]["state"],"sent")
-        self.assertEqual(rows["username:mevabe"]["state"],"skipped")
+        # Even the retry lost the network: the group stays in the queue for the
+        # next round instead of being dropped, while the other groups go on.
+        self.assertEqual(rows["username:mevabe"]["state"],"pending")
         self.assertEqual(rows["username:mevabe"]["note"],"Mất kết nối tới Telegram.")
         self.assertEqual(ForwardFake.attempts.count("chotot"),2)
         self.assertEqual(ForwardFake.attempts.count("mevabe"),2)
