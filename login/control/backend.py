@@ -3365,9 +3365,13 @@ class Backend:
                 await asyncio.wait_for(
                     client.forward_messages(entity, source[1], source[0]), FORWARD_TIMEOUT)
             except errors.FloodWaitError as exc:
-                state["next_in"] = int(exc.seconds)
-                self._forward_halt(state, f"Telegram yêu cầu đợi {int(exc.seconds)} giây.")
-                return "halt"
+                # A wait belongs to Telegram's answer for this send: skip the
+                # group for this round and move on to the next one instead of
+                # stopping the whole cluster. The next round rebuilds the list,
+                # so the group comes back as pending on its own.
+                return self._forward_skip(
+                    state, round_no, row,
+                    f"Telegram yêu cầu đợi {int(exc.seconds)} giây. Tạm bỏ qua nhóm này.")
             except errors.UserBannedInChannelError:
                 self.registry.health(state["slot"], "blocked", "Bị chặn gửi tin trong nhóm.")
                 self._forward_halt(state, "Tài khoản bị chặn gửi tin trong nhóm.")

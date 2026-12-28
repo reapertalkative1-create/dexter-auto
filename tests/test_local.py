@@ -1641,6 +1641,26 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(ForwardFake.attempts),3)
         self.assertEqual(len(ForwardFake.sends),2)
 
+    async def test_forward_flood_wait_skips_group_and_continues(self):
+        # Telegram asked this account to wait 714 s. The group is skipped for
+        # this round and the run moves straight on: the cluster must stay
+        # running instead of halting with "Telegram yêu cầu đợi 714 giây.".
+        round_no=await self.forward_queue(["@GiaDinh","@ChoTot","@MeVaBe"])
+        ForwardFake.forward_fail={"chotot":[errors.FloodWaitError(None,capture=714)]}
+        ForwardFake.stop_after=3
+        code,body=await self.request("/forward",{"do":"start","gap":[0,0],"retry_wait":0})
+        self.assertEqual(code,202,body)
+        await self.forward_finished()
+        rows=self.forward_states(round_no)
+        self.assertEqual(rows["username:chotot"]["state"],"skipped")
+        self.assertEqual(rows["username:chotot"]["note"],
+                         "Telegram yêu cầu đợi 714 giây. Tạm bỏ qua nhóm này.")
+        self.assertEqual(rows["username:giadinh"]["state"],"sent")
+        self.assertEqual(rows["username:mevabe"]["state"],"sent")
+        self.assertEqual(len(ForwardFake.attempts),3)
+        self.assertEqual(len(ForwardFake.sends),2)
+        self.assertNotIn("yêu cầu đợi",self.b.forward_status()["reason"])
+
     def test_group_reasons_are_written_in_vietnamese(self):
         # A card shows one short reason per group. Telegram's own text names the
         # error in English, and a group that is merely slow or half restricted
