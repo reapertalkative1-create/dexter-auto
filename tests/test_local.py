@@ -1667,6 +1667,15 @@ class Local(unittest.IsolatedAsyncioTestCase):
             unknown=set(opts)-allowed
             self.assertEqual(unknown,set(),"Telethon would reject: "+", ".join(sorted(unknown)))
 
+    async def test_forward_call_timeout_is_patient(self):
+        # A slow proxy once made every group in a cluster look unreachable: 25
+        # seconds was shorter than the round trip through a busy proxy, so a
+        # link that was alive got "Mất kết nối tới Telegram". Sixty seconds
+        # gives a slow but working proxy the time it needs.
+        import backend as _backend
+        self.assertGreaterEqual(_backend.FORWARD_TIMEOUT,60,
+                                "mỗi lượt gọi Telegram phải chờ ít nhất 60 giây")
+
     async def test_forward_joins_a_public_group_before_sending(self):
         # The links the user pastes are public groups the account is not in yet.
         # Telegram refuses that send, so the run has to join first, and a join it
