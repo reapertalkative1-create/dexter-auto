@@ -1572,6 +1572,11 @@ class Local(unittest.IsolatedAsyncioTestCase):
         code,body=await self.request("/forward",{"do":"bogus"})
         self.assertEqual(code,409)
         self.assertIn("không hợp lệ",body["error"])
+        # The old resume actions are gone: only a fresh start exists now.
+        for op in ("continue","restart"):
+            code,body=await self.request("/forward",{"do":op})
+            self.assertEqual(code,409,op)
+            self.assertIn("không hợp lệ",body["error"])
         stopped=(await self.request("/forward",{"do":"stop"}))[1]
         self.assertFalse(stopped["running"])
         cleared=(await self.request("/forward",{"do":"clear"}))[1]
@@ -1606,7 +1611,7 @@ class Local(unittest.IsolatedAsyncioTestCase):
     def forward_states(self,round_no):
         return {r["key"]:r for r in self.b.forward_rows(round_no)}
 
-    async def test_forward_pause_then_continue_never_resends(self):
+    async def test_forward_stop_keeps_progress_and_start_runs_from_scratch(self):
         round_no=await self.forward_queue(["@GiaDinh","@ChoTot","@MeVaBe"])
         ForwardFake.stop_after=1
         code,body=await self.request("/forward",{"do":"start","gap":[0,0],"retry_wait":0})
@@ -1616,14 +1621,24 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sum(r["state"]=="sent" for r in rows.values()),1)
         self.assertEqual(sum(r["state"]=="pending" for r in rows.values()),2)
         self.assertEqual(len(ForwardFake.sends),1)
-        ForwardFake.stop_after=2
-        code,body=await self.request("/forward",{"do":"continue","gap":[0,0],"retry_wait":0})
+        # Stop keeps the progress on screen so the user can read who got the
+        # post; nothing is wiped until Bắt đầu is pressed.
+        status=self.b.forward_status()
+        self.assertEqual(status["phase"],"paused")
+        self.assertEqual(status["done"],1)
+        self.assertEqual(status["pending"],2)
+        self.assertEqual(status["total"],3)
+        # There is no "Chạy tiếp" any more: Bắt đầu rebuilds the whole saved
+        # list as a fresh round, including the group already sent before stop.
+        ForwardFake.stop_after=3
+        code,body=await self.request("/forward",{"do":"start","gap":[0,0],"retry_wait":0})
         self.assertEqual(code,202,body)
-        self.assertEqual(body["total"],2)
+        self.assertEqual(body["total"],3)
+        self.assertEqual(body["round"],round_no+1)
         await self.forward_finished()
-        rows=self.forward_states(round_no)
+        rows=self.forward_states(round_no+1)
         self.assertEqual({r["state"] for r in rows.values()},{"sent"})
-        self.assertEqual(len(ForwardFake.sends),3)
+        self.assertEqual(len(ForwardFake.sends),4)
         self.assertEqual(len(set(ForwardFake.sends)),3)
 
     async def test_forward_bad_group_is_skipped_others_still_send(self):
@@ -1790,7 +1805,7 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertIn("invite-chat",ForwardFake.sends)
         self.assertEqual(len(ForwardFake.sends),3)
 
-    async def test_forward_revoked_session_halts_and_continue_resumes(self):
+    async def test_forward_revoked_session_halts_and_start_runs_fresh(self):
         round_no=await self.forward_queue(["@GiaDinh","@ChoTot","@MeVaBe"])
         ForwardFake.forward_fail={"mevabe":[errors.AuthKeyUnregisteredError(None)]}
         code,body=await self.request("/forward",{"do":"start","gap":[0,0],"retry_wait":0})
@@ -1806,16 +1821,18 @@ class Local(unittest.IsolatedAsyncioTestCase):
         done=sum(r["state"]=="sent" for r in rows.values())
         self.assertEqual(done,len(ForwardFake.sends))
         self.assertLess(done,3)
-        # Sign in again and continue: only the pending groups are sent.
+        # Sign in again and press Bắt đầu: the whole list runs from the top as
+        # a new round, never resuming the half-finished one.
         ForwardFake.forward_fail={}
-        ForwardFake.stop_after=3-done
-        code,body=await self.request("/forward",{"do":"continue","gap":[0,0],"retry_wait":0})
+        ForwardFake.stop_after=3
+        code,body=await self.request("/forward",{"do":"start","gap":[0,0],"retry_wait":0})
         self.assertEqual(code,202,body)
-        self.assertEqual(body["total"],3-done)
+        self.assertEqual(body["total"],3)
+        fresh=body["round"]
         await self.forward_finished()
-        rows=self.forward_states(round_no)
+        rows=self.forward_states(fresh)
         self.assertEqual({r["state"] for r in rows.values()},{"sent"})
-        self.assertEqual(len(ForwardFake.sends),3)
+        self.assertEqual(len(ForwardFake.sends),done+3)
         self.assertEqual(len(set(ForwardFake.sends)),3)
 
     async def test_forward_protocol_read_error_retries_once(self):
@@ -1914,6 +1931,7 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(status["running"])
         self.assertEqual(status["phase"],"paused")
         self.assertEqual(status["done"],1)
+        self.assertEqual(status["pending"],2)
         self.assertEqual(status["total"],3)
 
 

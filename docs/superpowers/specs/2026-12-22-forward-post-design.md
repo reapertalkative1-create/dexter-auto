@@ -2,6 +2,8 @@
 
 Ngày: 2026-12-22
 Trạng thái: đã triển khai
+Ghi chú: hành vi chuyển tiếp, bỏ qua nhóm từ chối và Dừng/Bắt đầu đã được thay
+bằng bản thiết kế `2026-12-28-forward-true-forward-design.md`.
 
 ## Mục tiêu
 

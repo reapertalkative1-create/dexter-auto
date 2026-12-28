@@ -93,6 +93,11 @@ try {
  // its action row has to stay on screen and on top. A page rule that hid every
  // footer on this tab used to collapse it to zero height, so the buttons were
  // unreachable.
+ // A paused cluster with one sent group already has progress; the only action
+ // left is Bắt đầu (fresh round), never "Chạy tiếp".
+ const cardButton = panel.locator(".fw-card .fw-card-foot button").first();
+ assert.equal((await cardButton.textContent()).trim(), "Bắt đầu",
+  "paused cluster offers Bắt đầu, not continue");
  await panel.locator("#forwardNew").click();
  const form = panel.locator("#forwardDialog");
  await form.waitFor({state: "visible", timeout: 8000});
@@ -130,6 +135,15 @@ try {
  assert.ok(viewScroll.inside, "detail group list clipped by its dialog: " + JSON.stringify(viewScroll));
  await view.locator("#forwardViewEdit").click();
  await form.waitFor({state: "visible", timeout: 8000});
+ // Editing a stopped cluster shows the whole saved list, including groups
+ // already sent, because Bắt đầu resets the round and sends them again.
+ assert.equal((await form.locator("#forwardStart").textContent()).trim(), "Bắt đầu",
+  "edit form offers Bắt đầu for a paused cluster with progress");
+ assert.equal(await form.locator("#forwardRestart").count(), 0,
+  "separate restart button is gone");
+ const loaded = (await form.locator("#forwardList").inputValue()).split(/\r?\n/)
+  .filter(line => line.trim()).length;
+ assert.equal(loaded, 40, "edit form loads the full saved group list");
  const editScroll = await form.locator("#forwardRowsList").evaluate(el => {
   el.scrollTop = 0;
   el.scrollTop = 400;
@@ -176,8 +190,9 @@ def seed(c):
                      " VALUES(1,'https://t.me/kenh/12',1,'paused','')")
         b.db.executemany(
             "INSERT INTO forward_group(round,key,link,title,state,note,at)"
-            " VALUES(1,?,?,?,'pending','',0)",
-            [(f"username:nhom{i}", f"https://t.me/baobanthantai7979yoko{i}", "")
+            " VALUES(1,?,?,?,?,'',0)",
+            [(f"username:nhom{i}", f"https://t.me/baobanthantai7979yoko{i}", "",
+              "sent" if i == 1 else "pending")
              for i in range(1, 41)])
 
 

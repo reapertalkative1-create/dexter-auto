@@ -3099,34 +3099,27 @@ class Backend:
             return self.forward_status()
         if op == "stop":
             return self.forward_stop(self._forward_pick(data))
-        if op not in ("start", "continue", "restart"):
+        if op != "start":
             raise Problem("Thao tác chuyển tiếp không hợp lệ.")
         cid = self._forward_pick(data)
         if (self.forward_runs.get(cid) or {}).get("running"):
             raise Problem("Cụm này đang gửi. Hãy dừng cụm trước khi chạy lượt mới.")
-        row = self.db.execute("SELECT link,round FROM forward_clusters WHERE id=?",
-                              (cid,)).fetchone()
-        if op == "restart":
-            if data.get("groups"):
-                # A new list (or the edited one): validate it like "check".
-                self.forward_check({**data, "id": cid})
-            elif not self.forward_rows(row[1]):
-                raise Problem("Chưa có danh sách nào để bắt đầu lại.")
-            else:
-                # Same list, from the top: every group is pending again.
-                self.forward_replace(cid, *self.db.execute(
-                    "SELECT slot,link FROM forward_clusters WHERE id=?", (cid,)
-                ).fetchone(), [{"key": r["key"], "link": r["link"]}
-                               for r in self.forward_rows(row[1])])
-        elif op == "continue":
-            # "Chạy tiếp" only walks what is left; a pasted list is ignored so
-            # a group already marked sent can never be sent a second time.
-            if not row[0] or not self.forward_rows(row[1]):
-                raise Problem("Không còn nhóm nào để chạy tiếp.")
-        elif data.get("groups"):
+        slot, link, round_no = self.db.execute(
+            "SELECT slot,link,round FROM forward_clusters WHERE id=?", (cid,)).fetchone()
+        if data.get("groups"):
+            # A new list (or the edited one): validate it like "check".
             self.forward_check({**data, "id": cid})
-        elif not row[0]:
-            raise Problem("Hãy kiểm tra danh sách trước khi bắt đầu.")
+        else:
+            if not link:
+                raise Problem("Hãy kiểm tra danh sách trước khi bắt đầu.")
+            rows = self.forward_rows(round_no)
+            if not rows:
+                raise Problem("Chưa có danh sách nào để bắt đầu.")
+            if any(r["state"] != "pending" or r["note"] for r in rows):
+                # Any earlier progress is wiped: Bắt đầu sends the whole saved
+                # list again from the top as a fresh round, never a resume.
+                self.forward_replace(cid, slot, link,
+                                     [{"key": r["key"], "link": r["link"]} for r in rows])
         return self._forward_begin(cid, data.get("gap"), data.get("retry_wait"))
 
     def _forward_pick(self, data):
@@ -3189,10 +3182,11 @@ class Backend:
             state["running"] = False
             state["phase"] = "paused"
             state["next_in"] = 0
+            state["reason"] = ""
         if cid is not None and cid in self.forward_clusters():
             self.forward_set(cid, "paused", "")
         self.notice_tab="forward"
-        self.notice = "Đã dừng chuyển tiếp. Danh sách còn lại được giữ để chạy tiếp."
+        self.notice = "Đã dừng chuyển tiếp. Tiến độ được giữ nguyên; bấm Bắt đầu để chạy lại từ đầu."
         return {"running": False, "id": cid or 0, "status": self.forward_status()}
 
     async def _forward_connect(self, client):

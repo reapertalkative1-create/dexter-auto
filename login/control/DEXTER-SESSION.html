@@ -610,7 +610,6 @@ html[data-standalone] .top{max-width:1090px;margin:auto;padding:2px 26px}
 <div class="fw-dialog-foot">
 <button type="button" class="primary" id="forwardStart" disabled>Thêm cụm</button>
 <button type="button" id="forwardStop" hidden>Dừng</button>
-<button type="button" id="forwardRestart" hidden>Bắt đầu lại</button>
 <button type="button" class="ghost danger" id="forwardClear" hidden>Bỏ chọn cụm</button>
 <span class="sub" id="forwardFootNote" role="status"></span>
 </div>
@@ -1944,8 +1943,7 @@ function forwardLoadForm(f){
  if(!f)return;
  for(const o of $("forwardSlot").children||[])o.selected=Number(o.value)===Number(f.slot||0);
  $("forwardPost").value=f.link||"";
- $("forwardList").value=(f.items||[]).filter(r=>r.state==="pending")
-  .map(r=>r.link||r.key).join("\n");
+ $("forwardList").value=(f.items||[]).map(r=>r.link||r.key).join("\n");
  forwardState.editing=f.id||0;forwardState.dirty=false;forwardState.invalid=[];
  forwardState.checkNote=null;forwardState.error="";forwardState.touched=true;
  forwardResetGroupPick();
@@ -2004,16 +2002,12 @@ function drawForwardClusters(clusters){
   bar.append(fill);
   li.append(bar);
   const foot=add("div","","fw-card-foot");
-  const cont=add("button",c.running?"Dừng":
-   ((c.pending||0)>0&&(c.done||0)>0?"Chạy tiếp":(c.pending||0)===0&&(c.total||0)>0?"Bắt đầu lại":"Bắt đầu"),
-   c.running?"ghost":"primary");
+  const cont=add("button",c.running?"Dừng":"Bắt đầu",c.running?"ghost":"primary");
   cont.type="button";
   cont.disabled=busy||(!c.running&&!(c.total||0));
   cont.onclick=async e=>{
    e.stopPropagation();
-   if(c.running)return forwardSend({do:"stop",id:c.id});
-   if((c.pending||0)===0&&(c.total||0)>0)return forwardSend({do:"restart",id:c.id});
-   return forwardSend({do:(c.pending||0)>0&&(c.done||0)>0?"continue":"start",id:c.id});
+   return forwardSend({do:c.running?"stop":"start",id:c.id});
   };
   const edit=add("button","Sửa","ghost");
   edit.type="button";
@@ -2156,15 +2150,10 @@ function drawForward(){
   else note="Dán link nhóm (tối đa 200 nhóm) rồi bấm Kiểm tra danh sách. Chỉ kiểm tra hình dạng link, không mở chat.";
  }
  $("forwardCheckNote").textContent=note;
- const hasQueue=total>0,changed=forwardChanged(f);
- const resumable=hasQueue&&pending>0&&!changed&&!!f&&(f.phase==="paused"||done>0);
- const finished=!!f&&!running&&hasQueue&&pending===0;
- $("forwardStart").textContent=f?(finished?"Bắt đầu lại":resumable?"Chạy tiếp":"Bắt đầu"):"Thêm cụm";
+ $("forwardStart").textContent=f?"Bắt đầu":"Thêm cụm";
  $("forwardStart").hidden=running;
  $("forwardStart").disabled=running||busy||!saved.length; $("forwardStop").hidden=!running;
  $("forwardStop").disabled=busy;
- $("forwardRestart").hidden=running||!f||!hasQueue||(!done&&!skipped&&f.phase!=="paused"&&f.phase!=="done");
- $("forwardRestart").disabled=busy;
  $("forwardClear").hidden=!f;
  $("forwardClear").disabled=busy||running;
  $("forwardClear").textContent=f?"Bỏ chọn cụm":"Xoá danh sách";
@@ -2185,7 +2174,7 @@ function drawForward(){
   ?("Đang có "+clusters.length+" cụm. Chọn một cụm ở danh sách bên trên hoặc điền form để thêm cụm mới.")
   :"Chưa có cụm nào. Chọn tài khoản, dán link bài và danh sách nhóm để tạo cụm đầu tiên.";
  else if(pending===0)statusText="Cụm #"+f.id+" đã xong vòng này: "+done+" đã gửi"+(skipped?", "+skipped+" bỏ qua":"")+".";
- else if(resumable)statusText="Cụm #"+f.id+" đã dừng: "+done+"/"+total+" đã gửi, còn "+pending+" nhóm chờ chạy tiếp.";
+ else if(f.phase==="paused"&&pending>0)statusText="Cụm #"+f.id+" đã dừng: "+done+"/"+total+" đã gửi, còn "+pending+" nhóm chờ. Bấm Bắt đầu để chạy lại từ đầu.";
  else statusText="Cụm #"+f.id+" sẵn sàng: "+pending+" nhóm chờ gửi.";
  $("forwardStatus").textContent=statusText;
  $("forwardReason").textContent=forwardState.error||(f?f.reason:"")||"";
@@ -2300,22 +2289,16 @@ $("forwardStart").onclick=async()=>{
   drawForward();
   return;
  }
- const hasQueue=(f.total||0)>0,pending=f.pending||0,done=f.done||0;
+ const hasQueue=(f.total||0)>0;
  const changed=forwardChanged(f);
- const restarting=hasQueue&&pending===0;
- if(hasQueue&&pending>0&&!changed&&(f.phase==="paused"||done>0)){
-  const res=await forwardSend({do:"continue",id:cid});
-  if(res){forwardState.checkNote=null;drawForward()}
-  return;
- }
- if(!hasQueue||changed||restarting){
+ if(!hasQueue||changed){
   if(!form.groups.trim()){
    forwardState.error=hasQueue
     ?"Thay đổi cần danh sách nhóm: dán lại link nhóm rồi bấm Kiểm tra danh sách."
     :"Dán danh sách nhóm rồi bấm Kiểm tra danh sách trước khi bắt đầu.";
    drawForward();return;
   }
-  const res=await forwardSend({do:hasQueue?"restart":"start",id:cid,...form});
+  const res=await forwardSend({do:"start",id:cid,...form});
   if(res){forwardState.dirty=false;forwardState.invalid=[];forwardState.checkNote=null;drawForward()}
   return;
  }
@@ -2325,19 +2308,6 @@ $("forwardStart").onclick=async()=>{
 $("forwardStop").onclick=()=>{
  const f=forwardCurrent();
  return forwardSend({do:"stop",id:f?f.id:undefined});
-};
-$("forwardRestart").onclick=async()=>{
- if(busy||!data?.forward)return;
- const f=forwardCurrent();
- if(!f)return;
- if(!await confirmAction("Bắt đầu lại từ nhóm đầu tiên? Những nhóm đã gửi trong vòng này sẽ được gửi lại."))return;
- const form=forwardForm();
- if(!form.groups.trim()&&forwardChanged(f)){
-  forwardState.error="Thay đổi cần danh sách nhóm: dán lại link nhóm rồi bấm Kiểm tra danh sách.";
-  drawForward();return;
- }
- const res=await forwardSend(form.groups.trim()?{do:"restart",id:f.id,...form}:{do:"restart",id:f.id});
- if(res){forwardState.dirty=false;forwardState.invalid=[];forwardState.checkNote=null;drawForward()}
 };
 $("forwardClear").onclick=async()=>{
  if(busy||!data?.forward)return;

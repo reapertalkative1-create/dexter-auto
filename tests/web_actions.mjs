@@ -382,7 +382,9 @@ await until(()=>$("bulkProgress").textContent.includes("xong"));
 // The picker list costs a walk over the whole shelf, so the page asks for it
 // only on the forward tab; say which tab this is, the way the panel does.
 listener({source:parent,origin:"https://dexter-auto.finnhr.workers.dev",data:{kind:"dexter-view",view:"forward"}});
-for(const id of ["forwardSlot","forwardPost","forwardList","forwardCheck","forwardStart","forwardStop","forwardRestart","forwardClear","forwardRowsList","forwardReason","forwardInvalidBox","forwardClusterList","forwardEmpty","forwardNew","forwardDialog","forwardViewDialog","forwardViewList"])assert(id in ids,"missing "+id);
+for(const id of ["forwardSlot","forwardPost","forwardList","forwardCheck","forwardStart","forwardStop","forwardClear","forwardRowsList","forwardReason","forwardInvalidBox","forwardClusterList","forwardEmpty","forwardNew","forwardDialog","forwardViewDialog","forwardViewList"])assert(id in ids,"missing "+id);
+assert(!("forwardRestart" in ids),"old restart button is gone");
+assert(!markup.includes("Chạy tiếp"),"continue label is gone");
 assert(/id="forwardList"[^>]*rows="8"/.test(markup),"group list box");
 await until(()=>$("forwardSlot").children.length===1);
 assert($("forwardSlot").children[0].textContent.includes("#1"),"picker names the account");

@@ -68,6 +68,20 @@ picks the cheapest option that never leaves a group empty-handed by accident.
   protected channel produces a slow retry loop rather than a request storm.
   This replaces the current `passed == 0 → halt` branch.
 
+## Stop and Bắt đầu (added 2026-12-28)
+
+- **Dừng** keeps the progress rows on screen (sent/skipped/pending counters)
+  and only pauses the cluster; the reason banner is cleared.
+- "Chạy tiếp" and the separate "Bắt đầu lại" button are removed. A stopped
+  cluster shows a single **Bắt đầu** on its card and in the edit form.
+- **Bắt đầu** builds a fresh round of the whole saved list (every group
+  `pending`, including groups sent or skipped before the stop) and starts from
+  the top. An edited list is validated first and used instead of the saved one.
+- Editing a stopped cluster loads the full saved list into the form, not just
+  the pending rows.
+- `POST /forward` accepts only `start` and `stop`; `continue` and `restart` are
+  rejected as invalid actions.
+
 ## Left to the builder
 
 - Exact Telethon error classes that mean "this chat refuses forwards"
