@@ -1778,6 +1778,23 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(ForwardFake.sends),3)
         self.assertEqual(len(set(ForwardFake.sends)),3)
 
+    async def test_forward_protocol_read_error_retries_once(self):
+        # A real run lost a group on "TypeNotFoundError: Could not find a
+        # matching Constructor ID". That is Telethon failing to read a reply,
+        # not the group refusing the post, so it gets the same one retry as a
+        # dropped connection instead of being dropped for good.
+        from telethon.errors.common import TypeNotFoundError
+        round_no=await self.forward_queue(["@GiaDinh","@ChoTot"])
+        ForwardFake.fail={"giadinh":[TypeNotFoundError(int("d49f34",16),b""),None]}
+        ForwardFake.stop_after=3
+        code,body=await self.request("/forward",{"do":"start","gap":[0,0],"retry_wait":0})
+        self.assertEqual(code,202,body)
+        await self.forward_finished()
+        rows=self.forward_states(round_no)
+        self.assertEqual(rows["username:giadinh"]["state"],"sent")
+        self.assertEqual(ForwardFake.attempts.count("giadinh"),2)
+        self.assertEqual(ForwardFake.sends.count("giadinh"),1)
+
     async def test_forward_network_error_retries_once(self):
         round_no=await self.forward_queue(["@GiaDinh","@ChoTot","@MeVaBe"])
         ForwardFake.fail={"chotot":[ConnectionError("rớt mạng"),None],

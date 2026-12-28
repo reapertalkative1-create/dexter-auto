@@ -1600,6 +1600,11 @@ def _forward_transient(exc):
     """True when a send failed on the network rather than on the group itself."""
     if isinstance(exc, (OSError, asyncio.TimeoutError, errors.TimedOutError)):
         return True
+    # Telethon failing to read a reply ("Could not find a matching Constructor
+    # ID") says nothing about the group: the same send may well work next time.
+    from telethon.errors.common import TypeNotFoundError
+    if isinstance(exc, TypeNotFoundError):
+        return True
     return isinstance(exc, errors.ServerError)
 
 
