@@ -396,7 +396,15 @@ html[data-view=forward] #forwardPage{display:grid;gap:10px;padding:10px 12px;ali
    no height limit, so it grew to thousands of pixels and the dialog clipped it:
    with no scrollbar inside the list and no overflow in the body, the rest of
    the groups could never be reached. */
-#forwardRowsList,#forwardViewList{list-style:none;margin:0;padding:0;flex:0 1 auto;min-height:0;max-height:300px;overflow:auto}
+#forwardRowsList,#forwardViewList,#forwardViewSessionList{list-style:none;margin:0;padding:0;flex:0 1 auto;min-height:0;max-height:300px;overflow:auto}
+.fw-session{display:grid;gap:3px;padding:7px 0;border-top:1px solid var(--line)}
+.fw-session:first-child{border-top:0}
+.fw-session-top{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.fw-session-top b{font:600 12px var(--mono)}
+.fw-session small{color:var(--sub);font-size:11.5px;overflow-wrap:anywhere}
+.fw-session small.pause{color:var(--warn)}
+.fw-session small.fail{color:var(--error)}
+.fw-session .fw-card-foot{margin-top:2px}
 .fw-row b{font-weight:500;overflow-wrap:anywhere}
 .fw-row small{overflow-wrap:anywhere}
 .fw-state{font:600 11px var(--mono);white-space:nowrap}
@@ -623,6 +631,10 @@ html[data-standalone] .top{max-width:1090px;margin:auto;padding:2px 26px}
 <div class="body">
 <p class="sub" id="forwardViewMeta"></p>
 <p class="fw-reason" id="forwardViewReason" role="alert"></p>
+<div class="fw-sessions" id="forwardViewSessions" hidden>
+<div class="fw-row fw-row-head"><span>Tài khoản</span><span>Trạng thái</span><span>Nhóm</span></div>
+<ul id="forwardViewSessionList"></ul>
+</div>
 <div class="fw-rows" id="forwardViewRows" hidden>
 <div class="fw-row fw-row-head"><span>Nhóm</span><span>Trạng thái</span><span>Lý do</span></div>
 <ul id="forwardViewList"></ul>
@@ -1913,6 +1925,54 @@ function forwardChipLabel(c){
  return c.hold?"chờ Telegram":c.running?"đang gửi":c.phase==="paused"?"tạm dừng":
   (c.pending||0)===0&&(c.total||0)>0?"xong vòng":"sẵn sàng";
 }
+// A cluster is many independent sessions; the card names how they are doing
+// so one account's wait or pause never reads as the whole job stopping.
+function forwardSessionSummary(c){
+ const parts=[];
+ if(c.sending)parts.push(c.sending+" phiên đang gửi");
+ if(c.holding)parts.push(c.holding+" chờ Telegram");
+ if(c.paused)parts.push(c.paused+" tạm dừng");
+ return parts.join(" · ");
+}
+function forwardSessionChip(s){
+ return s.hold?"chờ Telegram":s.running?"đang gửi":s.phase==="paused"?"tạm dừng":
+  (s.pending||0)===0&&(s.total||0)>0?"xong vòng":"sẵn sàng";
+}
+// One row per account: its own progress, its own countdown, its own Dừng.
+function drawForwardSessions(c){
+ const sessions=c.sessions||[];
+ const box=$("forwardViewSessions"),list=$("forwardViewSessionList");
+ if(!box||!list)return;
+ box.hidden=!sessions.length;
+ list.replaceChildren();
+ for(const s of sessions){
+  const li=add("li","","fw-session");
+  li.dataset.sid=String(s.id);
+  const head=add("div","","fw-session-top");
+  head.append(add("b","#"+s.slot),add("span",forwardSessionChip(s),"cluster-chip"+
+   (s.running&&!s.hold?" run":"")+((s.hold||(!s.running&&(s.pending||0)===0&&(s.total||0)>0))?" wait":"")));
+  li.append(head);
+  let meta=(s.done||0)+"/"+(s.total||0)+" nhóm";
+  if(s.skipped)meta+=" · "+s.skipped+" bỏ qua";
+  if(s.running&&s.next_in>0)meta+=s.hold?" · chờ "+forwardClock(s.next_in):" · kế tiếp "+forwardClock(s.next_in);
+  const small=add("small",meta);
+  if(s.reason)small.classList.add("fail");
+  else if(!s.running&&s.phase==="paused")small.classList.add("pause");
+  li.append(small);
+  if(s.reason){
+   const why=add("small",s.reason,"fail fw-card-why");
+   li.append(why);
+  }
+  const foot=add("div","","fw-card-foot");
+  const btn=add("button",s.running?"Dừng":"Bắt đầu","ghost");
+  btn.type="button";
+  btn.disabled=busy;
+  btn.onclick=()=>forwardSend({do:s.running?"stop":"start",id:c.id,session:s.id});
+  foot.append(btn);
+  li.append(foot);
+  list.append(li);
+ }
+}
 // The picker is a multi-select: one tick creates one cluster. While editing an
 // existing cluster only its own account is choosable.
 function forwardPicked(){
@@ -1954,7 +2014,10 @@ function forwardLoadForm(f){
  if(!f)return;
  for(const o of $("forwardSlot").children||[])o.selected=Number(o.value)===Number(f.slot||0);
  $("forwardPost").value=f.link||"";
- $("forwardList").value=(f.items||[]).map(r=>r.link||r.key).join("\n");
+ // Every session of a cluster walks the same list, so the form shows one
+ // session's rows instead of all of them concatenated.
+ const rows=f.session&&Array.isArray(f.session)?f.session:(f.sessions||[])[0]?.items||f.items||[];
+ $("forwardList").value=rows.map(r=>r.link||r.key).join("\n");
  forwardState.editing=f.id||0;forwardState.dirty=false;forwardState.invalid=[];
  forwardState.checkNote=null;forwardState.error="";forwardState.touched=true;
  forwardResetGroupPick();
@@ -1981,7 +2044,8 @@ function drawForwardClusters(clusters){
   li.onclick=e=>{if(!e.target.closest("button"))open()};
   li.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();open()}};
   const top=add("div","","fw-card-top");
-  top.append(add("b","Cụm #"+c.id+" · #"+c.slot));
+  const count=(c.sessions||[]).length;
+  top.append(add("b","Cụm #"+c.id+(count?" · "+count+" tài khoản":"")));
   const chip=add("span",forwardChipLabel(c),
    "cluster-chip"+(c.running&&!c.hold?" run":"")+
    ((c.hold||(!c.running&&(c.pending||0)===0&&(c.total||0)>0))?" wait":""));
@@ -1992,6 +2056,8 @@ function drawForwardClusters(clusters){
   body.append(add("b",line));
   let meta=(c.done||0)+"/"+(c.total||0)+" nhóm";
   if(c.skipped)meta+=" · "+c.skipped+" bỏ qua";
+  const parts=forwardSessionSummary(c);
+  if(parts)meta+=" · "+parts;
   if(c.running&&c.next_in>0){
    const left=Number(c.next_in);
    meta+=c.hold?" · chờ Telegram "+forwardClock(left):" · kế tiếp "+forwardClock(left);
@@ -2054,13 +2120,16 @@ function openForwardView(cid){
  const c=forwardCluster(cid);
  if(!c)return;
  forwardState.view=cid;
- $("forwardViewTitle").textContent="Cụm #"+c.id+" · #"+c.slot;
+ const count=(c.sessions||[]).length;
+ $("forwardViewTitle").textContent="Cụm #"+c.id+(count?" · "+count+" tài khoản":"");
  $("forwardViewChip").textContent=forwardChipLabel(c);
  let meta=(c.done||0)+"/"+(c.total||0)+" nhóm";
  if(c.skipped)meta+=" · "+c.skipped+" bỏ qua";
- if(c.running&&c.hold&&c.next_in>0)meta+=" · chờ Telegram "+forwardClock(c.next_in);
+ const parts=forwardSessionSummary(c);
+ if(parts)meta+=" · "+parts;
  if(c.link)meta+=" · "+c.link;
  $("forwardViewMeta").textContent=meta;
+ drawForwardSessions(c);
  $("forwardViewReason").textContent=c.reason||"";
  const words={pending:"Chờ gửi",sent:"Đã gửi",skipped:"Bỏ qua"};
  const items=c.items||[];
@@ -2131,12 +2200,14 @@ function drawForward(){
  if(forwardState.editing&&groupSel.value){groupSel.value="";}
  const free=saved.filter(a=>!a.cluster||a.cluster===forwardState.editing).length;
  const picked=forwardPicked();
+ const held=(f&&(f.sessions||[]).map(s=>s.slot))||[];
  $("forwardSlotNote").textContent=!saved.length
   ?"Chưa có tài khoản nào dùng được: cần tệp .session, API ID/Hash và phiên chưa bị thu hồi."
   :forwardState.editing
-   ?("Cụm #"+forwardState.editing+" dùng tài khoản #"+(f?f.slot:"")+". Mỗi cụm một tài khoản.")
+   ?("Cụm #"+forwardState.editing+" dùng "+held.length+" tài khoản: "+
+     (held.map(n=>"#"+n).join(", ")||"chưa có")+". Bấm Sửa chỉ để đổi bài viết và danh sách nhóm.")
    :(free+" / "+saved.length+" tài khoản đang rảnh · đã chọn "+picked.length+
-     (picked.length>1?" — mỗi tài khoản sẽ thành một cụm riêng.":"."));
+     (picked.length>1?" — các tài khoản sẽ chạy chung trong một cụm, mỗi tài khoản một phiên riêng.":"."));
  $("forwardPost").disabled=running;
  $("forwardList").disabled=running;
  const lines=forwardLineCount();
@@ -2274,9 +2345,8 @@ $("forwardCheck").onclick=async()=>{
  forwardState.dirty=false;
  forwardState.editing=res.id||0;
  forwardState.invalid=(res.items||[]).filter(it=>it.state==="invalid");
- const made=res.created||1;
  forwardState.checkNote=res.valid+" nhóm hợp lệ"+(res.invalid?", "+res.invalid+" dòng bỏ qua.":".")+
-  (made>1?" Đã tạo "+made+" cụm.":(res.id?" Đã lưu vào cụm #"+res.id+".":""));
+  (res.id?" Đã lưu vào cụm #"+res.id+(form.slots.length>1?" ("+form.slots.length+" tài khoản).":"."):"");
  $("forwardPost").value=res.link||form.link;
  forwardState.touched=true;
  forwardState.error="";
@@ -2289,8 +2359,8 @@ $("forwardStart").onclick=async()=>{
  const form=forwardForm();
  const cid=f?f.id:0;
  if(!f){
-  // No cluster picked: this button makes one cluster per ticked account and
-  // starts each of them.
+  // No cluster picked: every ticked account goes into one cluster, each account
+  // as its own session, and the whole cluster starts.
   if(!form.slots.length){
    forwardState.error="Tick ít nhất một tài khoản gửi.";
    drawForward();return;
@@ -2302,7 +2372,7 @@ $("forwardStart").onclick=async()=>{
   const res=await forwardSend({do:"check",...form});
   if(!res)return;
   forwardState.editing=0;forwardState.dirty=false;forwardState.invalid=[];forwardState.checkNote=null;
-  for(const id of (res.ids||[]))await forwardSend({do:"start",id});
+  if(res.id)await forwardSend({do:"start",id:res.id});
   drawForward();
   return;
  }

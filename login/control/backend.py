@@ -1931,7 +1931,7 @@ class Backend:
                 "done": done, "pending": pending, "skipped": skipped,
                 "total": total, "items": items, "sessions": sessions,
                 "count": len(sessions),
-                "sending": sum(1 for s in sessions if s["running"]),
+                "sending": sum(1 for s in sessions if s["running"] and not s["hold"]),
                 "holding": sum(1 for s in sessions if s["hold"]),
                 "paused": sum(1 for s in sessions
                               if not s["running"] and s["phase"] == "paused")}

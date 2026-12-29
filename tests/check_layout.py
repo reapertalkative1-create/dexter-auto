@@ -160,7 +160,9 @@ try {
   "held cluster shows the wait chip");
  const holdMeta=await holdCard.locator(".fw-card-body small").first().textContent();
  assert.ok(holdMeta.includes("chờ Telegram 8:33:58"),"hold countdown on card: "+holdMeta);
- assert.ok(holdMeta.includes("0/30 nhóm"),"hold keeps its counters: "+holdMeta);
+ assert.ok(holdMeta.includes("0/60 nhóm"),"hold keeps its counters: "+holdMeta);
+ assert.ok(holdMeta.includes("1 phiên đang gửi"),"a held sibling is not counted as sending: "+holdMeta);
+ assert.ok(holdMeta.includes("1 chờ Telegram"),"the hold is named once per session: "+holdMeta);
  const holdWhy=await holdCard.locator(".fw-card-why").textContent();
  assert.ok(holdWhy.includes("tự chạy tiếp"),"hold reason on card: "+holdWhy);
  assert.equal((await holdCard.locator(".fw-card-foot button").first().textContent()).trim(),"Dừng",
@@ -196,30 +198,48 @@ def seed(c):
     from backend import check_config
     b.config = check_config("1234", "b" * 32)
     # One paused cluster with more groups than fit in the list: the detail
-    # dialog and the edit form both have to scroll it, never clip it.
+    # dialog and the edit form both have to scroll it, never clip it. A cluster
+    # is one post sent by several accounts, so it holds two sessions here.
     with b.db:
-        b.db.execute("INSERT INTO forward_clusters(slot,link,round,phase,reason)"
-                     " VALUES(1,'https://t.me/kenh/12',1,'paused','')")
+        b.db.execute("INSERT INTO forward_clusters(link,created) VALUES('https://t.me/kenh/12',0)")
+        b.db.execute("INSERT INTO forward_sessions(cluster,slot,round,phase,reason)"
+                     " VALUES(1,1,1,'paused','')")
+        b.db.execute("INSERT INTO forward_sessions(cluster,slot,round,phase,reason)"
+                     " VALUES(1,2,2,'paused','')")
         b.db.executemany(
             "INSERT INTO forward_group(round,key,link,title,state,note,at)"
             " VALUES(1,?,?,?,?,'',0)",
             [(f"username:nhom{i}", f"https://t.me/baobanthantai7979yoko{i}", "",
               "sent" if i == 1 else "pending")
              for i in range(1, 41)])
-    # A second cluster parked by a Telegram FloodWait: the card has to show the
-    # wait chip, countdown and reason while its queue stays untouched.
-    with b.db:
-        b.db.execute("INSERT INTO forward_clusters(slot,link,round,phase,reason)"
-                     " VALUES(2,'https://t.me/kenh/99',2,'running','')")
         b.db.executemany(
             "INSERT INTO forward_group(round,key,link,title,state,note,at)"
             " VALUES(2,?,?,?,?,'',0)",
-            [(f"username:nhomc{i}", f"https://t.me/nhomc{i}", "", "pending")
-             for i in range(1, 31)])
-    b.forward_runs[2]={"id":2,"phase":"running","round":2,"running":True,
-                       "hold":"flood","next_in":30838,
+            [(f"username:nhom{i}", f"https://t.me/baobanthantai7979yoko{i}", "",
+              "sent" if i <= 2 else "pending")
+             for i in range(1, 41)])
+    # A second cluster whose first session is parked by a Telegram FloodWait:
+    # the card has to show the wait chip, countdown and reason while the other
+    # session keeps sending and the queue stays untouched.
+    with b.db:
+        b.db.execute("INSERT INTO forward_clusters(link,created) VALUES('https://t.me/kenh/99',0)")
+        b.db.execute("INSERT INTO forward_sessions(cluster,slot,round,phase,reason)"
+                     " VALUES(2,3,3,'running','')")
+        b.db.execute("INSERT INTO forward_sessions(cluster,slot,round,phase,reason)"
+                     " VALUES(2,4,4,'running','')")
+        for round_no in (3, 4):
+            b.db.executemany(
+                "INSERT INTO forward_group(round,key,link,title,state,note,at)"
+                " VALUES(?,?,?,?,?,'',0)",
+                [(round_no, f"username:nhomc{i}", f"https://t.me/nhomc{i}", "", "pending")
+                 for i in range(1, 31)])
+    b.forward_runs[3]={"id":3,"cluster":2,"session":3,"phase":"running","round":3,
+                       "running":True,"hold":"flood","next_in":30838,
                        "reason":"Telegram yêu cầu đợi 8 giờ 33 phút. Cụm tự chạy tiếp khi hết đợi.",
-                       "sent":0,"failed":0,"slot":2,"gap":(150,180)}
+                       "sent":0,"failed":0,"slot":3,"gap":(150,180)}
+    b.forward_runs[4]={"id":4,"cluster":2,"session":4,"phase":"running","round":4,
+                       "running":True,"hold":"","next_in":95,
+                       "reason":"","sent":5,"failed":0,"slot":4,"gap":(150,180)}
 
 
 async def main():
