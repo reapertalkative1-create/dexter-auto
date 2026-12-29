@@ -206,6 +206,8 @@ class Local(unittest.IsolatedAsyncioTestCase):
         await self.ctrl.open(True,Fake)
         self.b=self.ctrl.backend
         self.auth={"host":self.ctrl.host,"x-dexter":self.ctrl.token,"origin":self.ctrl.origin,"content-type":"application/json"}
+    def forward_one(self):
+        return self.b.forward_status()["clusters"][0]["sessions"][0]
     async def asyncTearDown(self):
         await self.ctrl.close()
         self.tmp.cleanup()
@@ -1598,7 +1600,8 @@ class Local(unittest.IsolatedAsyncioTestCase):
         stopped=(await self.request("/forward",{"do":"stop"}))[1]
         self.assertFalse(stopped["running"])
         cleared=(await self.request("/forward",{"do":"clear"}))[1]
-        self.assertEqual(cleared["total"],0)
+        self.assertEqual(cleared["clusters"],[])
+        self.assertEqual(cleared["count"],0)
         self.assertEqual(self.b.forward_restore()["link"],"")
 
     async def stop_forward_tasks(self):
@@ -1625,7 +1628,7 @@ class Local(unittest.IsolatedAsyncioTestCase):
                                                  "link":"https://t.me/kenh/12",
                                                  "groups":"\n".join(groups)})
         self.assertEqual(code,202,body)
-        return body["status"]["round"]
+        return body["status"]["clusters"][0]["sessions"][0]["round"]
 
     async def forward_finished(self):
         for _ in range(500):
@@ -1651,7 +1654,7 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(ForwardFake.sends),1)
         # Stop keeps the progress on screen so the user can read who got the
         # post; nothing is wiped until Bắt đầu is pressed.
-        status=self.b.forward_status()
+        status=self.forward_one()
         self.assertEqual(status["phase"],"paused")
         self.assertEqual(status["done"],1)
         self.assertEqual(status["pending"],2)
@@ -1697,7 +1700,7 @@ class Local(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(code,202,body)
             hold=None
             for _ in range(300):
-                view=self.b.forward_status()
+                view=self.forward_one()
                 if view.get("hold")=="flood":
                     hold=view;break
                 await asyncio.sleep(0.01)
@@ -1724,7 +1727,7 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ForwardFake.attempts.count("giadinh"),1)
         self.assertEqual(ForwardFake.attempts.count("mevabe"),0)
         self.assertEqual(ForwardFake.sends.count("chotot"),1)
-        view=self.b.forward_status()
+        view=self.forward_one()
         self.assertEqual(view["hold"],"")
         self.assertEqual(view["reason"],"")
         self.assertEqual(view["phase"],"paused")
@@ -1737,11 +1740,11 @@ class Local(unittest.IsolatedAsyncioTestCase):
         code,body=await self.request("/forward",{"do":"start","gap":[1,1],"retry_wait":0})
         self.assertEqual(code,202,body)
         for _ in range(300):
-            if self.b.forward_status().get("hold")=="flood":break
+            if self.forward_one().get("hold")=="flood":break
             await asyncio.sleep(0.01)
         else:
             self.fail("cluster did not hold for FloodWait")
-        view=self.b.forward_status()
+        view=self.forward_one()
         self.assertIn("11 phút 54 giây",view["reason"])
         task=next(iter(self.b.forward_tasks.values()))
         self.assertIsNotNone(task)
@@ -1751,7 +1754,7 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(body["running"])
         await asyncio.wait_for(asyncio.gather(task,return_exceptions=True),2)
         self.assertLess(time.monotonic()-started,2)
-        view=self.b.forward_status()
+        view=self.forward_one()
         self.assertFalse(view["running"])
         self.assertEqual(view["phase"],"paused")
         self.assertEqual(view["hold"],"")
@@ -1782,7 +1785,7 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows["username:chotot"]["note"],
                          "Nhóm đang hạn chế gửi tin, chờ 120 giây.")
         self.assertEqual(rows["username:giadinh"]["state"],"sent")
-        view=self.b.forward_status()
+        view=self.forward_one()
         self.assertEqual(view["hold"],"")
         self.assertEqual(ForwardFake.attempts,["chotot","giadinh"])
         self.assertEqual(ForwardFake.sends,["giadinh"])
@@ -1797,7 +1800,7 @@ class Local(unittest.IsolatedAsyncioTestCase):
         code,body=await self.request("/forward",{"do":"start","gap":[0,0],"retry_wait":0})
         self.assertEqual(code,202,body)
         for _ in range(300):
-            view=self.b.forward_status()
+            view=self.forward_one()
             if view.get("hold")=="flood":
                 self.assertIn("Telegram yêu cầu đợi 1 giây",view["reason"])
                 self.assertEqual(view["pending"],1)
@@ -1811,7 +1814,7 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows["username:giadinh"]["state"],"sent")
         self.assertEqual(self.b.forward_restore()["round"],round_no)
         self.assertEqual(ForwardFake.sends,["giadinh"])
-        view=self.b.forward_status()
+        view=self.forward_one()
         self.assertEqual(view["hold"],"")
         self.assertEqual(view["reason"],"")
 
@@ -1825,7 +1828,7 @@ class Local(unittest.IsolatedAsyncioTestCase):
         code,body=await self.request("/forward",{"do":"start","gap":[0,0],"retry_wait":0})
         self.assertEqual(code,202,body)
         for _ in range(300):
-            view=self.b.forward_status()
+            view=self.forward_one()
             if view.get("hold")=="flood":
                 self.assertTrue(view["running"])
                 self.assertIn("Telegram yêu cầu đợi 1 giây",view["reason"])
@@ -1842,7 +1845,7 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows["username:chotot"]["state"],"sent")
         self.assertEqual(ForwardFake.sends,["chotot"])
         self.assertEqual(self.b.forward_restore()["round"],round_no)
-        self.assertEqual(self.b.forward_status()["hold"],"")
+        self.assertEqual(self.forward_one()["hold"],"")
 
     async def test_forward_join_flood_wait_holds_and_retries_join(self):
         # The real incident started on JoinChannelRequest: the wait is still
@@ -1854,7 +1857,7 @@ class Local(unittest.IsolatedAsyncioTestCase):
         code,body=await self.request("/forward",{"do":"start","gap":[0,0],"retry_wait":0})
         self.assertEqual(code,202,body)
         for _ in range(300):
-            view=self.b.forward_status()
+            view=self.forward_one()
             if view.get("hold")=="flood":
                 self.assertEqual(ForwardFake.joins,[])
                 self.assertEqual(ForwardFake.sends,[])
@@ -2017,7 +2020,7 @@ class Local(unittest.IsolatedAsyncioTestCase):
         code,body=await self.request("/forward",{"do":"start","gap":[0,0],"retry_wait":0})
         self.assertEqual(code,202,body)
         await self.forward_finished()
-        status=self.b.forward_status()
+        status=self.forward_one()
         self.assertFalse(status["running"])
         self.assertEqual(status["phase"],"paused")
         self.assertEqual(status["reason"],"Phiên đã bị thu hồi. Đăng nhập lại tài khoản này.")
@@ -2110,7 +2113,7 @@ class Local(unittest.IsolatedAsyncioTestCase):
         rows=self.forward_states(round_no)
         self.assertEqual({r["state"] for r in rows.values()},{"skipped"})
         self.assertIn("không cho chuyển tiếp",rows["username:giadinh"]["note"])
-        status=self.b.forward_status()
+        status=self.forward_one()
         self.assertTrue(status["running"])
         self.assertGreater(status["next_in"],0)
         # Stop only so the background task does not outlive the test.
@@ -2133,7 +2136,7 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(body["running"])
         await asyncio.wait_for(asyncio.gather(task,return_exceptions=True),2)
         self.assertLess(time.monotonic()-started,2)
-        status=self.b.forward_status()
+        status=self.forward_one()
         self.assertFalse(status["running"])
         self.assertEqual(status["phase"],"paused")
         self.assertEqual(status["done"],1)

@@ -34,6 +34,11 @@ MAX_IMPORT = 4 * 1024 * 1024
 # batch and the backend runs it at a bounded width.
 IMPORT_LIMIT = MAX_SLOTS
 IMPORT_REPORT = 500
+# The local event log keeps the newest rows only: enough to explain what the
+# last runs did without turning the SQLite file into an archive.
+LOG_LIMIT = 1000
+LOG_AREAS = ("forward", "account", "proxy", "system")
+LOG_LEVELS = ("info", "warn", "error")
 SESSION_MAGIC = b"SQLite format 3\x00"
 SESSION_SCHEMA = 7
 HEALTH_DEAD = ("revoked", "banned", "deleted", "missing")
@@ -1588,6 +1593,32 @@ def _forward_span(seconds):
     return f"{secs} giây"
 
 
+def _forward_flood_reason(seconds):
+    """The one wording for a FloodWait hold, built from the live remaining."""
+    return (f"Telegram yêu cầu đợi {_forward_span(seconds)}. "
+            "Cụm tự chạy tiếp khi hết đợi.")
+
+
+_LOG_URL = re.compile(r"https?://\S+", re.I)
+_LOG_TME = re.compile(r"\bt\.me/\S*", re.I)
+_LOG_MENTION = re.compile(r"@\w+")
+_LOG_TOKEN = re.compile(r"\btoken\s*[=:]\s*\S+", re.I)
+_LOG_HEX = re.compile(r"\b[0-9a-f]{16,}\b", re.I)
+
+
+def _log_text(message):
+    """One log line with no link, username or secret left in it.
+
+    The log is read on screen and exported to a text file, so the message has
+    to stand on its own: links, mentions, tokens and long hex strings are
+    removed before the row is stored, and the rest is cut to one short line.
+    """
+    text = " ".join(str(message or "").split())
+    for pattern in (_LOG_URL, _LOG_TME, _LOG_MENTION, _LOG_TOKEN, _LOG_HEX):
+        text = pattern.sub("", text)
+    return " ".join(text.split())[:300].strip()
+
+
 def _group_key(text):
     """Identity of one group: "username:x", "id:n" or "invite:hash"."""
     kind, value = _resolve_link(text)
@@ -1808,6 +1839,14 @@ class Backend:
                             " slot INTEGER NOT NULL UNIQUE, round INTEGER NOT NULL,"
                             " phase TEXT NOT NULL DEFAULT 'ready',"
                             " reason TEXT NOT NULL DEFAULT '')")
+            # The web "Nhật ký hệ thống" page only presents these rows; the
+            # backend decides what is worth remembering.
+            self.db.execute("CREATE TABLE IF NOT EXISTS system_log("
+                            " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                            " at INTEGER NOT NULL,"
+                            " level TEXT NOT NULL DEFAULT 'info',"
+                            " area TEXT NOT NULL DEFAULT 'system',"
+                            " message TEXT NOT NULL DEFAULT '')")
             # The old shape kept one account per cluster row. Its progress is
             # thrown away on purpose (the user's call): a cluster was never a
             # job, so there is nothing to carry into a session.
@@ -1818,6 +1857,7 @@ class Backend:
                 self.db.execute("CREATE TABLE forward_clusters("
                                 " id INTEGER PRIMARY KEY, link TEXT NOT NULL,"
                                 " created INTEGER NOT NULL DEFAULT 0)")
+        self.log_event("system", f"DEXTER khởi động, phiên bản {VERSION}.")
         # Only accounts that actually own a config file can contribute one. Asking
         # every stored slot meant one disk open per account at launch (about four
         # seconds on a full 50,000-account shelf) to learn that almost all of them
@@ -1894,13 +1934,19 @@ class Backend:
         done = sum(1 for r in rows if r["state"] == "sent")
         pending = sum(1 for r in rows if r["state"] == "pending")
         skipped = sum(1 for r in rows if r["state"] == "skipped")
+        hold = state.get("hold", "")
+        next_in = int(state.get("next_in", 0) or 0)
+        if hold:
+            # Built from the live remaining seconds, so the sentence and the
+            # countdown on screen always come from the same number.
+            reason = _forward_flood_reason(next_in)
+        else:
+            reason = state.get("reason") or session["reason"] or ""
         return {"id": session["id"], "cluster": session["cluster"],
                 "slot": session["slot"], "round": session["round"],
                 "phase": state.get("phase") or session["phase"] or "ready",
                 "running": bool(state.get("running")),
-                "hold": state.get("hold", ""),
-                "reason": state.get("reason") or session["reason"] or "",
-                "next_in": state.get("next_in", 0),
+                "hold": hold, "reason": reason, "next_in": next_in,
                 "done": done, "pending": pending, "skipped": skipped,
                 "total": len(rows), "items": rows}
 
@@ -1923,20 +1969,14 @@ class Backend:
             phase = "ready" if row[1] else "idle"
         else:
             phase = "idle"
-        # The card shows the first wait it finds: a sibling still sending has no
-        # countdown of its own to show, and the user reads one line per state.
-        hold = next((s["hold"] for s in sessions if s["hold"]), "")
-        reason = next((s["reason"] for s in sessions if s["reason"]), "")
-        next_in = next((s["next_in"] for s in sessions if s["next_in"]), 0)
-        items = [dict(item, session=s["id"], slot=s["slot"])
-                 for s in sessions for item in s["items"]]
-        head = sessions[0] if sessions else {"slot": 0, "round": 0}
+        # Cluster facts only: no single session's hold, reason, countdown or
+        # items leak onto the card. Details live in sessions[].
         return {"id": row[0], "link": row[1], "created": row[2],
-                "slot": head["slot"], "round": head["round"],
-                "phase": phase, "running": running, "hold": hold,
-                "reason": reason, "next_in": next_in,
+                "phase": phase, "running": running,
                 "done": done, "pending": pending, "skipped": skipped,
-                "total": total, "items": items, "sessions": sessions,
+                "total": total,
+                "percent": round(100 * done / total) if total else 0,
+                "sessions": sessions,
                 "count": len(sessions),
                 "sending": sum(1 for s in sessions if s["running"] and not s["hold"]),
                 "holding": sum(1 for s in sessions if s["hold"]),
@@ -2018,15 +2058,74 @@ class Backend:
             for s in sessions:
                 self.forward_runs.pop(s["id"], None)
                 self.forward_tasks.pop(s["id"], None)
+        self.log_event("forward", f"Đã xoá cụm #{cid}.")
 
     def forward_clear(self):
         """Remove every cluster and its queue. Used by the old route."""
-        for cid in self.forward_clusters():
+        ids = self.forward_clusters()
+        for cid in ids:
             self.forward_remove(cid)
         with self.db:
             self.db.execute("DELETE FROM forward_group")
             self.db.execute("DELETE FROM settings WHERE key IN"
                             " ('forward_slot','forward_link','forward_round')")
+        self.log_event("forward", "Đã xoá mọi cụm chuyển tiếp.")
+
+    def log_event(self, area, message, level="info"):
+        """Append one sanitized line to the local system log.
+
+        A failed write must never break the action that was being logged, so
+        every database error is swallowed here. Invalid arguments are a caller
+        bug and still raise, which keeps the tests honest.
+        """
+        area = str(area or "")
+        level = str(level or "")
+        if area not in LOG_AREAS:
+            raise ValueError(f"unknown log area: {area}")
+        if level not in LOG_LEVELS:
+            raise ValueError(f"unknown log level: {level}")
+        text = _log_text(message)
+        if not text:
+            return
+        try:
+            with self.db:
+                self.db.execute(
+                    "INSERT INTO system_log(at,level,area,message) VALUES(?,?,?,?)",
+                    (int(time.time()), level, area, text))
+                self.db.execute(
+                    "DELETE FROM system_log WHERE id IN (SELECT id FROM system_log"
+                    " ORDER BY id DESC LIMIT -1 OFFSET ?)", (LOG_LIMIT,))
+        except Exception:
+            # The log is an observer; losing a line is better than failing the
+            # operation that asked for it.
+            return
+
+    def system_logs(self, limit=300, area=""):
+        """Newest first, optionally narrowed to one area."""
+        area = str(area or "")
+        if area and area not in LOG_AREAS:
+            raise ValueError(f"unknown log area: {area}")
+        try:
+            limit = int(limit)
+        except (TypeError, ValueError):
+            limit = 300
+        limit = max(1, min(LOG_LIMIT, limit))
+        if area:
+            rows = self.db.execute(
+                "SELECT id,at,level,area,message FROM system_log"
+                " WHERE area=? ORDER BY id DESC LIMIT ?", (area, limit))
+        else:
+            rows = self.db.execute(
+                "SELECT id,at,level,area,message FROM system_log"
+                " ORDER BY id DESC LIMIT ?", (limit,))
+        return [{"id": r[0], "at": r[1], "level": r[2],
+                 "area": r[3], "message": r[4]} for r in rows]
+
+    def clear_logs(self):
+        """Empty the log, then leave one audit line saying it was cleared."""
+        with self.db:
+            self.db.execute("DELETE FROM system_log")
+        self.log_event("system", "Đã xoá nhật ký hệ thống.")
 
     def forward_rows(self, round_no):
         return [{"key": key, "link": link, "title": title,
@@ -2384,6 +2483,9 @@ class Backend:
             if self.proxy_job:
                 self.proxy_job["running"] = False
                 self.proxy_job["done"] = self.proxy_job["total"]
+                self.log_event("proxy", f"Đã kiểm tra {len(rows)} proxy: "
+                                        f"{self.proxy_job['alive']} sống, "
+                                        f"{self.proxy_job['dead']} chết.")
                 self.notice_tab="manager"
                 self.notice = (f"Đã kiểm tra {len(rows)} proxy: {self.proxy_job['alive']} sống, "
                                f"{self.proxy_job['dead']} chết.")
@@ -2983,6 +3085,9 @@ class Backend:
                 self.bulk["running"] = False
                 self.bulk["active"] = 0
                 self.bulk["done"] = len(self.bulk["slots"])
+            self.log_event("account" if op in ("health", "connect", "check") else "system",
+                           f"Đã kiểm tra sức khoẻ {len(slots)} tài khoản." if op == "health"
+                           else f"Đã hoàn tất thao tác hàng loạt cho {len(slots)} tài khoản.")
             self.notice_tab="manager"
             self.notice = (f"Đã kiểm tra sức khoẻ {len(slots)} tài khoản." if op == "health"
                            else f"Đã hoàn tất thao tác hàng loạt cho {len(slots)} tài khoản.")
@@ -3066,6 +3171,7 @@ class Backend:
             self.forward_replace(cid, link, valid)
         bad = len(items) - len(valid)
         made = len(self.forward_sessions(cid))
+        self.log_event("forward", f"Đã lưu cụm #{cid} · {len(valid)} nhóm · {made} tài khoản.")
         self.notice_tab="forward"
         self.notice = (f"{len(valid)} nhóm hợp lệ, {bad} dòng bỏ qua."
                        if bad else f"{len(valid)} nhóm hợp lệ.")
@@ -3096,31 +3202,26 @@ class Backend:
         return cid
 
     def forward_status(self, saved=True):
-        """Every cluster's counters, plus the picker list when asked.
+        """The cluster list, plus the picker list when asked.
 
-        The old shape is still on top for a single cluster, so a caller that
-        only ever had one keeps working: the first cluster's fields are also
-        returned at the top level and "clusters" adds the rest.
+        There is no first-cluster copy at the top level any more: a cluster is
+        an aggregate, and every per-account fact lives under its sessions.
         """
         # The picker list walks the shelf, so it is built once and passed in.
         # A boolean means "build it if true", which keeps old callers working.
         saved = saved if isinstance(saved, list) else (self.forward_saved() if saved else [])
         ids = self.forward_clusters()
         clusters = [self.forward_cluster(cid) for cid in ids]
-        head = clusters[0] if clusters else {
-            "id": 0, "slot": 0, "link": "", "round": 0, "phase": "idle",
-            "running": False, "hold": "", "reason": "", "next_in": 0, "done": 0,
-            "pending": 0, "skipped": 0, "total": 0, "items": [], "sessions": [],
-            "count": 0, "sending": 0, "holding": 0, "paused": 0}
-        view = {key: head[key] for key in ("phase", "running", "hold", "slot", "link",
-                                           "round", "done", "pending", "total",
-                                           "next_in", "reason", "items", "sessions",
-                                           "count", "sending", "holding", "paused")}
-        view["saved"] = saved
-        view["slots"] = [item["slot"] for item in saved]
-        view["clusters"] = clusters
-        view["count"] = len(clusters)
-        return view
+        running = any(c["running"] for c in clusters)
+        if running:
+            phase = "running"
+        elif any(c["phase"] == "paused" for c in clusters):
+            phase = "paused"
+        else:
+            phase = "ready" if clusters else "idle"
+        return {"saved": saved, "slots": [item["slot"] for item in saved],
+                "clusters": clusters, "count": len(clusters),
+                "running": running, "phase": phase}
 
     def forward_restore(self):
         """The first cluster's first session, in the old single-queue shape."""
@@ -3320,6 +3421,10 @@ class Backend:
             self.forward_tasks[session["id"]] = asyncio.create_task(
                 self._forward_run(session["id"]))
             started.append(session)
+            waiting = sum(1 for r in self.forward_rows(session["round"])
+                          if r["state"] == "pending")
+            self.log_event("forward", f"Bắt đầu cụm #{cid} · tài khoản #{slot}"
+                                      f" · {waiting} nhóm chờ.")
         total = sum(1 for s in started
                     for r in self.forward_rows(s["round"]) if r["state"] == "pending")
         self.notice_tab="forward"
@@ -3366,6 +3471,10 @@ class Backend:
                 state["reason"] = ""
             with suppress(Exception):
                 self.forward_set(one, "paused", "")
+            with suppress(Exception):
+                session = self.forward_session(one)
+                self.log_event("forward", f"Đã dừng tài khoản #{session['slot']}"
+                                          f" (cụm #{session['cluster']}).")
         self.notice_tab="forward"
         self.notice = "Đã dừng chuyển tiếp. Tiến độ được giữ nguyên; bấm Bắt đầu để chạy lại từ đầu."
         return {"running": False, "id": (sid or cid or 0), "status": self.forward_status()}
@@ -3387,8 +3496,8 @@ class Backend:
         alive = getattr(client, "is_connected", None)
         if alive is not None and alive():
             return True
-        self.notice_tab = "forward"
-        self.notice = "Mất kết nối tới Telegram. Đang kết nối lại."
+        # Reconnecting is routine and belongs to the session detail; writing a
+        # top-of-tab notice here would overwrite the round's own message.
         with suppress(Exception):
             await asyncio.wait_for(client.disconnect(), 8)
         try:
@@ -3396,6 +3505,18 @@ class Backend:
         except Exception:
             return False
         return alive is None or alive()
+
+    def _forward_round_log(self, state, slot):
+        """One line per finished round: how many groups took the post, how many did not.
+
+        The rows are read before `forward_cycle` clears them, and the message
+        carries counts only: a skip is never named in the log.
+        """
+        rows = self.forward_rows(state["round"])
+        sent = sum(1 for r in rows if r["state"] == "sent")
+        skipped = sum(1 for r in rows if r["state"] == "skipped")
+        self.log_event("forward",
+                       f"Tài khoản #{slot} xong vòng: {sent} đã gửi, {skipped} bỏ qua.")
 
     async def _forward_run(self, sid):
         """Run passes over one session's list until stopped.
@@ -3490,12 +3611,16 @@ class Backend:
                     # than hammering Telegram or killing the cluster.
                     wait = state.get("gap") or FORWARD_GAP
                     state["next_in"] = random.randint(*wait)
+                    self.log_event("forward", f"Tài khoản #{slot}: không nhóm nào"
+                                              f" nhận bài, chờ {state['next_in']} giây"
+                                              " rồi dựng vòng mới.", "warn")
                     self.notice_tab="forward"
                     self.notice = ("Không nhóm nào nhận được bài ở vòng này. "
                                    f"Thử lại sau {state['next_in']} giây.")
                     await self._forward_wait(state, state["next_in"])
                     if not state["running"]:
                         return
+                    self._forward_round_log(state, slot)
                     total = self.forward_cycle(sid)
                     state["sent"] = 0
                     state["failed"] = 0
@@ -3505,6 +3630,7 @@ class Backend:
                     self.notice = f"Chưa nhóm nào nhận được bài. Đã dựng lại vòng {total} nhóm."
                     continue
                 # A full pass is done: clear it and shuffle a fresh round.
+                self._forward_round_log(state, slot)
                 total = self.forward_cycle(sid)
                 state["sent"] = 0
                 state["failed"] = 0
@@ -3599,9 +3725,8 @@ class Backend:
                     wait = state.get("retry_wait")
                     wait = FORWARD_RETRY_WAIT if wait is None else wait
                     state["next_in"] = wait
-                    self.notice_tab="forward"
-                    self.notice = (f"Lỗi mạng khi gửi nhóm {row['link'] or row['key']}. "
-                                   f"Thử lại sau {wait} giây.")
+                    self.log_event("forward", f"Tài khoản #{state.get('slot', 0)}:"
+                                              f" lỗi mạng, thử lại sau {wait} giây.", "warn")
                     await self._forward_wait(state, wait)
                     if not state["running"]:
                         return "halt"
@@ -3627,16 +3752,15 @@ class Backend:
         """
         state["retried"] = state.get("retried", 0) + 1
         self.forward_mark(round_no, row["key"], "pending", "Mất kết nối tới Telegram.")
-        self.notice_tab="forward"
-        self.notice = (f"Mất kết nối khi gửi nhóm {row['link'] or row['key']}. "
-                       "Nhóm này được để lại cho vòng sau.")
+        # The row's own note says what happened; the top bar stays quiet and
+        # never shows a group link or username.
+        self.log_event("forward", f"Tài khoản #{state.get('slot', 0)}: mất kết nối,"
+                                  " để lại nhóm cho vòng sau.", "warn")
         return "retry"
 
     def _forward_skip(self, state, round_no, row, note):
         state["failed"] += 1
         self.forward_mark(round_no, row["key"], "skipped", note)
-        self.notice_tab="forward"
-        self.notice = f"Bỏ qua {row['key']}: {note}"
         return "skipped"
 
     async def _forward_chat(self, client, slot, key):
@@ -3726,6 +3850,9 @@ class Backend:
         state["phase"] = "paused"
         state["hold"] = ""
         state["reason"] = reason
+        self.log_event("forward", f"Tài khoản #{state.get('slot', 0)}"
+                                  f" (cụm #{state.get('cluster', 0)}) dừng: {reason}",
+                       "error")
         self.notice_tab="forward"
         self.notice = reason
 
@@ -3740,8 +3867,11 @@ class Backend:
         """
         seconds = max(1, int(getattr(exc, "seconds", 0) or 0))
         state["hold"] = "flood"
-        state["reason"] = (f"Telegram yêu cầu đợi {_forward_span(seconds)}. "
-                           "Cụm tự chạy tiếp khi hết đợi.")
+        state["next_in"] = seconds
+        state["reason"] = _forward_flood_reason(seconds)
+        self.log_event("forward", f"Tài khoản #{state.get('slot', 0)}"
+                                  f" (cụm #{state.get('cluster', 0)}) chờ Telegram"
+                                  f" {_forward_span(seconds)}.", "warn")
         self.notice_tab = "forward"
         self.notice = state["reason"]
         try:
@@ -3750,6 +3880,10 @@ class Backend:
             state["hold"] = ""
             state["reason"] = ""
             state["next_in"] = 0
+        if state["running"]:
+            self.log_event("forward", f"Tài khoản #{state.get('slot', 0)}"
+                                      f" (cụm #{state.get('cluster', 0)}) tự chạy tiếp"
+                                      " sau khi hết đợi.")
         return bool(state["running"])
 
     def forward_cycle(self, sid):
@@ -3826,6 +3960,7 @@ class Backend:
                 (self.folder / f"config-{n}").rmdir()
             self.notice_tab="manager"
             self.notice = f"Phiên {n:02d} · Đã xoá khỏi DEXTER. Telegram vẫn giữ đăng nhập trên điện thoại."
+            self.log_event("account", f"Đã xoá tài khoản slot #{n}.")
             return True
         except (sqlite3.Error, OSError):
             raise Problem("Không xoá được tài khoản. Hãy đóng bản DEXTER cũ rồi thử lại.")
@@ -3858,6 +3993,7 @@ class Backend:
         write_config(self.folder/"app.cfg", cfg, read_workers(self.folder/"app.cfg"))
         self.config=cfg
         self.workers=resolve_workers(read_workers(self.folder/"app.cfg"))
+        self.log_event("account", "Đã lưu API ID/Hash.")
         self.notice_tab="settings"
         self.notice="Đã lưu API trên backend."
 
@@ -4111,6 +4247,7 @@ class Backend:
                 self.import_queue.clear()
                 self.import_done()
                 good,bad=self.imports["ok"],self.imports["failed"]
+                self.log_event("account", f"Đã nhập {good} tệp phiên, {bad} tệp lỗi.")
                 self.notice_tab="manager"
                 self.notice=(f"Đã nhập {good} tệp phiên." if not bad else
                              f"Đã nhập {good} tệp phiên, {bad} tệp lỗi.")
@@ -4345,6 +4482,13 @@ class Backend:
         """
         choice = self.import_choice.get(n)
         outcome = await self._attempt(op,n,method,new)
+        if op == "login":
+            # The panel shows the outcome on its own; the log keeps one line per
+            # attempt so a later look explains which account worked when.
+            self.log_event("account",
+                           f"Đăng nhập slot #{n} thành công." if outcome.get("ok")
+                           else f"Đăng nhập slot #{n} thất bại: {outcome.get('message') or ''}",
+                           "info" if outcome.get("ok") else "warn")
         if op != "import" or outcome.get("ok"):
             return outcome
         kind = outcome.get("kind")

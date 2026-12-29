@@ -96,6 +96,51 @@ class Sessions(unittest.TestCase):
             self.b.forward_session_add(first, 2)
         self.assertEqual([2], [s["slot"] for s in self.b.forward_sessions(second)])
 
+    def test_cluster_view_reports_only_cluster_fields(self):
+        for slot in (1, 2):
+            self.account(slot)
+        cid = self.b.forward_add([1, 2], "https://t.me/kenh/12",
+                                 self.b.forward_links(GROUPS))
+        view = self.b.forward_cluster(cid)
+        self.assertEqual(
+            {"id", "link", "created", "phase", "running", "sending", "holding",
+             "paused", "done", "pending", "skipped", "total", "percent",
+             "sessions", "count"},
+            set(view))
+        self.assertEqual(2, view["count"])
+        for session in view["sessions"]:
+            self.assertEqual({"username:nhoma", "username:nhomb"},
+                             {row["key"] for row in session["items"]})
+            self.assertIn("slot", session)
+            self.assertIn("round", session)
+
+    def test_status_view_has_no_mixed_top_level_fields(self):
+        self.account(1)
+        self.b.forward_add([1], "https://t.me/kenh/12",
+                           self.b.forward_links(GROUPS))
+        status = self.b.forward_status()
+        self.assertEqual({"saved", "slots", "clusters", "count", "running", "phase"},
+                         set(status))
+        self.assertEqual(1, status["count"])
+        self.assertEqual(1, len(status["clusters"][0]["sessions"]))
+
+    def test_cluster_counts_and_percent(self):
+        for slot in (1, 2):
+            self.account(slot)
+        cid = self.b.forward_add([1, 2], "https://t.me/kenh/12",
+                                 self.b.forward_links(GROUPS))
+        first = self.b.forward_sessions(cid)[0]
+        rows = self.b.forward_rows(first["round"])
+        self.b.forward_mark(first["round"], rows[0]["key"], "sent", "")
+        self.b.forward_mark(first["round"], rows[1]["key"], "skipped", "Link mời đã hết hạn.")
+        view = self.b.forward_cluster(cid)
+        self.assertEqual((1, 1, 2, 4), (view["done"], view["skipped"],
+                                        view["pending"], view["total"]))
+        self.assertEqual(25, view["percent"])
+        self.assertEqual("ready", view["phase"])
+        self.assertEqual(0, view["sending"])
+        self.assertEqual(0, view["holding"])
+        self.assertEqual(0, view["paused"])
 
 
 class SessionClient:
@@ -301,7 +346,32 @@ class TwoSessions(unittest.TestCase):
         self.run_until_idle()
         view = self.b.forward_cluster(cid)
         self.assertEqual(4, view["done"])
-        self.assertEqual("", view["hold"])
+        for session in view["sessions"]:
+            self.assertEqual("", session["hold"])
+
+    def test_hold_reason_follows_live_countdown(self):
+        cid = self.cluster([1], ["https://t.me/nhoma"])
+        SessionClient.flood("account-1", 4)
+        self.start(cid)
+        seen = []
+        async def go():
+            for _ in range(400):
+                view = self.b.forward_cluster(cid)
+                session = view["sessions"][0]
+                if session["hold"]:
+                    seen.append((session["next_in"], session["reason"]))
+                    if session["next_in"] <= 3:
+                        break
+                await asyncio.sleep(0.01)
+        self.loop.run_until_complete(go())
+        self.assertTrue(seen, "no session entered the FloodWait hold")
+        left, reason = seen[-1]
+        self.assertLessEqual(left, 3, "the hold never ticked down")
+        span = backend_mod._forward_span(left)
+        self.assertEqual(f"Telegram yêu cầu đợi {span}. Cụm tự chạy tiếp khi hết đợi.",
+                         reason)
+        self.b.forward_stop(cid)
+        self.run_until_idle()
 
 
 if __name__ == "__main__":

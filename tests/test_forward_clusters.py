@@ -143,13 +143,13 @@ class Cluster(unittest.TestCase):
         second = self.cluster(2, ["https://t.me/nhomb1", "https://t.me/nhomb2"], "https://t.me/kenh/202")
         self.assertNotEqual(first, second)
         one, two = self.b.forward_cluster(first), self.b.forward_cluster(second)
-        self.assertEqual(one["slot"], 1)
+        self.assertEqual(one["sessions"][0]["slot"], 1)
         self.assertEqual(one["link"], "https://t.me/kenh/101")
-        self.assertEqual(two["slot"], 2)
+        self.assertEqual(two["sessions"][0]["slot"], 2)
         self.assertEqual(two["link"], "https://t.me/kenh/202")
-        self.assertEqual({i["key"] for i in one["items"]},
+        self.assertEqual({i["key"] for i in one["sessions"][0]["items"]},
                          {"username:nhoma1", "username:nhoma2"})
-        self.assertEqual({i["key"] for i in two["items"]},
+        self.assertEqual({i["key"] for i in two["sessions"][0]["items"]},
                          {"username:nhomb1", "username:nhomb2"})
 
     def test_two_clusters_send_at_the_same_time_to_their_own_groups(self):
@@ -204,7 +204,7 @@ class Cluster(unittest.TestCase):
         cid = self.cluster(1, ["https://t.me/nhomday", "https://t.me/nhomthu"])
         self.start(cid)
         self.run_all()
-        rows = {r["key"]: r for r in self.b.forward_cluster(cid)["items"]}
+        rows = {r["key"]: r for r in self.b.forward_cluster(cid)["sessions"][0]["items"]}
         self.assertEqual("skipped", rows["username:nhomday"]["state"])
         self.assertIn("giới hạn", rows["username:nhomday"]["note"])
         self.assertEqual("sent", rows["username:nhomthu"]["state"])
@@ -241,7 +241,7 @@ class Cluster(unittest.TestCase):
         second = self.cluster(2, ["https://t.me/nhomb1"])
         self.b.forward_remove(first)
         self.assertEqual([second], self.b.forward_clusters())
-        self.assertEqual(1, len(self.b.forward_cluster(second)["items"]))
+        self.assertEqual(1, len(self.b.forward_cluster(second)["sessions"][0]["items"]))
 
     def test_each_cluster_keeps_its_own_round(self):
         first = self.cluster(1, ["https://t.me/nhoma1"])
@@ -252,11 +252,11 @@ class Cluster(unittest.TestCase):
         two = self.b.forward_cluster(second)
         # One counter per cluster: they never share a round number, and each
         # cluster's rows live under its own round.
-        self.assertNotEqual(one["round"], two["round"])
-        self.assertEqual(len(one["items"]), 1)
-        self.assertEqual(len(two["items"]), 1)
-        self.assertEqual("username:nhoma1", one["items"][0]["key"])
-        self.assertEqual("username:nhomb1", two["items"][0]["key"])
+        self.assertNotEqual(one["sessions"][0]["round"], two["sessions"][0]["round"])
+        self.assertEqual(len(one["sessions"][0]["items"]), 1)
+        self.assertEqual(len(two["sessions"][0]["items"]), 1)
+        self.assertEqual("username:nhoma1", one["sessions"][0]["items"][0]["key"])
+        self.assertEqual("username:nhomb1", two["sessions"][0]["items"][0]["key"])
 
     def test_cluster_messages_are_tagged_for_the_forward_tab(self):
         # The panel only shows a message on the tab that caused it, so the
@@ -276,6 +276,64 @@ class Cluster(unittest.TestCase):
         self.assertEqual({"username:nhoma1", "username:nhoma2"},
                          {r["key"] for r in self.b.forward_rows(self.b.forward_restore()["round"])})
         self.assertEqual(cid, self.b.forward_clusters()[0])
+
+    def test_skipped_group_does_not_write_a_top_notice(self):
+        Joining.refusals = {"nhomday": backend_mod.errors.ChannelsTooMuchError(request=None)}
+        self.addCleanup(setattr, Joining, "refusals", {})
+        self.b.factory = Joining
+        cid = self.cluster(1, ["https://t.me/nhomday", "https://t.me/nhomthu"])
+        seen = []
+        skip = self.b._forward_skip
+        def spy(state, round_no, row, note):
+            result = skip(state, round_no, row, note)
+            seen.append((self.b.notice_tab, self.b.notice))
+            return result
+        self.b._forward_skip = spy
+        self.b.notice_tab = ""
+        self.b.notice = ""
+        self.start(cid)
+        self.run_all()
+        self.assertTrue(seen, "no group was skipped")
+        for tab, notice in seen:
+            self.assertNotIn("Bỏ qua", notice)
+            self.assertNotIn("nhomday", notice)
+
+    def test_retry_does_not_put_a_group_link_in_the_notice(self):
+        class Flaky(Client):
+            failed = False
+            async def forward_messages(self, entity, message_ids, from_peer=None, **kw):
+                if entity == "nhomday" and not Flaky.failed:
+                    Flaky.failed = True
+                    raise ConnectionError("rớt mạng")
+                return await super().forward_messages(entity, message_ids, from_peer, **kw)
+        self.b.factory = Flaky
+        cid = self.cluster(1, ["https://t.me/nhomday", "https://t.me/nhomthu"])
+        notes = []
+        wait = self.b._forward_wait
+        async def spy(state, seconds):
+            notes.append((self.b.notice_tab, self.b.notice))
+            await wait(state, seconds)
+        self.b._forward_wait = spy
+        self.start(cid)
+        self.run_all()
+        self.assertTrue(notes)
+        for _tab, notice in notes:
+            self.assertNotIn("nhomday", notice)
+            self.assertNotIn("http", notice)
+
+    def test_disconnected_client_reconnect_keeps_top_notice_quiet(self):
+        cid = self.cluster(1, ["https://t.me/nhoma1"])
+        client = Client("x", "", "")
+        client.connected = False
+        client.is_connected = lambda: client.connected
+        async def connect():
+            client.connected = True
+        client.connect = connect
+        self.b.notice_tab = ""
+        self.b.notice = ""
+        result = self.loop.run_until_complete(self.b._forward_connect(client))
+        self.assertTrue(result)
+        self.assertEqual("", self.b.notice)
 
 
 if __name__ == "__main__":
