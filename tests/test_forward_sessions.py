@@ -289,8 +289,14 @@ class TwoSessions(unittest.TestCase):
             self.loop.run_until_complete(asyncio.sleep(0.01))
         self.assertIsNotNone(seen, "no session entered the FloodWait hold")
         self.assertTrue(seen["running"])
-        self.assertEqual(1, seen["holding"])
-        # The sibling is not held: it sends the whole list while the wait runs.
+        self.assertEqual("1", str(seen["holding"]))
+        # The sibling is not held: wait for it to finish its own list, which is
+        # what proves the hold did not reach it.
+        held = next(s["id"] for s in seen["sessions"] if s["hold"])
+        sibling = next(s["id"] for s in seen["sessions"] if not s["hold"])
+        self.assertTrue((self.b.forward_runs.get(held) or {}).get("hold"),
+                        "the held session left its hold before the sibling finished")
+        self.wait_for(sibling)
         self.assertEqual({"nhoma", "nhomb"}, set(SessionClient.sent.get("account-2", [])))
         self.run_until_idle()
         view = self.b.forward_cluster(cid)
