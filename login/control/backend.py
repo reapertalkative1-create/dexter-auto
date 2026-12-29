@@ -1790,19 +1790,27 @@ class Backend:
                             " key TEXT NOT NULL, link TEXT NOT NULL, title TEXT NOT NULL DEFAULT '',"
                             " state TEXT NOT NULL DEFAULT 'pending', note TEXT NOT NULL DEFAULT '',"
                             " at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(round,key))")
-            # One row per cluster: an account, its post, its counter and its phase.
+            # A cluster is the job: one post and one group list. The accounts
+            # that send it are sessions, so five accounts on the same 30 groups
+            # are one card with five independent runs inside it.
             self.db.execute("CREATE TABLE IF NOT EXISTS forward_clusters("
-                            " id INTEGER PRIMARY KEY, slot INTEGER NOT NULL, link TEXT NOT NULL,"
-                            " round INTEGER NOT NULL,"
-                            " phase TEXT NOT NULL DEFAULT 'ready', reason TEXT NOT NULL DEFAULT '')")
-            # The optional note is gone: a cluster always sends the post alone.
-            # Old clusters were all test data, so the whole shelf is rebuilt
-            # instead of migrating the removed column.
-            if any(row[1] == "text" for row in
+                            " id INTEGER PRIMARY KEY, link TEXT NOT NULL,"
+                            " created INTEGER NOT NULL DEFAULT 0)")
+            self.db.execute("CREATE TABLE IF NOT EXISTS forward_sessions("
+                            " id INTEGER PRIMARY KEY, cluster INTEGER NOT NULL,"
+                            " slot INTEGER NOT NULL UNIQUE, round INTEGER NOT NULL,"
+                            " phase TEXT NOT NULL DEFAULT 'ready',"
+                            " reason TEXT NOT NULL DEFAULT '')")
+            # The old shape kept one account per cluster row. Its progress is
+            # thrown away on purpose (the user's call): a cluster was never a
+            # job, so there is nothing to carry into a session.
+            if any(row[1] == "slot" for row in
                    self.db.execute("PRAGMA table_info(forward_clusters)")):
                 self.db.execute("DELETE FROM forward_group")
-                self.db.execute("DELETE FROM forward_clusters")
-                self.db.execute("ALTER TABLE forward_clusters DROP COLUMN text")
+                self.db.execute("DROP TABLE forward_clusters")
+                self.db.execute("CREATE TABLE forward_clusters("
+                                " id INTEGER PRIMARY KEY, link TEXT NOT NULL,"
+                                " created INTEGER NOT NULL DEFAULT 0)")
         # Only accounts that actually own a config file can contribute one. Asking
         # every stored slot meant one disk open per account at launch (about four
         # seconds on a full 50,000-account shelf) to learn that almost all of them
@@ -1847,69 +1855,162 @@ class Backend:
             self.db.execute("INSERT OR IGNORE INTO paused VALUES (?)" if value else
                             "DELETE FROM paused WHERE slot=?",(n,))
 
-    # --- forward: clusters ------------------------------------------------
-    # A cluster is one sending account, the post it shares and the groups it
-    # shares that post into. Clusters never share an account, a queue or a
-    # countdown, so removing or stopping one cannot touch another.
+    # --- forward: clusters and sessions -----------------------------------
+    # A cluster is the job: one post and one group list. The accounts that send
+    # it are sessions. Each session owns its own round, queue, countdown and
+    # hold, so one account's FloodWait, dead socket or ban never touches its
+    # siblings; the cluster is only what the panel shows as one card.
 
     def forward_clusters(self):
-        rows = self.db.execute("SELECT id,slot,link,round,phase,reason FROM forward_clusters"
-                               " ORDER BY id").fetchall()
+        rows = self.db.execute("SELECT id FROM forward_clusters ORDER BY id").fetchall()
         return [row[0] for row in rows]
 
+    def forward_sessions(self, cid):
+        rows = self.db.execute("SELECT id,cluster,slot,round,phase,reason"
+                               " FROM forward_sessions WHERE cluster=? ORDER BY id",
+                               (cid,)).fetchall()
+        return [{"id": r[0], "cluster": r[1], "slot": r[2], "round": r[3],
+                 "phase": r[4], "reason": r[5]} for r in rows]
+
+    def forward_session(self, sid):
+        row = self.db.execute("SELECT id,cluster,slot,round,phase,reason"
+                              " FROM forward_sessions WHERE id=?", (sid,)).fetchone()
+        if not row:
+            raise Problem("Phiên chuyển tiếp không còn tồn tại.")
+        return {"id": row[0], "cluster": row[1], "slot": row[2], "round": row[3],
+                "phase": row[4], "reason": row[5]}
+
+    def _forward_session_view(self, session):
+        """One session as the panel reads it: its own numbers, never shared."""
+        state = self.forward_runs.get(session["id"]) or {}
+        rows = self.forward_rows(session["round"])
+        done = sum(1 for r in rows if r["state"] == "sent")
+        pending = sum(1 for r in rows if r["state"] == "pending")
+        skipped = sum(1 for r in rows if r["state"] == "skipped")
+        return {"id": session["id"], "cluster": session["cluster"],
+                "slot": session["slot"], "round": session["round"],
+                "phase": state.get("phase") or session["phase"] or "ready",
+                "running": bool(state.get("running")),
+                "hold": state.get("hold", ""),
+                "reason": state.get("reason") or session["reason"] or "",
+                "next_in": state.get("next_in", 0),
+                "done": done, "pending": pending, "skipped": skipped,
+                "total": len(rows), "items": rows}
+
     def forward_cluster(self, cid):
-        row = self.db.execute("SELECT id,slot,link,round,phase,reason FROM forward_clusters"
+        row = self.db.execute("SELECT id,link,created FROM forward_clusters"
                               " WHERE id=?", (cid,)).fetchone()
         if not row:
             raise Problem("Cụm chuyển tiếp không còn tồn tại.")
-        state = self.forward_runs.get(cid) or {}
-        rows = self.forward_rows(row[3])
-        return {"id": row[0], "slot": row[1], "link": row[2],
-                "round": row[3], "phase": state.get("phase") or row[4] or
-                ("ready" if row[2] else "idle"),
-                "running": bool(state.get("running")),
-                "hold": state.get("hold", ""),
-                "reason": state.get("reason") or row[5] or "",
-                "next_in": state.get("next_in", 0),
-                "done": sum(1 for r in rows if r["state"] == "sent"),
-                "pending": sum(1 for r in rows if r["state"] == "pending"),
-                "skipped": sum(1 for r in rows if r["state"] == "skipped"),
-                "total": len(rows), "items": rows}
+        sessions = [self._forward_session_view(s) for s in self.forward_sessions(cid)]
+        done = sum(s["done"] for s in sessions)
+        pending = sum(s["pending"] for s in sessions)
+        skipped = sum(s["skipped"] for s in sessions)
+        total = sum(s["total"] for s in sessions)
+        running = any(s["running"] for s in sessions)
+        if running:
+            phase = "running"
+        elif any(s["phase"] == "paused" for s in sessions):
+            phase = "paused"
+        elif sessions:
+            phase = "ready" if row[1] else "idle"
+        else:
+            phase = "idle"
+        # The card shows the first wait it finds: a sibling still sending has no
+        # countdown of its own to show, and the user reads one line per state.
+        hold = next((s["hold"] for s in sessions if s["hold"]), "")
+        reason = next((s["reason"] for s in sessions if s["reason"]), "")
+        next_in = next((s["next_in"] for s in sessions if s["next_in"]), 0)
+        items = [dict(item, session=s["id"], slot=s["slot"])
+                 for s in sessions for item in s["items"]]
+        head = sessions[0] if sessions else {"slot": 0, "round": 0}
+        return {"id": row[0], "link": row[1], "created": row[2],
+                "slot": head["slot"], "round": head["round"],
+                "phase": phase, "running": running, "hold": hold,
+                "reason": reason, "next_in": next_in,
+                "done": done, "pending": pending, "skipped": skipped,
+                "total": total, "items": items, "sessions": sessions,
+                "count": len(sessions),
+                "sending": sum(1 for s in sessions if s["running"]),
+                "holding": sum(1 for s in sessions if s["hold"]),
+                "paused": sum(1 for s in sessions
+                              if not s["running"] and s["phase"] == "paused")}
 
-    def forward_add(self, slot, link, items):
-        """Add a cluster for this account. One cluster per account, at most."""
+    def _forward_round(self):
+        return int(self.db.execute("SELECT COALESCE(MAX(round),0) FROM forward_group")
+                   .fetchone()[0]) + 1
+
+    def _forward_accounts(self):
+        return {row[0]: row[1] for row in
+                self.db.execute("SELECT slot,cluster FROM forward_sessions")}
+
+    def _forward_seed(self, round_no, items):
+        self.db.executemany(
+            "INSERT OR REPLACE INTO forward_group(round,key,link,title,state,note,at)"
+            " VALUES(?,?,?,?,?,?,?)",
+            [(round_no, i["key"], i["link"], "", "pending", "", 0) for i in items])
+
+    def forward_add(self, slots, link, items):
+        """One cluster with one session per account, each on its own round."""
         if not items:
             raise Problem("Không có nhóm hợp lệ để gửi.")
-        taken = self.db.execute("SELECT COUNT(*) FROM forward_clusters WHERE slot=?",
-                                (int(slot),)).fetchone()[0]
-        if taken:
-            raise Problem("Tài khoản này đã thuộc một cụm khác.")
-        round_no = int(self.db.execute("SELECT COALESCE(MAX(round),0) FROM forward_group")
-                       .fetchone()[0]) + 1
+        slots = [int(slots)] if isinstance(slots, int) else [int(s) for s in slots]
+        if not slots:
+            raise Problem("Chọn tài khoản gửi.")
+        slots = list(dict.fromkeys(slots))
+        owner = self._forward_accounts()
+        for slot in slots:
+            if slot in owner:
+                raise Problem(f"Tài khoản #{slot} đã thuộc cụm #{owner[slot]}.")
         with self.db:
-            self.db.execute("INSERT INTO forward_clusters(slot,link,round,phase,reason)"
-                            " VALUES(?,?,?,'ready','')", (int(slot), link, round_no))
+            self.db.execute("INSERT INTO forward_clusters(link,created) VALUES(?,?)",
+                            (link, int(time.time())))
             cid = int(self.db.execute("SELECT last_insert_rowid()").fetchone()[0])
-            self.db.executemany(
-                "INSERT OR REPLACE INTO forward_group(round,key,link,title,state,note,at)"
-                " VALUES(?,?,?,?,?,?,?)",
-                [(round_no, i["key"], i["link"], "", "pending", "", 0) for i in items])
+            for slot in slots:
+                self._forward_session_make(cid, slot, items)
         return cid
 
-    def forward_set(self, cid, phase, reason=""):
+    def _forward_session_make(self, cid, slot, items):
+        """Insert one session and its first round; the caller owns the txn."""
+        round_no = self._forward_round()
+        self.db.execute("INSERT INTO forward_sessions(cluster,slot,round,phase,reason)"
+                        " VALUES(?,?,?,'ready','')", (cid, slot, round_no))
+        sid = int(self.db.execute("SELECT last_insert_rowid()").fetchone()[0])
+        self._forward_seed(round_no, items)
+        return sid
+
+    def forward_session_add(self, cid, slot):
+        """Add one more account to an existing cluster, with a fresh round."""
+        slot = int(slot)
+        owner = self._forward_accounts()
+        if slot in owner:
+            raise Problem(f"Tài khoản #{slot} đã thuộc cụm #{owner[slot]}.")
+        sessions = self.forward_sessions(cid)
+        if not sessions:
+            raise Problem("Cụm chuyển tiếp không còn tồn tại.")
+        items = [{k: r[k] for k in ("key", "link")}
+                 for r in self.forward_rows(sessions[0]["round"])]
+        if not items:
+            raise Problem("Chưa có danh sách nào để thêm tài khoản.")
         with self.db:
-            self.db.execute("UPDATE forward_clusters SET phase=?, reason=? WHERE id=?",
-                            (phase, reason[:200], cid))
+            return self._forward_session_make(cid, slot, items)
+
+    def forward_set(self, sid, phase, reason=""):
+        with self.db:
+            self.db.execute("UPDATE forward_sessions SET phase=?, reason=? WHERE id=?",
+                            (phase, reason[:200], sid))
 
     def forward_remove(self, cid):
-        """Drop one cluster and only its queue rows."""
-        row = self.db.execute("SELECT round FROM forward_clusters WHERE id=?", (cid,)).fetchone()
-        if not row:
-            return
+        """Drop one cluster, its sessions and their rounds."""
+        sessions = self.forward_sessions(cid)
         with self.db:
-            self.db.execute("DELETE FROM forward_group WHERE round=?", (row[0],))
+            for s in sessions:
+                self.db.execute("DELETE FROM forward_group WHERE round=?", (s["round"],))
+                self.db.execute("DELETE FROM forward_sessions WHERE id=?", (s["id"],))
             self.db.execute("DELETE FROM forward_clusters WHERE id=?", (cid,))
-        self.forward_runs.pop(cid, None)
+            for s in sessions:
+                self.forward_runs.pop(s["id"], None)
+                self.forward_tasks.pop(s["id"], None)
 
     def forward_clear(self):
         """Remove every cluster and its queue. Used by the old route."""
@@ -2925,14 +3026,15 @@ class Backend:
         slots = list(dict.fromkeys(slots))
         if len(slots) > 1 and cid is not None:
             raise Problem("Mỗi lần sửa chỉ một tài khoản.")
+        owner = self._forward_accounts()
         for slot in slots:
             if not self.credentials(slot):
                 raise Problem(f"Tài khoản #{slot} chưa có API ID/Hash.")
-            taken = [r[0] for r in self.db.execute(
-                "SELECT id FROM forward_clusters WHERE slot=? AND id<>?",
-                (slot, cid if cid is not None else -1))]
-            if taken:
-                raise Problem(f"Tài khoản #{slot} đã thuộc cụm #{taken[0]}.")
+            if cid is None:
+                if slot in owner:
+                    raise Problem(f"Tài khoản #{slot} đã thuộc cụm #{owner[slot]}.")
+            elif slot not in [s["slot"] for s in self.forward_sessions(cid)]:
+                raise Problem("Mỗi lần sửa chỉ đổi bài viết và danh sách nhóm.")
         link = _post_link(data.get("link"))
         if not link:
             raise Problem("Link bài viết phải có dạng https://t.me/kenh/123.")
@@ -2944,50 +3046,46 @@ class Backend:
         return slots, token, link, items, valid
 
     def forward_check(self, data):
-        """Validate the form and add it as one cluster per ticked account."""
+        """Validate the form and add it as one cluster holding every ticked account."""
         cid = data.get("id")
         if cid is not None and (type(cid) is not int or cid not in self.forward_clusters()):
             raise Problem("Cụm chuyển tiếp không còn tồn tại.")
         slots, slot, link, items, valid = self.forward_form(data, cid)
         if not valid:
             raise Problem("Không có nhóm hợp lệ để gửi.")
-        made = []
         if cid is None:
-            for one in slots:
-                made.append(self.forward_add(one, link, valid))
-            cid = made[0]
+            cid = self.forward_add(slots, link, valid)
         else:
-            self.forward_replace(cid, slot, link, valid)
-            made = [cid]
+            self.forward_replace(cid, link, valid)
         bad = len(items) - len(valid)
+        made = len(self.forward_sessions(cid))
         self.notice_tab="forward"
         self.notice = (f"{len(valid)} nhóm hợp lệ, {bad} dòng bỏ qua."
                        if bad else f"{len(valid)} nhóm hợp lệ.")
-        if len(made) > 1:
+        if cid is not None and made > 1:
             self.notice_tab="forward"
-            self.notice += f" Đã tạo {len(made)} cụm."
+            self.notice += f" Cụm #{cid} gồm {made} tài khoản."
         return {"items": items, "valid": len(valid), "invalid": bad, "id": cid,
-                "ids": made, "created": len(made), "slots": slots,
+                "ids": [cid], "created": 1, "slots": slots,
                 "link": link, "status": self.forward_status()}
 
-    def forward_replace(self, cid, slot, link, items):
-        """Point an existing cluster at a new list, starting a fresh round."""
+    def forward_replace(self, cid, link, items):
+        """Point an existing cluster at a new list: every session gets a new round.
+
+        The accounts stay; only the post and the group list change, so each
+        session starts the new list from the top on its own round.
+        """
         if not items:
             raise Problem("Không có nhóm hợp lệ để gửi.")
-        round_no = int(self.db.execute("SELECT COALESCE(MAX(round),0) FROM forward_group")
-                       .fetchone()[0]) + 1
         with self.db:
-            old = self.db.execute("SELECT round FROM forward_clusters WHERE id=?",
-                                  (cid,)).fetchone()
-            if old:
-                self.db.execute("DELETE FROM forward_group WHERE round=?", (old[0],))
-            self.db.execute("UPDATE forward_clusters SET slot=?, link=?, round=?,"
-                            " phase='ready', reason='' WHERE id=?",
-                            (int(slot), link, round_no, cid))
-            self.db.executemany(
-                "INSERT OR REPLACE INTO forward_group(round,key,link,title,state,note,at)"
-                " VALUES(?,?,?,?,?,?,?)",
-                [(round_no, i["key"], i["link"], "", "pending", "", 0) for i in items])
+            self.db.execute("UPDATE forward_clusters SET link=? WHERE id=?", (link, cid))
+            for session in self.forward_sessions(cid):
+                round_no = self._forward_round()
+                self.db.execute("DELETE FROM forward_group WHERE round=?",
+                                (session["round"],))
+                self.db.execute("UPDATE forward_sessions SET round=?, phase='ready',"
+                                " reason='' WHERE id=?", (round_no, session["id"]))
+                self._forward_seed(round_no, items)
         return cid
 
     def forward_status(self, saved=True):
@@ -3005,10 +3103,12 @@ class Backend:
         head = clusters[0] if clusters else {
             "id": 0, "slot": 0, "link": "", "round": 0, "phase": "idle",
             "running": False, "hold": "", "reason": "", "next_in": 0, "done": 0,
-            "pending": 0, "skipped": 0, "total": 0, "items": []}
+            "pending": 0, "skipped": 0, "total": 0, "items": [], "sessions": [],
+            "count": 0, "sending": 0, "holding": 0, "paused": 0}
         view = {key: head[key] for key in ("phase", "running", "hold", "slot", "link",
                                            "round", "done", "pending", "total",
-                                           "next_in", "reason", "items")}
+                                           "next_in", "reason", "items", "sessions",
+                                           "count", "sending", "holding", "paused")}
         view["saved"] = saved
         view["slots"] = [item["slot"] for item in saved]
         view["clusters"] = clusters
@@ -3016,13 +3116,17 @@ class Backend:
         return view
 
     def forward_restore(self):
-        """The first cluster in the old single-cluster shape, for one queue."""
+        """The first cluster's first session, in the old single-queue shape."""
         ids = self.forward_clusters()
         if not ids:
             return {"slot": 0, "link": "", "round": 0}
-        row = self.db.execute("SELECT slot,link,round FROM forward_clusters"
-                              " WHERE id=?", (ids[0],)).fetchone()
-        return {"slot": row[0], "link": row[1], "round": row[2]}
+        link = self.db.execute("SELECT link FROM forward_clusters WHERE id=?",
+                               (ids[0],)).fetchone()[0]
+        sessions = self.forward_sessions(ids[0])
+        if not sessions:
+            return {"slot": 0, "link": link, "round": 0}
+        return {"slot": sessions[0]["slot"], "link": link,
+                "round": sessions[0]["round"]}
 
     def forward_saved(self):
         """Accounts the panel may offer: a usable session file plus API credentials."""
@@ -3033,8 +3137,7 @@ class Backend:
         labels = {row["id"]: proxy_label(row) for row in self.registry.proxy_rows()}
         # Which cluster already owns an account, so the picker can mark it taken
         # instead of letting the user tick an account the backend will refuse.
-        owner = {row[0]: row[1] for row in self.db.execute(
-            "SELECT slot,id FROM forward_clusters")}
+        owner = self._forward_accounts()
         items = []
         # Only a slot with a session file on disk can be offered, so the shelf is
         # asked for exactly those. Turning all fifty thousand rows into dicts to
@@ -3111,97 +3214,154 @@ class Backend:
             self.notice = "Đã xoá mọi cụm chuyển tiếp."
             return self.forward_status()
         if op == "stop":
-            return self.forward_stop(self._forward_pick(data))
+            cid, sid = self._forward_pick(data)
+            return self.forward_stop(cid, sid)
         if op != "start":
             raise Problem("Thao tác chuyển tiếp không hợp lệ.")
-        cid = self._forward_pick(data)
-        if (self.forward_runs.get(cid) or {}).get("running"):
-            raise Problem("Cụm này đang gửi. Hãy dừng cụm trước khi chạy lượt mới.")
-        slot, link, round_no = self.db.execute(
-            "SELECT slot,link,round FROM forward_clusters WHERE id=?", (cid,)).fetchone()
+        cid, sid = self._forward_pick(data)
+        link = self.db.execute("SELECT link FROM forward_clusters WHERE id=?",
+                               (cid,)).fetchone()[0]
         if data.get("groups"):
             # A new list (or the edited one): validate it like "check".
             self.forward_check({**data, "id": cid})
         else:
             if not link:
                 raise Problem("Hãy kiểm tra danh sách trước khi bắt đầu.")
-            rows = self.forward_rows(round_no)
-            if not rows:
-                raise Problem("Chưa có danh sách nào để bắt đầu.")
-            if any(r["state"] != "pending" or r["note"] for r in rows):
-                # Any earlier progress is wiped: Bắt đầu sends the whole saved
-                # list again from the top as a fresh round, never a resume.
-                self.forward_replace(cid, slot, link,
-                                     [{"key": r["key"], "link": r["link"]} for r in rows])
-        return self._forward_begin(cid, data.get("gap"), data.get("retry_wait"))
+            sessions = [s for s in self.forward_sessions(cid) if sid in (None, s["id"])]
+            if not sessions:
+                raise Problem("Cụm chưa có tài khoản nào để gửi.")
+            for session in sessions:
+                if (self.forward_runs.get(session["id"]) or {}).get("running"):
+                    raise Problem("Tài khoản này đang gửi. Hãy dừng trước khi chạy lượt mới.")
+                rows = self.forward_rows(session["round"])
+                if not rows:
+                    raise Problem("Chưa có danh sách nào để bắt đầu.")
+            for session in sessions:
+                rows = self.forward_rows(session["round"])
+                if any(r["state"] != "pending" or r["note"] for r in rows):
+                    # Any earlier progress is wiped: Bắt đầu sends the whole
+                    # saved list again from the top as a fresh round, never a
+                    # resume. Each session gets its own fresh round.
+                    self._forward_reseed(session["id"],
+                                         [{"key": r["key"], "link": r["link"]} for r in rows])
+        return self._forward_begin(cid, data.get("gap"), data.get("retry_wait"), sid)
 
     def _forward_pick(self, data):
-        """Which cluster this action is about; the first one when none is named."""
+        """(cluster, session) this action is about.
+
+        The panel always names the cluster; "session" narrows it to one account
+        inside that cluster. Without an id the first cluster answers, the way a
+        single-cluster caller has always worked.
+        """
         cid = data.get("id")
         if cid is None:
             ids = self.forward_clusters()
             if not ids:
                 raise Problem("Chưa có cụm chuyển tiếp nào.")
-            return ids[0]
+            cid = ids[0]
         if type(cid) is not int or cid not in self.forward_clusters():
             raise Problem("Cụm chuyển tiếp không còn tồn tại.")
-        return cid
+        sid = data.get("session")
+        if sid is None:
+            return cid, None
+        if type(sid) is not int or sid not in [s["id"] for s in self.forward_sessions(cid)]:
+            raise Problem("Phiên chuyển tiếp không còn tồn tại.")
+        return cid, sid
 
-    def _forward_begin(self, cid, gap=None, retry_wait=None):
-        """Start one cluster's run task.
+    def _forward_reseed(self, sid, items):
+        """Give one session a fresh round of the given list."""
+        session = self.forward_session(sid)
+        round_no = self._forward_round()
+        with self.db:
+            self.db.execute("DELETE FROM forward_group WHERE round=?", (session["round"],))
+            self.db.execute("UPDATE forward_sessions SET round=?, phase='ready', reason=''"
+                            " WHERE id=?", (round_no, sid))
+            self._forward_seed(round_no, items)
+        return round_no
+
+    def _forward_begin(self, cid, gap=None, retry_wait=None, sid=None):
+        """Start the run task of one session, or of every session in a cluster.
 
         "gap" and "retry_wait" exist only so tests can skip the long pauses;
         the panel never sends them, so a real run always waits 150-180s between
         groups and 30s before a network retry.
         """
-        slot, link, round_no = self.db.execute(
-            "SELECT slot,link,round FROM forward_clusters WHERE id=?", (cid,)).fetchone()
+        link = self.db.execute("SELECT link FROM forward_clusters WHERE id=?",
+                               (cid,)).fetchone()[0]
         if not link:
             raise Problem("Hãy chọn bài viết và tài khoản gửi.")
-        path = self.folder / f"slot-{slot}.session"
-        if not path.is_file() or not path.stat().st_size:
-            raise Problem("Thiếu tệp phiên của tài khoản gửi.")
-        if not self.credentials(slot):
-            raise Problem("Tài khoản này chưa có API ID/Hash.")
-        state = {"id": cid, "phase": "running", "round": round_no, "running": True,
-                 "next_in": 0, "hold": "", "reason": "", "sent": 0, "failed": 0,
-                 "slot": slot, "gap": tuple(gap) if gap else FORWARD_GAP,
-                 "retry_wait": retry_wait}
-        self.forward_runs[cid] = state
-        self.forward_set(cid, "running", "")
-        self.forward_tasks[cid] = asyncio.create_task(self._forward_run(cid))
-        total = sum(1 for r in self.forward_rows(round_no) if r["state"] == "pending")
+        sessions = [s for s in self.forward_sessions(cid) if sid in (None, s["id"])]
+        if not sessions:
+            raise Problem("Cụm chưa có tài khoản nào để gửi.")
+        started = []
+        for session in sessions:
+            if (self.forward_runs.get(session["id"]) or {}).get("running"):
+                continue
+            slot = session["slot"]
+            path = self.folder / f"slot-{slot}.session"
+            if not path.is_file() or not path.stat().st_size:
+                raise Problem(f"Thiếu tệp phiên của tài khoản #{slot}.")
+            if not self.credentials(slot):
+                raise Problem(f"Tài khoản #{slot} chưa có API ID/Hash.")
+            state = {"id": session["id"], "cluster": cid, "session": session["id"],
+                     "phase": "running", "round": session["round"], "running": True,
+                     "next_in": 0, "hold": "", "reason": "", "sent": 0, "failed": 0,
+                     "slot": slot, "gap": tuple(gap) if gap else FORWARD_GAP,
+                     "retry_wait": retry_wait}
+            self.forward_runs[session["id"]] = state
+            self.forward_set(session["id"], "running", "")
+            self.forward_tasks[session["id"]] = asyncio.create_task(
+                self._forward_run(session["id"]))
+            started.append(session)
+        total = sum(1 for s in started
+                    for r in self.forward_rows(s["round"]) if r["state"] == "pending")
         self.notice_tab="forward"
-        self.notice = (f"Đang chuyển tiếp vào {total} nhóm còn lại, "
-                       "mỗi lần cách nhau 150–180 giây.")
-        return {"running": True, "total": total, "round": round_no, "id": cid,
+        if len(started) > 1:
+            self.notice = (f"Đang chuyển tiếp bằng {len(started)} tài khoản vào "
+                           f"{total} lượt nhóm, mỗi lần cách nhau 150–180 giây.")
+        else:
+            self.notice = (f"Đang chuyển tiếp vào {total} nhóm còn lại, "
+                           "mỗi lần cách nhau 150–180 giây.")
+        return {"running": True, "total": total, "id": cid,
+                "round": started[0]["round"] if started else 0,
+                "sessions": [s["id"] for s in started],
                 "status": self.forward_status()}
 
-    def forward_stop(self, cid=None):
-        if cid is None:
-            ids = self.forward_clusters()
-            cid = ids[0] if ids else None
-        task = self.forward_tasks.get(cid)
+    def forward_stop(self, cid=None, sid=None):
+        """Stop one session, one cluster's sessions, or everything.
+
+        Stopping a session must not touch its siblings: that is the whole point
+        of one account per session, and of a cluster that only holds them.
+        """
+        if sid is not None:
+            pairs = [(self.forward_session(sid)["cluster"], sid)]
+        elif cid is not None:
+            pairs = [(cid, s["id"]) for s in self.forward_sessions(cid)]
+        else:
+            pairs = [(cid, s["id"]) for cid in self.forward_clusters()
+                     for s in self.forward_sessions(cid)]
         try:
             current = asyncio.current_task()
         except RuntimeError:
             current = None
-        # A stop asked for from inside the run itself (a test hook) must not
-        # cancel the task mid-cleanup: the loop notices "running" and returns.
-        if task and not task.done() and task is not current:
-            task.cancel()
-        state = self.forward_runs.get(cid)
-        if state:
-            state["running"] = False
-            state["phase"] = "paused"
-            state["next_in"] = 0
-            state["hold"] = ""
-            state["reason"] = ""
-        if cid is not None and cid in self.forward_clusters():
-            self.forward_set(cid, "paused", "")
+        for _cid, one in pairs:
+            task = self.forward_tasks.get(one)
+            # A stop asked for from inside the run itself (a test hook) must not
+            # cancel the task mid-cleanup: the loop notices "running" and returns.
+            if task and not task.done() and task is not current:
+                task.cancel()
+            state = self.forward_runs.get(one)
+            if state:
+                state["running"] = False
+                state["phase"] = "paused"
+                state["next_in"] = 0
+                state["hold"] = ""
+                state["reason"] = ""
+            with suppress(Exception):
+                self.forward_set(one, "paused", "")
         self.notice_tab="forward"
         self.notice = "Đã dừng chuyển tiếp. Tiến độ được giữ nguyên; bấm Bắt đầu để chạy lại từ đầu."
-        return {"running": False, "id": cid or 0, "status": self.forward_status()}
+        return {"running": False, "id": (sid or cid or 0), "status": self.forward_status()}
 
     async def _forward_connect(self, client):
         """Make sure the session still has a live connection, reconnecting if not.
@@ -3230,11 +3390,18 @@ class Backend:
             return False
         return alive is None or alive()
 
-    async def _forward_run(self, cid):
-        """Run passes over one cluster's list until stopped."""
-        state = self.forward_runs[cid]
-        slot, link, round_no = self.db.execute(
-            "SELECT slot,link,round FROM forward_clusters WHERE id=?", (cid,)).fetchone()
+    async def _forward_run(self, sid):
+        """Run passes over one session's list until stopped.
+
+        One task per account: its own client, its own round, its own waits. The
+        cluster around it is only a label the panel groups the sessions under.
+        """
+        state = self.forward_runs[sid]
+        session = self.forward_session(sid)
+        slot = session["slot"]
+        link = self.db.execute("SELECT link FROM forward_clusters WHERE id=?",
+                               (session["cluster"],)).fetchone()[0]
+        round_no = session["round"]
         state["round"] = round_no
         scratch = Path(tempfile.mkdtemp(prefix="dexter-forward-"))
         copy = scratch / "forward.session"
@@ -3322,20 +3489,20 @@ class Backend:
                     await self._forward_wait(state, state["next_in"])
                     if not state["running"]:
                         return
-                    total = self.forward_cycle(cid)
+                    total = self.forward_cycle(sid)
                     state["sent"] = 0
                     state["failed"] = 0
                     state["retried"] = 0
-                    state["round"] = self.forward_runs[cid]["round"]
+                    state["round"] = self.forward_runs[sid]["round"]
                     self.notice_tab="forward"
                     self.notice = f"Chưa nhóm nào nhận được bài. Đã dựng lại vòng {total} nhóm."
                     continue
                 # A full pass is done: clear it and shuffle a fresh round.
-                total = self.forward_cycle(cid)
+                total = self.forward_cycle(sid)
                 state["sent"] = 0
                 state["failed"] = 0
                 state["retried"] = 0
-                state["round"] = self.forward_runs[cid]["round"]
+                state["round"] = self.forward_runs[sid]["round"]
                 self.notice_tab="forward"
                 self.notice = f"Xong một vòng, đã dựng vòng mới {total} nhóm."
         except asyncio.CancelledError:
@@ -3351,11 +3518,11 @@ class Backend:
             with suppress(OSError):
                 scratch.rmdir()
             state["running"] = False
-            self.forward_tasks.pop(cid, None)
+            self.forward_tasks.pop(sid, None)
             if state["phase"] == "running":
                 state["phase"] = "paused"
             with suppress(Exception):
-                self.forward_set(cid, state["phase"], state.get("reason") or "")
+                self.forward_set(sid, state["phase"], state.get("reason") or "")
 
     async def _forward_source(self, client, link):
         """(channel, post id) of the post this cluster forwards, resolved once.
@@ -3578,28 +3745,29 @@ class Backend:
             state["next_in"] = 0
         return bool(state["running"])
 
-    def forward_cycle(self, cid):
+    def forward_cycle(self, sid):
         """A finished list is replaced by a fresh round of the same groups.
 
-        Only this cluster's rows move: a new round number is claimed from the
-        table, the cluster is pointed at it, and the old rows go away.
+        Only this session's rows move: a new round number is claimed from the
+        table, the session is pointed at it, and the old rows go away. A
+        sibling session is on its own round and is not touched.
         """
-        row = self.db.execute("SELECT round FROM forward_clusters WHERE id=?", (cid,)).fetchone()
-        if not row:
+        try:
+            session = self.forward_session(sid)
+        except Problem:
             return 0
-        rows = self.forward_rows(row[0])
+        rows = self.forward_rows(session["round"])
         if not rows:
             return 0
-        next_no = int(self.db.execute("SELECT COALESCE(MAX(round),0) FROM forward_group")
-                      .fetchone()[0]) + 1
+        next_no = self._forward_round()
         with self.db:
-            self.db.execute("DELETE FROM forward_group WHERE round=?", (row[0],))
-            self.db.execute("UPDATE forward_clusters SET round=? WHERE id=?", (next_no, cid))
+            self.db.execute("DELETE FROM forward_group WHERE round=?", (session["round"],))
+            self.db.execute("UPDATE forward_sessions SET round=? WHERE id=?", (next_no, sid))
             self.db.executemany(
                 "INSERT OR REPLACE INTO forward_group(round,key,link,title,state,note,at)"
                 " VALUES(?,?,?,?,?,?,?)",
                 [(next_no, r["key"], r["link"], r["title"], "pending", "", 0) for r in rows])
-        state = self.forward_runs.get(cid)
+        state = self.forward_runs.get(sid)
         if state is not None:
             state["round"] = next_no
         return len(rows)
