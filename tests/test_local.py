@@ -1890,6 +1890,17 @@ class Local(unittest.IsolatedAsyncioTestCase):
                     errors.ChatSendStickersForbiddenError(None),
                     errors.ChatSendPollForbiddenError(None)):
             self.assertEqual(_post_error(exc),media,type(exc).__name__)
+        # Telegram codes newer than this Telethon's table arrive as a generic
+        # ForbiddenError whose text still names the code: the card must never
+        # show that English line.
+        self.assertEqual(
+            _post_error(errors.ForbiddenError(None, "CHAT_SEND_PHOTOS_FORBIDDEN")),
+            media)
+        # A public name nobody has comes back as a plain ValueError from
+        # get_entity, not as UsernameNotOccupiedError.
+        self.assertEqual(
+            _post_error(ValueError('No user has "bocfan" as username')),
+            "Không tìm thấy nhóm theo link này.")
         self.assertEqual(_post_error(errors.MessageTooLongError(None)),
                          "Bài đăng dài quá giới hạn của Telegram.")
         # The older wording still stands where it is more precise.

@@ -1629,8 +1629,14 @@ def _post_error(exc):
         return f"Nhóm đang hạn chế gửi tin, chờ {int(wait)} giây."
     if isinstance(exc, (errors.ChatRestrictedError, errors.FloodError)):
         return "Nhóm đang hạn chế gửi tin."
+    code = text.upper()
     if isinstance(exc, (errors.ChatSendMediaForbiddenError, errors.ChatSendGifsForbiddenError,
                         errors.ChatSendStickersForbiddenError, errors.ChatSendPollForbiddenError)):
+        return "Nhóm không cho gửi ảnh hoặc tệp: chỉ gửi được chữ."
+    # Newer Telegram layers name codes this Telethon has no class for: the
+    # answer arrives as a generic ForbiddenError whose text still carries the
+    # code (CHAT_SEND_PHOTOS_FORBIDDEN, ...). The card must not show it raw.
+    if "CHAT_SEND_" in code and "FORBIDDEN" in code:
         return "Nhóm không cho gửi ảnh hoặc tệp: chỉ gửi được chữ."
     if isinstance(exc, errors.MessageTooLongError):
         return "Bài đăng dài quá giới hạn của Telegram."
@@ -1646,7 +1652,8 @@ def _post_error(exc):
         return "Tài khoản chưa tham gia nhóm."
     if isinstance(exc, errors.UsernameNotOccupiedError) or (
             isinstance(exc, ValueError) and ("could not find the input entity" in text
-                                             or "cannot find any entity" in text)):
+                                             or "cannot find any entity" in text
+                                             or "no user has" in text)):
         return "Không tìm thấy nhóm theo link này."
     if isinstance(exc, errors.ChannelInvalidError):
         return "Link nhóm không hợp lệ."
