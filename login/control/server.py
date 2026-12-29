@@ -232,6 +232,53 @@ class Controller:
                   "Access-Control-Allow-Methods: GET\r\nAccess-Control-Allow-Private-Network: true\r\n")
             if verb=="OPTIONS":return 204,{},cors
             if verb=="GET":return 200,{"embedded":True},cors
+        # The web page reads the local log on the machine running DEXTER. It
+        # holds no token, so the dashboard origin is what allows it; the panel
+        # inside the window has a token instead and asks from its own origin.
+        path_only=path.split("?")[0]
+        if path_only in ("/desktop/logs","/desktop/logs/clear"):
+            if h.get("origin")==WEB_ORIGIN:
+                cors=(f"Access-Control-Allow-Origin: {WEB_ORIGIN}\r\nVary: Origin\r\n"
+                      "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
+                      "Access-Control-Allow-Headers: Content-Type\r\n"
+                      "Access-Control-Allow-Private-Network: true\r\n")
+                if verb=="OPTIONS":return 204,{},cors
+                if verb=="GET" and path_only=="/desktop/logs":
+                    from urllib.parse import parse_qs, urlparse
+                    q=parse_qs(urlparse(path).query)
+                    area=(q.get("area") or [""])[0]
+                    try:
+                        limit=int((q.get("limit") or ["300"])[0])
+                    except ValueError:
+                        limit=300
+                    if area not in ("",)+backend_mod.LOG_AREAS:
+                        return 400,{"error":"Khu vực nhật ký không hợp lệ."},cors
+                    return 200,{"events":self.backend.system_logs(limit=limit,area=area)},cors
+                if verb=="POST" and path_only=="/desktop/logs/clear":
+                    if h.get("content-type","").split(";")[0].strip()!="application/json":
+                        return 403,{},cors
+                    self.backend.clear_logs()
+                    return 200,{"ok":True,"events":self.backend.system_logs()},cors
+                return 403,{},cors
+            if (h.get("origin") in (None,self.origin)
+                    and secrets.compare_digest(self.token,h.get("x-dexter",""))):
+                # The panel inside the window is same-origin and holds a token.
+                if verb=="GET" and path_only=="/desktop/logs":
+                    from urllib.parse import parse_qs, urlparse
+                    q=parse_qs(urlparse(path).query)
+                    area=(q.get("area") or [""])[0]
+                    try:
+                        limit=int((q.get("limit") or ["300"])[0])
+                    except ValueError:
+                        limit=300
+                    if area not in ("",)+backend_mod.LOG_AREAS:
+                        return 400,{"error":"Khu vực nhật ký không hợp lệ."},""
+                    return 200,{"events":self.backend.system_logs(limit=limit,area=area)},""
+                if verb=="POST" and path_only=="/desktop/logs/clear":
+                    self.backend.clear_logs()
+                    return 200,{"ok":True,"events":self.backend.system_logs()},""
+                return 403,{},""
+            return 403,{},""
         if h.get("sec-fetch-site","none") not in ("none","same-origin"):return 403,{},""
         if verb=="POST" and path=="/claim" and h.get("origin")==self.origin:
             if self.claim(h.get("x-dexter-grant","")):return 200,{"token":self.token},""

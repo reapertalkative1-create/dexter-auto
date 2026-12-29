@@ -211,11 +211,11 @@ class Local(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.ctrl.close()
         self.tmp.cleanup()
-    async def request(self,path,body=None,headers=None):
+    async def request(self,path,body=None,headers=None,method=None):
         port=self.ctrl.port
         reader,writer=await asyncio.open_connection("127.0.0.1",port)
         data=json.dumps(body).encode() if body is not None else b""
-        verb="POST" if body is not None else "GET"
+        verb=method or ("POST" if body is not None else "GET")
         h=self.auth if headers is None else headers
         writer.write((f"{verb} {path} HTTP/1.1\r\n"+"".join(f"{k}: {v}\r\n" for k,v in h.items())+f"Content-Length: {len(data)}\r\n\r\n").encode()+data)
         await writer.drain()
@@ -227,6 +227,8 @@ class Local(unittest.IsolatedAsyncioTestCase):
         # A proxy export answers with a plain-text body; every other route is JSON.
         if b"text/html" in h or b"text/plain" in h:
             return int(h.split()[1]),raw
+        if not raw:
+            return int(h.split()[1]),None
         return int(h.split()[1]),json.loads(raw)
     async def post(self,path,body={}):
         n,d=await self.request(path,body)
@@ -1466,6 +1468,86 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.request("/accounts",headers=web))[0],403)
         self.assertFalse(self.pages)
         self.assertIsNone(self.b.job)
+
+    async def test_logs_route_requires_dashboard_origin(self):
+        # The web page reads the log without a token, so the origin is the whole
+        # guard: another page must not be able to read this machine's log.
+        web={"origin":WEB_ORIGIN,"host":self.ctrl.host,"sec-fetch-site":"cross-site"}
+        self.b.log_event("forward","Bắt đầu cụm #1.")
+        for patch in [{"origin":"https://example.org"},{},
+                      {"origin":"https://dexter-auto.finnhr.workers.dev.evil.test"}]:
+            h=dict(web)
+            h.pop("origin",None)
+            h.update(patch)
+            self.assertEqual((await self.request("/desktop/logs",headers=h))[0],403)
+        self.assertEqual((await self.request("/desktop/logs",headers=dict(web,host="example.org")))[0],403)
+        code,body=await self.request("/desktop/logs",headers=web)
+        self.assertEqual(code,200)
+        messages=[e["message"] for e in body["events"]]
+        self.assertIn("Bắt đầu cụm #1.",messages)
+        self.assertGreaterEqual(body["events"][0]["id"],body["events"][-1]["id"])
+        self.assertIn(f"Access-Control-Allow-Origin: {WEB_ORIGIN}".encode(),self.last_headers)
+        self.assertIn(b"Vary: Origin",self.last_headers)
+        self.assertIn(b"Access-Control-Allow-Private-Network: true",self.last_headers)
+
+    async def test_logs_route_filter_and_preflight(self):
+        web={"origin":WEB_ORIGIN,"host":self.ctrl.host,"sec-fetch-site":"cross-site"}
+        self.b.log_event("proxy","Đã kiểm tra 1 proxy: 1 sống, 0 chết.")
+        self.b.log_event("forward","Đã dừng cụm #1.")
+        code,body=await self.request("/desktop/logs?area=proxy&limit=5",headers=web)
+        self.assertEqual(code,200)
+        self.assertTrue(body["events"])
+        self.assertTrue(all(e["area"]=="proxy" for e in body["events"]))
+        # A stale page may ask for something silly; the answer stays a log.
+        code,body=await self.request("/desktop/logs?area=&limit=abc",headers=web)
+        self.assertEqual(code,200)
+        self.assertTrue(body["events"])
+        opt={"origin":WEB_ORIGIN,"host":self.ctrl.host,"sec-fetch-site":"cross-site",
+             "access-control-request-method":"POST"}
+        code,body=await self.request("/desktop/logs",headers=opt,method="OPTIONS")
+        self.assertEqual(code,204)
+        self.assertIn(b"GET",self.last_headers)
+        self.assertIn(b"POST",self.last_headers)
+        self.assertIn(b"Content-Type",self.last_headers)
+        self.assertIn(f"Access-Control-Allow-Origin: {WEB_ORIGIN}".encode(),self.last_headers)
+
+    async def test_logs_clear_post(self):
+        web={"origin":WEB_ORIGIN,"host":self.ctrl.host,"sec-fetch-site":"cross-site",
+             "content-type":"application/json"}
+        self.b.log_event("forward","mốc cần xoá.")
+        self.assertEqual((await self.request("/desktop/logs/clear",{},dict(web,origin="https://example.org")))[0],403)
+        # JSON is required: a plain form post could be forged by a page tag.
+        self.assertEqual((await self.request("/desktop/logs/clear",{},
+                                             dict(web,**{"content-type":"text/plain"})))[0],403)
+        code,body=await self.request("/desktop/logs/clear",{},web)
+        self.assertEqual(code,200)
+        self.assertTrue(body["ok"])
+        code,body=await self.request("/desktop/logs",headers=dict(web))
+        self.assertEqual(code,200)
+        self.assertEqual(1,len(body["events"]))
+        self.assertIn("Đã xoá nhật ký hệ thống",body["events"][0]["message"])
+
+    async def test_logs_clear_accepts_the_panel_token(self):
+        # The panel in the desktop window has a token and no dashboard origin;
+        # either proof is enough, so both callers can clear the log.
+        self.b.log_event("forward","mốc cần xoá.")
+        code,body=await self.request("/desktop/logs/clear",{},self.auth)
+        self.assertEqual(code,200)
+        self.assertTrue(body["ok"])
+        self.assertEqual((await self.request("/desktop/logs/clear",{},
+                                             dict(self.auth,**{"x-dexter":"bad-token"})))[0],403)
+
+    async def test_logs_persist_across_restart(self):
+        web={"origin":WEB_ORIGIN,"host":self.ctrl.host,"sec-fetch-site":"cross-site"}
+        self.b.log_event("forward","Mốc cần giữ qua lần mở sau.")
+        await self.ctrl.close()
+        await self.start()
+        web={"origin":WEB_ORIGIN,"host":self.ctrl.host,"sec-fetch-site":"cross-site"}
+        code,body=await self.request("/desktop/logs",headers=web)
+        self.assertEqual(code,200)
+        messages=[e["message"] for e in body["events"]]
+        self.assertIn("Mốc cần giữ qua lần mở sau.",messages)
+        self.assertTrue(any("DEXTER khởi động" in m for m in messages))
 
     async def test_grant_once_only_on_same_origin(self):
         from unittest.mock import patch
