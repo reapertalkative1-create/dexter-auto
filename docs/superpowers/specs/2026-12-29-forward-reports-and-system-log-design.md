@@ -149,9 +149,9 @@ ticks `next_in`; the text moves with it.
   holding else first sending else first) fills the group table below with that
   session's `items` and a state filter `<select>` (Tất cả / Đã gửi / Bỏ qua /
   Chờ gửi). The list scrolls inside the dialog body; footer stays reachable.
-- Live countdown: the panel anchors `next_in` to the client clock when a poll
-  arrives (`at = Date.now()/1000 + next_in`) and ticks the shown seconds every
-  second; the next poll replaces the anchor and the reason span together.
+- Live countdown: the panel shows `forwardClock(next_in)` and the server's
+  `reason` from the same 1.5 s snapshot, so the span in the reason and the
+  countdown always come from the same `next_in`. No client-side arithmetic.
 - Top bar: `_forward_skip`, forward retry/connect/send notices stop writing
   `self.notice_tab="forward"`; those details belong to the rows/session reason.
   Non-forward notices (login, proxy, import) keep working.
