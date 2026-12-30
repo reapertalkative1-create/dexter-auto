@@ -1940,7 +1940,9 @@ class Backend:
         skipped = sum(1 for r in rows if r["state"] == "skipped")
         hold = state.get("hold", "")
         next_in = int(state.get("next_in", 0) or 0)
-        if hold:
+        if hold == "source":
+            reason = f"{state['reason']} Tự thử lại sau {_forward_span(next_in)}."
+        elif hold:
             # Built from the live remaining seconds, so the sentence and the
             # countdown on screen always come from the same number.
             reason = _forward_flood_reason(next_in)
@@ -3559,26 +3561,8 @@ class Backend:
                 self.registry.state(slot, "reauth")
                 self._forward_halt(state, "Phiên đã bị thu hồi. Đăng nhập lại tài khoản này.")
                 return
-            while state["running"]:
-                try:
-                    source = await self._forward_source(client, link)
-                    break
-                except ForwardSkip as exc:
-                    # The link itself is wrong (not a post, channel gone). Every
-                    # group of this cluster gets the same Vietnamese reason, and
-                    # the run ends with the reason on screen instead of retrying
-                    # the same broken link forever.
-                    for row in self.forward_rows(round_no):
-                        if row["state"] == "pending":
-                            self._forward_skip(state, round_no, row, str(exc))
-                    self._forward_halt(state, str(exc))
-                    return
-                except errors.FloodWaitError as exc:
-                    # Resolving the source is also the account's request: hold
-                    # the whole cluster and retry the same link, never mark the
-                    # groups skipped because Telegram asked the account to wait.
-                    await self._forward_hold(state, exc)
-            if not state["running"]:
+            source = await self._forward_source(client, link, state)
+            if source is None or not state["running"]:
                 return
             while state["running"]:
                 round_no = state["round"]
@@ -3657,25 +3641,57 @@ class Backend:
             with suppress(Exception):
                 self.forward_set(sid, state["phase"], state.get("reason") or "")
 
-    async def _forward_source(self, client, link):
-        """(channel, post id) of the post this cluster forwards, resolved once.
-
-        Resolving the channel here, before the pass, means a bad link fails
-        once with a clear reason instead of being retried per group.
-        """
+    async def _forward_source(self, client, link, state):
+        """Resolve the shared link in this session without consuming a target."""
         parts = _post_parts(link)
         if not parts:
-            raise ForwardSkip("Link bài viết không hợp lệ. Cần link dạng t.me/kenh/123.")
+            self._forward_halt(state, "Link bài viết không hợp lệ. Cần link dạng t.me/kenh/123.")
+            return None
         name, post_id = parts
-        try:
-            source = await asyncio.wait_for(client.get_entity(name), FORWARD_TIMEOUT)
-        except errors.FloodWaitError:
-            # An account-wide wait is not a broken source link; the run holds
-            # and retries the resolution instead of skipping every group.
-            raise
-        except Exception as exc:
-            raise ForwardSkip("Không mở được kênh nguồn của bài viết: " + _post_error(exc))
-        return source, post_id
+        label = f"Tài khoản #{state['slot']} (cụm #{state['cluster']})"
+        attempts = 0
+        while state["running"]:
+            try:
+                if attempts and not await self._forward_connect(client):
+                    raise ConnectionError()
+                source = await asyncio.wait_for(client.get_entity(name), FORWARD_TIMEOUT)
+            except errors.FloodWaitError as exc:
+                await self._forward_hold(state, exc)
+                continue
+            except errors.UnauthorizedError:
+                self.registry.state(state["slot"], "reauth")
+                self._forward_halt(state, "Phiên đã bị thu hồi. Đăng nhập lại tài khoản này.")
+                return None
+            except (errors.ChannelPrivateError, errors.ForbiddenError):
+                self._forward_halt(state, "Tài khoản không có quyền truy cập kênh nguồn.")
+                return None
+            except Exception as exc:
+                if (isinstance(exc, errors.UsernameNotOccupiedError) or
+                        isinstance(exc.__cause__, errors.UsernameNotOccupiedError)):
+                    reason = "Telegram không tìm thấy tên kênh nguồn cho tài khoản này."
+                elif isinstance(exc, (ValueError, errors.ChannelInvalidError)):
+                    reason = "Phiên này chưa tìm thấy kênh nguồn."
+                elif isinstance(exc, (asyncio.TimeoutError, errors.TimedOutError)):
+                    reason = "Hết thời gian chờ mở kênh nguồn."
+                elif _forward_transient(exc):
+                    reason = "Lỗi kết nối Telegram khi mở kênh nguồn."
+                else:
+                    self._forward_halt(state, "Không mở được kênh nguồn: " + _post_error(exc))
+                    return None
+            else:
+                if attempts:
+                    self.log_event("forward", f"{label} đã mở được kênh nguồn, tiếp tục gửi.")
+                return source, post_id
+            attempts += 1
+            seconds = max(1, random.randint(*state["gap"]))
+            state.update(hold="source", reason=reason, next_in=seconds)
+            self.log_event("forward", f"{label} · lần {attempts}: {reason} "
+                           f"Thử lại sau {_forward_span(seconds)}.", "warn")
+            try:
+                await self._forward_wait(state, seconds)
+            finally:
+                state.update(hold="", reason="", next_in=0)
+        return None
 
     async def _forward_one(self, client, state, round_no, row, source):
         """One group's send, following the error table in the spec.

@@ -2237,27 +2237,33 @@ function forwardClock(seconds){
 // The chip speaks for the whole cluster from its aggregate counts: one held
 // account does not turn a cluster that is still sending into a wait, and a
 // held-only cluster says it is waiting.
+function forwardSourceWaits(c){
+ return (c.sessions||[]).filter(s=>s.hold==="source").length;
+}
 function forwardChipLabel(c){
  if((c.sending||0)>0||(c.running&&!(c.holding>0)))return "đang gửi";
- if((c.holding||0)>0)return "chờ Telegram";
+ if(c.holding>0)return forwardSourceWaits(c)===c.holding?"chờ nguồn":"chờ Telegram";
  if((c.paused||0)>0||c.phase==="paused")return "tạm dừng";
  return (c.pending||0)===0&&(c.total||0)>0?"xong vòng":"sẵn sàng";
 }
 function forwardClusterChipClass(c){
  const label=forwardChipLabel(c);
  return "cluster-chip"+(label==="đang gửi"?" run":
-  (label==="chờ Telegram"||label==="xong vòng")?" wait":label==="tạm dừng"?" pause":"");
+  (label==="chờ Telegram"||label==="chờ nguồn"||label==="xong vòng")?" wait":label==="tạm dừng"?" pause":"");
 }
 // A cluster is many independent sessions; the card names how they are doing
 // so one account's wait or pause never reads as the whole job stopping.
 function forwardSessionSummary(c){
  const parts=[];
  if(c.sending)parts.push(c.sending+" phiên đang gửi");
- if(c.holding)parts.push(c.holding+" chờ Telegram");
+ const sources=forwardSourceWaits(c);
+ if(sources)parts.push(sources+" chờ nguồn");
+ if(c.holding>sources)parts.push((c.holding-sources)+" chờ Telegram");
  if(c.paused)parts.push(c.paused+" tạm dừng");
  return parts.join(" · ");
 }
 function forwardSessionChip(s){
+ if(s.hold==="source")return "chờ nguồn";
  return s.hold?"chờ Telegram":s.running?"đang gửi":s.phase==="paused"?"tạm dừng":
   (s.pending||0)===0&&(s.total||0)>0?"xong vòng":"sẵn sàng";
 }
@@ -2380,18 +2386,21 @@ function forwardLoadForm(f){
 }
 function drawForwardClusters(clusters){
  const sig=busy+JSON.stringify(clusters.map(c=>[c.id,c.link,c.count,c.phase,c.running,c.sending,
-  c.holding,c.paused,c.done,c.pending,c.skipped,c.total,c.percent]));
+  c.holding,forwardSourceWaits(c),c.paused,c.done,c.pending,c.skipped,c.total,c.percent]));
  if(sig===forwardState.listSig)return;
  forwardState.listSig=sig;
  const ul=$("forwardClusterList");ul.replaceChildren();
  $("forwardEmpty").hidden=clusters.length>0;
  // One line says everything about the list: the box below already explains
   // how to start when it is empty, so the note and the chip stay quiet then.
-  $("forwardClusterNote").textContent=clusters.length
-  ?clusters.length+" cụm · "+clusters.filter(c=>c.running).length+" đang gửi"
-  :"";
+ const active=clusters.filter(c=>c.running);
+ const sending=active.filter(c=>forwardChipLabel(c)==="đang gửi").length;
+ const waiting=active.length-sending;
+ $("forwardClusterNote").textContent=clusters.length
+  ?clusters.length+" cụm · "+sending+" đang gửi"+(waiting?" · "+waiting+" đang chờ":""):"";
  $("forwardChip").hidden=!clusters.length;
- $("forwardChip").textContent=clusters.some(c=>c.running)?"Đang gửi":clusters.length+" cụm";
+ $("forwardChip").textContent=sending?"Đang gửi":!waiting?clusters.length+" cụm":
+  active.every(c=>forwardChipLabel(c)==="chờ nguồn")?"Chờ nguồn":"Chờ Telegram";
  for(const c of clusters){
   const li=add("li","","fw-card");
   li.tabIndex=0;

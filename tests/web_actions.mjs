@@ -563,6 +563,12 @@ const seededSessions=[
 const seededCluster={id:10,link:"https://t.me/kenh/12",created:0,phase:"running",running:true,
  sending:1,holding:1,paused:0,done:3,pending:2,skipped:1,total:6,percent:50,count:2,
  sessions:seededSessions};
+const waitingSource={...seededSessions[1],hold:"source"};
+const onlySource={...seededCluster,sending:0,sessions:[waitingSource]};
+assert.equal(ctx.forwardSessionChip(waitingSource),"chờ nguồn");
+assert.equal(ctx.forwardChipLabel(onlySource),"chờ nguồn");
+assert.equal(ctx.forwardSessionSummary({...seededCluster,sessions:[seededSessions[0],waitingSource]}),
+ "1 phiên đang gửi · 1 chờ nguồn");
 ctx.drawForwardClusters([seededCluster]);
 const holdCard=$("forwardClusterList").children[0];
 assert.equal(holdCard.children[0].children[1].textContent,"đang gửi","cluster chip from aggregates");
@@ -596,6 +602,10 @@ assert.equal(chipAt(0).textContent,"chờ Telegram","only holding reads as waiti
 assert.equal(chipAt(1).textContent,"tạm dừng","paused cluster reads paused");
 assert.equal(chipAt(2).textContent,"xong vòng","done cluster reads finished");
 assert.equal(chipAt(3).textContent,"sẵn sàng","fresh cluster reads ready");
+ctx.drawForwardClusters([{...chipClusters[0],sessions:[waitingSource]},...chipClusters.slice(1)]);
+assert.equal(chipAt(0).textContent,"chờ nguồn","same number waiting, different reason");
+assert(!$("forwardClusterNote").textContent.includes("1 đang gửi"));
+assert.equal($("forwardChip").textContent,"Chờ nguồn");
 // Detail dialog: one row per account, each with its own state, countdown and
 // reason; picking an account shows that account's own group rows.
 runInContext("data={forward:{clusters:"+JSON.stringify([seededCluster])+"}};",ctx);

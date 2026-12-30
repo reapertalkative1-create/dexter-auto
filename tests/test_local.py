@@ -1910,6 +1910,69 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ForwardFake.attempts,["chotot","giadinh"])
         self.assertEqual(ForwardFake.sends,["giadinh"])
 
+    async def test_forward_source_missing_retries_same_round_until_available(self):
+        round_no=await self.forward_queue([f"@Nhom{i:04d}" for i in range(131)])
+        ForwardFake.entity_fail={"kenh":[ValueError('No user has "kenh" as username'),
+                                         errors.UsernameNotOccupiedError(None),TimeoutError()]}
+        waits=[]
+        async def record_wait(state,seconds):
+            if not state["running"]:return
+            view=self.forward_one()
+            waits.append((seconds,view,ForwardFake.attempts.copy(),ForwardFake.joins.copy()))
+            if len(waits)>3:self.b.forward_stop()
+        self.b._forward_wait=record_wait
+        ForwardFake.stop_after=1
+        await self.post("/forward",{"do":"start"})
+        await self.forward_finished()
+        self.assertEqual(len(waits),3)
+        for seconds,view,attempts,joins in waits:
+            self.assertTrue(150<=seconds<=180)
+            self.assertEqual((view["running"],view["hold"],view["round"]),(True,"source",round_no))
+            self.assertEqual((view["pending"],view["skipped"],view["done"]),(131,0,0))
+            self.assertEqual(view["next_in"],seconds)
+            self.assertIn("kênh nguồn",view["reason"])
+            self.assertIn(backend_module._forward_span(seconds),view["reason"])
+            self.assertEqual((attempts,joins),([],[]))
+        self.assertIn("Hết thời gian",waits[-1][1]["reason"])
+        self.assertEqual(len(ForwardFake.forwards),1)
+        self.assertEqual(ForwardFake.forwards[0][1:],(12,"kenh"))
+        self.assertEqual(self.forward_one()["reason"],"")
+        self.assertTrue(any("#5" in e["message"] and "kênh nguồn" in e["message"]
+                            for e in self.b.system_logs(area="forward")))
+
+    async def test_forward_source_missing_one_session_others_continue_and_stop(self):
+        await self.forward_queue(["@GiaDinh"])
+        cid=self.forward_one()["cluster"]
+        with self.b.db:
+            self.b.db.execute("INSERT INTO accounts(slot,name,state) VALUES(6,'QA2','saved')")
+        (self.b.folder/"slot-6.session").write_bytes(b"authorized")
+        self.b.forward_session_add(cid,6)
+        ForwardFake.entity_fail={"kenh":[ValueError("Cannot find any entity corresponding to kenh")]}
+        await self.post("/forward",{"do":"start","id":cid})
+        for _ in range(200):
+            cluster=self.b.forward_cluster(cid)
+            if cluster["done"]==1 and (cluster["holding"] or cluster["paused"]):break
+            await asyncio.sleep(.01)
+        await self.post("/forward",{"do":"stop","id":cid})
+        await asyncio.wait_for(self.forward_finished(),2)
+        self.assertEqual((cluster["sending"],cluster["holding"],cluster["skipped"]),(1,1,0))
+        held=next(s for s in cluster["sessions"] if s["hold"]=="source")
+        self.assertEqual(held["pending"],1)
+        self.assertEqual(ForwardFake.sends,["giadinh"])
+        stopped=next(s for s in self.b.forward_cluster(cid)["sessions"] if s["id"]==held["id"])
+        self.assertEqual((stopped["reason"],stopped["hold"],stopped["next_in"]),("","",0))
+        self.assertEqual((stopped["round"],stopped["pending"]),(held["round"],1))
+
+    async def test_forward_source_access_denied_keeps_targets_pending(self):
+        await self.forward_queue(["@GiaDinh"])
+        ForwardFake.entity_fail={"kenh":[errors.ChannelPrivateError(None)]}
+        await self.post("/forward",{"do":"start"})
+        await self.forward_finished()
+        view=self.forward_one()
+        self.assertEqual((view["running"],view["pending"],view["skipped"]),(False,1,0))
+        self.assertIn("không có quyền truy cập kênh nguồn",view["reason"])
+        self.assertEqual(ForwardFake.attempts,[])
+
     async def test_forward_source_flood_wait_holds_then_resolves_source(self):
         # Resolving the source channel happens before the first group. A
         # FloodWait there is still the account limit, not a bad source link:
