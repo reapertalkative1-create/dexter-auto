@@ -158,6 +158,43 @@ try {
  await panel.locator(".fw-card .fw-card-top").first().click();
  const view = panel.locator("#forwardViewDialog");
  await view.waitFor({state: "visible", timeout: 8000});
+ const detailSize = await view.evaluate(el=>({width:el.clientWidth,frame:innerWidth}));
+ assert.ok(detailSize.width>=detailSize.frame*.9,"detail too narrow: "+JSON.stringify(detailSize));
+ const stressDetail = async (dialog,wide) => {
+  const m=await dialog.evaluate(el=>{
+   const c=forwardCluster(forwardState.view);
+   const original=c.sessions;
+   const items=Array.from({length:131},(_,i)=>({link:"https://t.me/nhomkiemtra"+i,state:"pending"}));
+   const reason="Tài khoản chưa tìm thấy kênh nguồn. Các nhóm đang chờ sẽ được giữ nguyên. Tự thử lại sau 1 phút.";
+   try{
+    c.sessions=Array.from({length:142},(_,i)=>({id:i+5000,slot:290+i,items,
+     running:true,hold:i<35?"source":"",reason:i<35?reason:"",pending:131,total:131,next_in:91}));
+    drawForwardView();
+    const a=el.querySelector("#forwardViewSessionList"),b=el.querySelector("#forwardViewList");
+    const message=el.querySelector("#forwardViewMessage");
+    const box=e=>e.getBoundingClientRect();
+    const first=a.firstElementChild;
+    a.scrollTop=560;b.scrollTop=480;
+    c.sessions[0].next_in=90;
+    drawForwardView();
+    return {rows:a.children.length,groups:b.children.length,scroll:[a.scrollTop,b.scrollTop],
+     side:box(a).right<=box(b).left,stack:box(a).bottom<=box(b).top,
+     fits:[el,a,b,message,el.querySelector(".body")].every(e=>e.scrollWidth<=e.clientWidth+1),
+     height:box(a.firstElementChild).height,why:message.textContent,visible:message.scrollHeight<=message.clientHeight+1,
+     stable:first===a.firstElementChild,clock:a.firstElementChild.innerText,
+     listsVisible:box(b).bottom<=box(el.querySelector(".body")).bottom+1&&b.clientHeight>=70&&a.clientHeight>=85,
+     action:box(el.querySelector("#forwardViewEdit")).bottom<=innerHeight+1};
+   }finally{c.sessions=original;drawForwardView()}
+  });
+  assert.equal(m.rows,142);assert.equal(m.groups,131);
+  assert.deepEqual(m.scroll,[560,480]);
+  assert.ok(m.fits&&m.action&&m.stable&&m.visible,JSON.stringify(m));
+  assert.ok(m.listsVisible,"both lists must be visible without scrolling the whole dialog: "+JSON.stringify(m));
+  assert.ok(wide?m.side&&m.height<=48:m.stack,JSON.stringify(m));
+  assert.ok(m.why.includes("giữ nguyên")&&!m.why.includes("1 phút"));
+  assert.ok(m.clock.includes("1:30")&&!m.clock.includes("tìm thấy"),m.clock);
+ };
+ await stressDetail(view,true);
  const viewScroll = await view.locator("#forwardViewList").evaluate(el => {
   const moved = el.scrollTop;
   el.scrollTop = 400;
@@ -219,9 +256,10 @@ try {
  const heldRow=sessionRows.nth(0);
  const heldText=await heldRow.innerText();
  assert.ok(heldText.includes("#3"),"held account named: "+heldText);
- assert.ok(heldText.includes("chờ 8:33:58"),"live FloodWait countdown: "+heldText);
- assert.ok(heldText.includes("tự chạy tiếp"),"server FloodWait reason on the held account: "+heldText);
- assert.equal(await heldRow.locator(".fw-why").getAttribute("title"),
+ assert.ok(heldText.includes("8:33:58"),"live FloodWait countdown: "+heldText);
+ assert.ok(!heldText.includes("tự chạy tiếp"));
+ await waitText(view.locator("#forwardViewMessage"),"tự chạy tiếp");
+ assert.equal(await view.locator("#forwardViewMessage").getAttribute("title"),
   "Telegram yêu cầu đợi 8 giờ 33 phút. Cụm tự chạy tiếp khi hết đợi.",
   "full FloodWait reason in the tooltip");
  await view.locator("#forwardViewFilter").selectOption("skipped");
@@ -241,7 +279,12 @@ try {
  await view.locator("#forwardViewFilter").selectOption("");
  assert.equal(await view.locator("#forwardViewList .fw-row").count(),30,
   "empty filter shows every row again");
- await view.locator("#forwardViewCloseFoot").click();
+ await view.locator("#forwardViewSearch").fill("#3");
+ assert.equal(await sessionRows.count(),1);
+ await view.locator('#forwardViewStates [data-state="sending"]').click();
+ assert.equal(await sessionRows.count(),0);
+ assert.equal(await view.locator("#forwardViewList .fw-row").count(),0);
+ await view.locator("#forwardViewClose").click();
  // --- Task 2: create a forward cluster from Quản lý Session ----------------
  const forwardPosts = [];
  page.on("request", r => {
@@ -369,6 +412,11 @@ try {
  const nForward = nPanel.locator("#forwardPage");
  await nForward.waitFor({state: "visible", timeout: 20000});
  await nForward.locator(".fw-card").first().waitFor({timeout: 20000});
+ await nForward.locator(".fw-card .fw-card-top").first().click();
+ const nView=nPanel.locator("#forwardViewDialog");
+ await nView.waitFor({state:"visible"});
+ await stressDetail(nView,false);
+ await nView.locator("#forwardViewClose").click();
  await nPanel.locator("#forwardNew").click();
  const nForm = nPanel.locator("#forwardDialog");
  await nForm.waitFor({state: "visible", timeout: 8000});

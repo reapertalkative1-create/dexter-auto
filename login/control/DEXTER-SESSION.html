@@ -416,9 +416,6 @@ html[data-view=forward] #forwardPage{display:grid;gap:10px;padding:10px 12px;ali
 .cluster-chip.wait{background:var(--tint);color:var(--sub)}
 .cluster-chip.pause{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn)}
 .fw-why{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.fw-view-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:2px 0}
-.fw-view-tools label{font:10px var(--mono);letter-spacing:.4px;text-transform:uppercase;color:var(--sub)}
-.fw-view-tools select{font:12px var(--mono);background:var(--card);color:var(--fg);border:1px solid var(--line-strong);border-radius:2px;padding:4px 6px;min-height:28px}
 #forwardInvalidBox summary{padding:3px 0;font:11.5px var(--mono);color:var(--sub)}
 #forwardInvalid{margin:4px 0 0;padding:0;list-style:none;display:grid;gap:3px;max-height:150px;overflow:auto}
 #forwardInvalid li{display:flex;justify-content:space-between;gap:8px;padding:4px 7px;border:1px solid var(--line);border-radius:2px;background:var(--card);font-size:11.5px}
@@ -438,19 +435,7 @@ html[data-view=forward] #forwardPage{display:grid;gap:10px;padding:10px 12px;ali
    never breaks mid-word. */
 .fw-row> :last-child{hyphens:auto}
 .fw-row-head{border-top:0;background:var(--base);color:var(--sub);font:600 10px var(--mono);text-transform:uppercase;letter-spacing:.05em}
-/* Both lists must own a scroller. In the detail dialog the list used to have
-   no height limit, so it grew to thousands of pixels and the dialog clipped it:
-   with no scrollbar inside the list and no overflow in the body, the rest of
-   the groups could never be reached. */
-#forwardRowsList,#forwardViewList,#forwardViewSessionList{list-style:none;margin:0;padding:0;flex:0 1 auto;min-height:0;max-height:300px;overflow:auto}
-.fw-session{display:grid;gap:3px;padding:7px 0;border-top:1px solid var(--line)}
-.fw-session:first-child{border-top:0}
-.fw-session-top{display:flex;align-items:center;justify-content:space-between;gap:6px}
-.fw-session-top b{font:600 12px var(--mono)}
-.fw-session small{color:var(--sub);font-size:11.5px;overflow-wrap:anywhere}
-.fw-session small.pause{color:var(--warn)}
-.fw-session small.fail{color:var(--error)}
-.fw-session .fw-card-foot{margin-top:2px}
+#forwardRowsList{list-style:none;margin:0;padding:0;flex:0 1 auto;min-height:0;max-height:300px;overflow:auto}
 .fw-row b{font-weight:500;overflow-wrap:anywhere}
 .fw-row small{overflow-wrap:anywhere}
 .fw-state{font:600 11px var(--mono);white-space:nowrap}
@@ -527,6 +512,78 @@ html[data-standalone] .top{max-width:1090px;margin:auto;padding:2px 26px}
  html[data-view=forward] #forwardPage{padding:8px 9px}
  .appbar-in{padding:8px 12px;gap:8px;flex-wrap:wrap}
  .appnav button{padding:6px 8px}
+}
+/* Chi tiết cụm: mỗi danh sách có vùng cuộn riêng. */
+#forwardViewDialog{width:96vw;max-width:96vw;height:94dvh;max-height:94dvh;padding:0;border-radius:10px;--session-cols:minmax(64px,1fr) minmax(105px,1.45fr) minmax(72px,1fr) minmax(66px,1fr)}
+#forwardViewDialog>.bar{padding:14px 18px;border:0;gap:8px 20px}
+#forwardViewDialog h2{font:650 18px/1.3 "Segoe UI",sans-serif;color:var(--fg);text-transform:none;letter-spacing:0;flex:auto}
+#forwardViewClose{font:20px/1 var(--mono);padding:6px 9px;color:var(--sub)}
+#forwardViewMeta{font-size:13px;font-variant-numeric:tabular-nums}
+#forwardViewStates{display:flex;gap:6px;flex-wrap:wrap;padding:0 18px 14px}
+#forwardViewStates button{display:flex;align-items:center;gap:8px;border-radius:6px;background:transparent;border-color:var(--line);font:500 13px "Segoe UI",sans-serif}
+#forwardViewStates button[aria-pressed=true]{border-color:var(--tone);background:var(--tint);color:var(--tone)}
+#forwardViewStates b{font:600 13px var(--mono)}
+#forwardViewDialog [data-state=sending]{--dot:var(--ok)}
+#forwardViewDialog [data-state=source]{--dot:var(--warn)}
+#forwardViewDialog [data-state=flood]{--dot:#658fc8}
+#forwardViewStates button:not([data-state=""])::before,.fw-session-status::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--dot,var(--sub));flex:none}
+#forwardViewDialog>.body{grid-template-columns:minmax(460px,1.12fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:14px;padding:0 18px 16px}
+.fw-detail-pane{min-width:0;min-height:0;display:flex;flex-direction:column;border:1px solid var(--line-strong);border-radius:7px;overflow:hidden}
+.fw-detail-tools{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;min-height:54px;flex:none}
+.fw-detail-tools h3{margin:0;font-size:14px;font-weight:600}
+#forwardViewSearch{flex:0 1 230px;width:auto;min-width:0;font-family:inherit}
+#forwardViewFilter{font-family:inherit}
+.fw-detail-pane ul{list-style:none;padding:0;margin:0;min-height:0;overflow:auto;flex:1;scrollbar-gutter:stable;overscroll-behavior:contain}
+.fw-detail-head,.fw-session{display:grid;grid-template-columns:minmax(0,1fr) 76px;align-items:center;padding-right:8px}
+.fw-detail-head,#forwardViewRows .fw-row-head{background:var(--base);color:var(--sub);font:600 12px/1.4 "Segoe UI",sans-serif;text-transform:none;letter-spacing:0;border-block:1px solid var(--line);min-height:34px;flex:none;overflow:hidden;scrollbar-gutter:stable}
+.fw-detail-head>div,.fw-session-pick{display:grid;grid-template-columns:var(--session-cols);align-items:center;gap:4px;padding:0 10px}
+.fw-session{border-bottom:1px solid var(--line);min-height:40px}
+.fw-session:hover{background:var(--base)}
+.fw-session.picked{background:var(--tint);box-shadow:inset 3px 0 var(--tone)}
+.fw-session-pick{background:none;border:0;text-align:left;min-height:40px;font:13px var(--mono);height:100%}
+.fw-session-pick:focus-visible{outline-offset:-2px}
+.fw-session-status{display:flex;align-items:center;gap:6px;font:13px "Segoe UI",sans-serif;white-space:nowrap}
+.fw-session-action{font:500 12px "Segoe UI",sans-serif;padding:4px 6px;border-radius:4px;background:transparent}
+#forwardViewMessage{margin:0 12px 10px;padding:8px 10px;border-left:3px solid var(--warn);background:var(--base);font-size:13px;overflow-wrap:anywhere;overflow:auto;max-height:30%;flex:none}
+#forwardViewMessage.fail{border-color:var(--error);color:var(--error)}
+#forwardViewRows{flex:1;border:0}
+#forwardViewRows .fw-row{grid-template-columns:minmax(0,1fr) 84px;align-items:center;padding:8px 12px;gap:3px 8px}
+#forwardViewList .fw-row{font-size:13px;min-height:40px}
+#forwardViewList .fw-row:first-child{border-top:0}
+#forwardViewList .fw-state{font:600 12px "Segoe UI",sans-serif}
+#forwardViewList .fw-why{grid-column:1/-1;white-space:normal;overflow-wrap:anywhere;font-size:12.5px}
+#forwardViewList .fw-why:empty{display:none}
+#forwardViewDialog .fw-dialog-foot{padding:10px 18px;flex-wrap:nowrap}
+#forwardViewDialog .fw-dialog-foot button{flex:none;border-radius:5px;font:600 13px "Segoe UI",sans-serif}
+#forwardViewSource{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12.5px;user-select:all}
+#forwardViewEmpty,#forwardViewNoSessions{padding:16px;text-align:center;color:var(--sub)}
+@media(max-width:900px){
+ #forwardViewDialog>.body{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(168px,1fr) minmax(192px,1.1fr);padding:0 10px 10px;gap:10px}
+ #forwardViewDialog>.bar{padding:8px 10px;gap:4px 8px}
+ #forwardViewDialog h2{font-size:16px}
+ #forwardViewMeta{order:3;flex-basis:100%;font-size:12px}
+ #forwardViewStates{padding:4px 10px 8px;gap:4px}
+ #forwardViewStates button{font-size:12px;padding:5px 7px;gap:5px}
+ .fw-detail-tools{min-height:42px;padding:5px 8px;gap:6px}
+ .fw-detail-tools h3{font-size:13px;white-space:nowrap}
+ #forwardViewSearch{max-width:60%}
+ #forwardViewDialog .fw-dialog-foot{padding:7px 10px}
+}
+@media(max-width:520px){
+ #forwardViewDialog{width:98vw;max-width:98vw;height:98dvh;max-height:98dvh}
+ #forwardViewDialog>.bar{padding-block:3px;row-gap:0}
+ #forwardViewDialog>.body{grid-template-rows:minmax(136px,1fr) minmax(170px,1.1fr);gap:6px;padding:0 6px 6px}
+ #forwardViewStates{padding:5px 6px;gap:4px}
+ #forwardViewStates button{padding-block:4px}
+ .fw-detail-head,#forwardViewRows .fw-row-head{display:none}
+ .fw-session{grid-template-columns:minmax(0,1fr) 60px;padding-right:5px}
+ .fw-session-pick{grid-template-columns:minmax(0,1fr) auto;gap:3px 6px;padding:6px 8px;min-height:48px;font-size:12px}
+ .fw-session-status{font-size:12px}
+ .fw-session-pick>:last-child{text-align:right}
+ #forwardViewDialog .fw-dialog-foot{padding:6px}
+ #forwardViewSource{font-size:11px;white-space:normal;overflow-wrap:anywhere;max-height:3em;overflow:auto}
+ #forwardViewDialog .fw-dialog-foot button{padding:5px 8px}
+ #forwardViewMessage{margin:0 6px 5px;padding:4px 6px;font-size:12px}
 }
 </style>
 </head>
@@ -709,17 +766,22 @@ html[data-standalone] .top{max-width:1090px;margin:auto;padding:2px 26px}
 <dialog id="forwardViewDialog" class="fw-dialog" aria-labelledby="forwardViewTitle">
 <div class="bar">
 <h2 id="forwardViewTitle">Chi tiết cụm</h2>
-<span class="chip" id="forwardViewChip" role="status"></span>
+<p class="sub" id="forwardViewMeta"></p>
 <button type="button" class="ghost" id="forwardViewClose" aria-label="Đóng">×</button>
 </div>
+<div id="forwardViewStates" role="group" aria-label="Lọc tài khoản theo trạng thái"></div>
 <div class="body">
-<p class="sub" id="forwardViewMeta"></p>
-<div class="fw-sessions" id="forwardViewSessions" hidden>
-<div class="fw-row fw-row-head"><span>Tài khoản</span><span>Trạng thái</span><span>Tiến độ</span></div>
-<ul id="forwardViewSessionList"></ul>
+<div class="fw-detail-pane" id="forwardViewSessions">
+<div class="fw-detail-tools"><h3>Tài khoản</h3>
+<input type="search" id="forwardViewSearch" aria-label="Tìm theo số tài khoản" placeholder="Tìm số tài khoản, ví dụ #290">
 </div>
-<div class="fw-view-tools">
-<label for="forwardViewFilter">Lọc nhóm</label>
+<div class="fw-detail-head" aria-hidden="true"><div><span>Số TK</span><span>Trạng thái</span><span>Đã gửi</span><span>Còn lại</span></div></div>
+<ul id="forwardViewSessionList" aria-label="Danh sách tài khoản"></ul>
+<p class="quiet" id="forwardViewNoSessions" hidden>Không có tài khoản khớp bộ lọc.</p>
+</div>
+<div class="fw-detail-pane">
+<div class="fw-detail-tools">
+<h3 id="forwardViewAccount">Nhóm</h3>
 <select id="forwardViewFilter" aria-label="Lọc nhóm theo trạng thái">
 <option value="">Tất cả</option>
 <option value="sent">Đã gửi</option>
@@ -727,16 +789,18 @@ html[data-standalone] .top{max-width:1090px;margin:auto;padding:2px 26px}
 <option value="pending">Chờ gửi</option>
 </select>
 </div>
+<p id="forwardViewMessage" hidden></p>
 <div class="fw-rows" id="forwardViewRows" hidden>
-<div class="fw-row fw-row-head"><span>Nhóm</span><span>Trạng thái</span><span>Lý do</span></div>
+<div class="fw-row fw-row-head"><span>Nhóm</span><span>Trạng thái</span></div>
 <ul id="forwardViewList"></ul>
 </div>
 <p class="sub" id="forwardViewEmpty" hidden>Chưa có nhóm nào trong cụm này.</p>
 </div>
+</div>
 <div class="fw-dialog-foot">
-<button type="button" class="primary" id="forwardViewEdit">Sửa cụm</button>
-<button type="button" id="forwardViewStop" hidden>Dừng</button>
-<button type="button" class="ghost" id="forwardViewCloseFoot">Đóng</button>
+<span class="sub" id="forwardViewSource"></span>
+<button type="button" id="forwardViewEdit">Sửa cụm</button>
+<button type="button" class="danger" id="forwardViewStop" hidden>Dừng cả cụm</button>
 </div>
 </dialog>
 <dialog id="groupDialog" aria-labelledby="groupDialogTitle">
@@ -2262,69 +2326,114 @@ function forwardSessionSummary(c){
  if(c.paused)parts.push(c.paused+" tạm dừng");
  return parts.join(" · ");
 }
-function forwardSessionChip(s){
- if(s.hold==="source")return "chờ nguồn";
- return s.hold?"chờ Telegram":s.running?"đang gửi":s.phase==="paused"?"tạm dừng":
-  (s.pending||0)===0&&(s.total||0)>0?"xong vòng":"sẵn sàng";
+const sessionLabels={"":"Tất cả",sending:"Đang gửi",source:"Chờ nguồn",flood:"Chờ Telegram",
+ paused:"Tạm dừng",ready:"Sẵn sàng",done:"Xong vòng"};
+function sessionStatus(s){
+ return s.hold==="source"?"source":s.hold?"flood":s.running?"sending":s.phase==="paused"?"paused":
+  (s.pending||0)===0&&(s.total||0)>0?"done":"ready";
 }
-// One row per account: its own progress, its own countdown, its own reason and
-// its own Dừng. Clicking a row picks that account's group list.
-function drawForwardSessions(c){
- const sessions=c.sessions||[];
- const box=$("forwardViewSessions"),list=$("forwardViewSessionList");
- if(!box||!list)return;
- box.hidden=!sessions.length;
- list.replaceChildren();
- if(!sessions.some(s=>s.id===forwardState.focus))
-  forwardState.focus=sessions.length?sessions[0].id:0;
+function forwardSessionChip(s){
+ const label=sessionLabels[sessionStatus(s)];
+ return label[0].toLowerCase()+label.slice(1);
+}
+let sessionFilter="";
+function drawSessionFilters(sessions){
+ const box=$("forwardViewStates"),counts={"":sessions.length};
  for(const s of sessions){
-  const picked=s.id===forwardState.focus;
-  const li=add("li","","fw-session"+(picked?" picked":""));
-  li.dataset.sid=String(s.id);
-  li.tabIndex=0;
-  li.setAttribute("aria-pressed",picked?"true":"false");
-  li.onclick=()=>{forwardState.focus=s.id;drawForwardView()};
-  li.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();forwardState.focus=s.id;drawForwardView()}};
-  const head=add("div","","fw-session-top");
-  head.append(add("b","#"+s.slot),add("span",forwardSessionChip(s),"cluster-chip"+
-   (s.running&&!s.hold?" run":"")+((s.hold||(!s.running&&(s.pending||0)===0&&(s.total||0)>0))?" wait":"")));
-  li.append(head);
-  let meta=(s.done||0)+"/"+(s.total||0)+" nhóm";
-  if(s.skipped)meta+=" · "+s.skipped+" bỏ qua";
-  if(s.running&&s.next_in>0)meta+=s.hold?" · chờ "+forwardClock(s.next_in):" · kế tiếp "+forwardClock(s.next_in);
-  const small=add("small",meta);
-  if(s.reason)small.classList.add("fail");
-  else if(!s.running&&s.phase==="paused")small.classList.add("pause");
-  li.append(small);
-  if(s.reason){
-   const why=add("small",s.reason,"fail fw-why");
-   why.title=s.reason;
-   li.append(why);
+  const key=sessionStatus(s);
+  counts[key]=(counts[key]||0)+1;
+ }
+ if(!box.children.length){
+  for(const [key,label] of Object.entries(sessionLabels)){
+   const b=add("button",label);
+   b.type="button";b.dataset.state=key;b.append(add("b",""));
+   b.onclick=()=>{
+    sessionFilter=sessionFilter===key?"":key;
+    $("forwardViewSessionList").scrollTop=0;
+    drawForwardView();
+   };
+   box.append(b);
   }
-  const foot=add("div","","fw-card-foot");
-  const btn=add("button",s.running?"Dừng":"Bắt đầu","ghost");
-  btn.type="button";
-  btn.disabled=busy;
-  btn.onclick=e=>{if(e&&e.stopPropagation)e.stopPropagation();
-   return forwardSend({do:s.running?"stop":"start",id:c.id,session:s.id})};
-  foot.append(btn);
-  li.append(foot);
-  list.append(li);
+ }
+ for(const b of box.children){
+  const key=b.dataset.state;
+  b.hidden=!!key&&!counts[key]&&sessionFilter!==key;
+  b.setAttribute("aria-pressed",String(key===sessionFilter));
+  b.children[0].textContent=String(counts[key]||0);
  }
 }
-// The group rows of the account picked in the detail dialog, narrowed by the
-// filter box. Each row keeps the full note in its tooltip while the screen
-// shows one clamped line.
-function drawForwardViewRows(c){
+function makeSessionRow(sid){
+ const li=add("li","","fw-session");
+ li.dataset.sid=String(sid);
+ const pick=add("button","","fw-session-pick"),action=add("button","","fw-session-action");
+ pick.type=action.type="button";
+ pick.append(add("b",""),add("span","","fw-session-status"),add("span",""),add("span",""));
+ pick.onclick=()=>{forwardState.focus=sid;drawForwardView()};
+ li.append(pick,action);
+ return li;
+}
+function drawForwardSessions(c){
  const sessions=c.sessions||[];
- const s=sessions.find(x=>x.id===forwardState.focus)||sessions[0]||null;
- const items=(s&&s.items)||[];
+ drawSessionFilters(sessions);
+ const q=$("forwardViewSearch").value.trim();
+ const visible=sessions.filter(s=>(!sessionFilter||sessionStatus(s)===sessionFilter)&&
+  (q.startsWith("#")?String(s.slot)===q.slice(1):String(s.slot).includes(q)));
+ const selected=visible.find(s=>s.id===forwardState.focus)||visible[0];
+ forwardState.focus=selected?.id||0;
+ const list=$("forwardViewSessionList");
+ list.hidden=!visible.length;
+ $("forwardViewNoSessions").hidden=!!visible.length;
+ // Keep focus and scroll position when only the clocks or progress change.
+ if(list.children.length!==visible.length||visible.some((s,i)=>list.children[i].dataset.sid!==String(s.id))){
+  const top=list.scrollTop;
+  list.replaceChildren(...visible.map(s=>makeSessionRow(s.id)));
+  list.scrollTop=top;
+ }
+ visible.forEach((s,i)=>{
+  const picked=s.id===forwardState.focus;
+  const li=list.children[i],[pick,btn]=li.children;
+  li.className="fw-session"+(picked?" picked":"");
+  li.dataset.state=sessionStatus(s);
+  pick.setAttribute("aria-pressed",String(picked));
+  const values=["#"+s.slot,forwardSessionChip(s),(s.done||0)+"/"+(s.total||0),
+   s.running&&s.next_in>0?forwardClock(s.next_in):"—"];
+  values.forEach((v,j)=>{if(pick.children[j].textContent!==v)pick.children[j].textContent=v});
+  btn.textContent=s.running?"Dừng":"Bắt đầu";
+  btn.setAttribute("aria-label",btn.textContent+" tài khoản #"+s.slot);
+  btn.disabled=busy;
+  btn.onclick=()=>forwardSend({do:s.running?"stop":"start",id:c.id,session:s.id});
+ });
+ return selected;
+}
+function drawForwardViewRows(s){
+ const items=s?.items||[];
+ $("forwardViewAccount").textContent=s?"Nhóm của #"+s.slot:"Nhóm";
+ const message=$("forwardViewMessage");
+ const reason=s?.reason||"";
+ message.hidden=!reason;
+ message.title=reason;
+ message.className=s?.hold?"":"fail";
+ message.textContent=s?.hold==="flood"?"Telegram yêu cầu chờ. Tài khoản sẽ tự chạy tiếp khi hết đợi.":
+  s?.hold==="source"?reason.replace(/ Tự thử lại sau .+$/,""):reason;
  const words={pending:"Chờ gửi",sent:"Đã gửi",skipped:"Bỏ qua"};
  const filter=forwardState.filter||"";
+ const select=$("forwardViewFilter");
+ select.disabled=!items.length;
+ for(const opt of select.options||[]){
+  const count=opt.value?items.filter(r=>r.state===opt.value).length:items.length;
+  opt.textContent=(words[opt.value]||"Tất cả")+" ("+count+")";
+ }
  const rows=filter?items.filter(r=>(r.state||"pending")===filter):items;
- const list=$("forwardViewList");list.replaceChildren();
- $("forwardViewRows").hidden=!items.length;
- $("forwardViewEmpty").hidden=!!items.length;
+ const list=$("forwardViewList");
+ const key=forwardState.focus+":"+filter;
+ const sig=JSON.stringify(rows.map(r=>[r.link||r.key,r.state,r.note]));
+ if(list.dataset.key===key&&forwardState.viewRowsSig===sig)return;
+ const top=list.dataset.key===key?list.scrollTop:0;
+ list.dataset.key=key;forwardState.viewRowsSig=sig;
+ list.replaceChildren();
+ $("forwardViewRows").hidden=!rows.length;
+ $("forwardViewEmpty").hidden=!!rows.length;
+ $("forwardViewEmpty").textContent=!s?"Chưa chọn tài khoản.":!items.length?"Tài khoản chưa có nhóm.":"Không có nhóm khớp bộ lọc.";
  for(const r of rows){
   const li=add("li","","fw-row "+(r.state||"pending"));
   const why=add("small",r.note||"","fw-why");
@@ -2332,6 +2441,7 @@ function drawForwardViewRows(c){
   li.append(add("b",r.link||r.key),add("span",words[r.state]||r.state||"","fw-state"),why);
   list.append(li);
  }
+ list.scrollTop=top;
 }
 // The picker is a multi-select: one tick creates one cluster. While editing an
 // existing cluster only its own account is choosable.
@@ -2484,18 +2594,14 @@ function drawForwardView(){
  const c=forwardCluster(forwardState.view);
  if(!c)return;
  const sessions=c.sessions||[];
- if(!sessions.some(s=>s.id===forwardState.focus))
-  forwardState.focus=sessions.length?sessions[0].id:0;
  $("forwardViewTitle").textContent="Cụm #"+c.id+(sessions.length?" · "+sessions.length+" tài khoản":"");
- $("forwardViewChip").textContent=forwardChipLabel(c);
- let meta="Đã gửi "+(c.done||0)+" · Bỏ qua "+(c.skipped||0)+" · tổng "+(c.total||0)+" nhóm";
- const parts=forwardSessionSummary(c);
- if(parts)meta+=" · "+parts;
- if(c.link)meta+=" · "+c.link;
- $("forwardViewMeta").textContent=meta;
- drawForwardSessions(c);
- drawForwardViewRows(c);
+ $("forwardViewMeta").textContent="Đã gửi "+(c.done||0)+" · Bỏ qua "+(c.skipped||0)+
+  " · Tổng "+(c.total||0).toLocaleString("vi-VN")+" lượt";
+ const source=$("forwardViewSource");
+ source.textContent=c.link?"Nguồn: "+c.link:"";source.title=c.link||"";
+ drawForwardViewRows(drawForwardSessions(c));
  $("forwardViewStop").hidden=!c.running;
+ $("forwardViewStop").disabled=busy;
  $("forwardViewStop").onclick=()=>forwardSend({do:"stop",id:c.id});
  $("forwardViewEdit").onclick=()=>{closeForwardView();openForwardForm(c)};
 }
@@ -2505,7 +2611,11 @@ function openForwardView(cid){
  forwardState.view=cid;
  forwardState.focus=(c.sessions||[])[0]?.id||0;
  forwardState.filter="";
- if($("forwardViewFilter"))$("forwardViewFilter").value="";
+ sessionFilter="";
+ $("forwardViewSearch").value="";
+ $("forwardViewFilter").value="";
+ $("forwardViewSessionList").scrollTop=0;
+ $("forwardViewList").scrollTop=0;
  const dlg=$("forwardViewDialog");
  if(!dlg.open)dlg.showModal();
  drawForwardView();
@@ -2662,12 +2772,15 @@ $("forwardClear").onclick=async()=>{
 for(const [id,fn] of [["forwardNew",()=>openForwardForm(null)],
   ["forwardEmptyNew",()=>openForwardForm(null)],
   ["forwardDialogClose",closeForwardForm],
-  ["forwardViewClose",closeForwardView],
-  ["forwardViewCloseFoot",closeForwardView]]){
+  ["forwardViewClose",closeForwardView]]){
  if($(id))$(id).onclick=fn;
 }
 $("forwardDialog").oncancel=e=>{e.preventDefault();closeForwardForm()};
 $("forwardViewDialog").oncancel=e=>{e.preventDefault();closeForwardView()};
+$("forwardViewSearch").oninput=()=>{
+ $("forwardViewSessionList").scrollTop=0;
+ drawForwardView();
+};
 if($("forwardViewFilter"))$("forwardViewFilter").onchange=()=>{
  forwardState.filter=$("forwardViewFilter").value||"";
  drawForwardView();

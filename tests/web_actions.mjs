@@ -613,38 +613,37 @@ ctx.openForwardView(10);
 assert.equal($("forwardViewDialog").open,true,"detail opens from the card");
 assert($("forwardViewMeta").textContent.includes("Đã gửi 3 · Bỏ qua 1"),
  "detail meta totals: "+$("forwardViewMeta").textContent);
-assert($("forwardViewMeta").textContent.includes("1 phiên đang gửi · 1 chờ Telegram"),
- "detail meta summary: "+$("forwardViewMeta").textContent);
+assert($("forwardViewSearch")&&$("forwardViewStates"),"search and filter sessions");
+const viewState=key=>$("forwardViewStates").children.find(b=>b.dataset.state===key);
+assert(viewState("flood")&&viewState("sending"));
+assert(!$("forwardViewMeta").textContent.includes("t.me/"));
+assert($("forwardViewSource").textContent.includes("kenh/12"));
 let sessionRows=$("forwardViewSessionList").children;
 assert.equal(sessionRows.length,2,"one row per account");
 assert(sessionRows[0].children[0].children[0].textContent.includes("#1"),"first account named");
 assert.equal(sessionRows[0].children[0].children[1].textContent,"đang gửi","first account chip");
 assert(sessionRows[1].children[0].children[0].textContent.includes("#2"),"second account named");
 assert.equal(sessionRows[1].children[0].children[1].textContent,"chờ Telegram","held account chip");
-assert(sessionRows[1].children[1].textContent.includes("0/1 nhóm"),
- "held account keeps its own counts: "+sessionRows[1].children[1].textContent);
-assert(sessionRows[1].children[1].textContent.includes("chờ 8:33:58"),
- "held account countdown: "+sessionRows[1].children[1].textContent);
-const heldWhy=sessionRows[1].children[2];
-assert(heldWhy.className.includes("fw-why"),"session reason is a clamped line");
-assert.equal(heldWhy.title,holdText,"session reason tooltip keeps the full text");
-assert(heldWhy.textContent.includes("tự chạy tiếp"),"session reason text is the server's");
-assert.equal(sessionRows[1].children[sessionRows[1].children.length-1].children[0].textContent,
- "Dừng","held account can be stopped");
-assert.equal(sessionRows[0].children[sessionRows[0].children.length-1].children[0].textContent,
- "Dừng","sending account can be stopped");
+assert.equal(sessionRows[1].children[0].children[2].textContent,"0/1");
+assert.equal(sessionRows[1].children[0].children[3].textContent,"8:33:58");
+assert.equal(sessionRows[1].children[1].textContent,"Dừng");
+assert.equal(sessionRows[0].children[1].textContent,"Dừng");
+assert($("forwardViewMessage").hidden);
 // The dialog opens on the first account: its 5 rows.
 assert.equal($("forwardViewList").children.length,5,"detail lists the picked account's groups");
 // Selecting the second account switches the group rows to its own list only.
-sessionRows[1].onclick();
+sessionRows[1].children[0].onclick();
 sessionRows=$("forwardViewSessionList").children;
 assert(sessionRows[1].className.includes("picked"),"picked account is marked");
-assert(sessionRows[1].getAttribute("aria-pressed")==="true","picked account is pressed");
+assert.equal(sessionRows[1].children[0].getAttribute("aria-pressed"),"true");
+assert.equal($("forwardViewMessage").title,holdText);
+assert($("forwardViewMessage").textContent.includes("tự chạy tiếp"));
+assert(!$("forwardViewMessage").textContent.includes("8 giờ"));
 assert.equal($("forwardViewList").children.length,1,"second account has its own row set");
 assert($("forwardViewList").children[0].children[2].textContent.includes("Mất kết nối"),
  "second account's row note follows the account");
 // Back to the first account and its filters.
-sessionRows[0].onclick();
+sessionRows[0].children[0].onclick();
 assert.equal($("forwardViewList").children.length,5,"first account rows return");
 $("forwardViewFilter").value="sent";$("forwardViewFilter").onchange();
 assert.equal($("forwardViewList").children.length,3,"sent filter keeps sent rows");
@@ -662,7 +661,34 @@ $("forwardViewFilter").value="";$("forwardViewFilter").onchange();
 assert.equal($("forwardViewList").children.length,5,"empty filter shows every row");
 assert.equal($("forwardViewStop").hidden,false,"running cluster offers Dừng in the dialog");
 assert("forwardViewEdit" in ids,"edit button stays");
-assert("forwardViewCloseFoot" in ids,"close button stays");
+assert(!("forwardViewCloseFoot" in ids),"one close button");
+assert(markup.includes('id="forwardViewStop" hidden>Dừng cả cụm'));
+const sentActions=[];
+const sendOriginal=ctx.forwardSend;
+ctx.forwardSend=body=>sentActions.push(JSON.parse(JSON.stringify(body)));
+$("forwardViewSessionList").children[1].children[1].onclick();
+$("forwardViewStop").onclick();
+ctx.forwardSend=sendOriginal;
+assert.deepEqual(sentActions,[{do:"stop",id:10,session:32},{do:"stop",id:10}]);
+const searchView=q=>{$("forwardViewSearch").value=q;$("forwardViewSearch").oninput()};
+runInContext(`Object.assign(data.forward.clusters[0].sessions[1],{slot:290,hold:"source",
+ reason:"Phiên này chưa tìm thấy kênh nguồn. Tự thử lại sau 1 phút."});drawForwardView()`,ctx);
+viewState("source").onclick();
+searchView("#290");
+assert.equal($("forwardViewSessionList").children.length,1);
+assert($("forwardViewAccount").textContent.includes("#290"));
+assert.equal($("forwardViewMessage").textContent,"Phiên này chưa tìm thấy kênh nguồn.");
+searchView("#29");
+assert(!$("forwardViewSessionList").children.length&&$("forwardViewNoSessions").hidden===false);
+assert.equal($("forwardViewList").children.length,0);
+searchView("290");
+assert.equal($("forwardViewList").children.length,1);
+runInContext(`Object.assign(data.forward.clusters[0].sessions[1],{hold:"",reason:""});drawForwardView()`,ctx);
+assert.equal($("forwardViewSessionList").children.length,0);
+assert.equal($("forwardViewList").children.length,0);
+assert($("forwardViewMessage").hidden);
+viewState("").onclick();
+assert.equal($("forwardViewSessionList").children.length,1);
 $("forwardViewClose").onclick();
 assert.equal($("forwardViewDialog").open,false,"close leaves the detail");
 // A paused, stopped cluster has no Dừng button in its dialog.
@@ -670,7 +696,8 @@ runInContext("data={forward:{clusters:"+JSON.stringify([chipClusters[1]])+"}};",
 ctx.openForwardView(22);
 assert.equal($("forwardViewStop").hidden,true,"stopped cluster hides Dừng");
 assert.equal($("forwardViewFilter").value,"","filter resets on open");
-$("forwardViewCloseFoot").onclick();
+assert.equal($("forwardViewSearch").value,"");
+$("forwardViewClose").onclick();
 // The picker paginates the view, never the selection. Prepare a large snapshot
 // without creating real sessions, then simulate the next poll while it is open.
 const catalog=Array.from({length:102},(_,i)=>({slot:i+1,cluster:0,username:"acct"+(i+1),
