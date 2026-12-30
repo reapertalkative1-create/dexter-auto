@@ -824,7 +824,8 @@ hook.fn=null;
 assert.deepEqual(JSON.parse(runInContext("JSON.stringify([...selection])",ctx)),[101],"a stale filter answer cannot clear a newer selection");
 // A full first page is still only part of the 132 matching accounts.
 const allSlots=Array.from({length:132},(_,i)=>i+1);
-runInContext("selection.clear();data="+JSON.stringify({...base,total:132,stored:132,offset:0,accounts:allSlots.slice(0,100).map(acc)})+";render()",ctx);
+const firstPage={...base,total:132,stored:132,offset:0,accounts:allSlots.slice(0,100).map(acc)};
+runInContext("selection.clear();data="+JSON.stringify(firstPage)+";render()",ctx);
 hook.fn=async path=>path==="/select"?Response.json({slots:allSlots}):null;
 $("selectAll").checked=true;await $("selectAll").onchange();
 assert.equal($("selectCount").textContent,"132 đã chọn · 32 ngoài trang");
@@ -835,7 +836,10 @@ runInContext("for(let i=101;i<=132;i++)selection.delete(i);updateSelectionUi()",
 assert(!$("selectAll").checked&&$("selectAll").indeterminate);
 $("tileSelected").onclick();
 let finishSelect;
-hook.fn=async path=>path==="/select"?new Promise(resolve=>{finishSelect=()=>resolve(Response.json({slots:allSlots}))}):null;
+hook.fn=async path=>{
+ if(path.startsWith("/accounts?"))return Response.json(firstPage);
+ if(path==="/select")return new Promise(resolve=>{finishSelect=()=>resolve(Response.json({slots:allSlots}))});
+};
 $("selectAll").checked=true;
 const pendingSelect=$("selectAll").onchange();
 $("accountSearch").value="new";
@@ -843,11 +847,23 @@ await ctx.pruneSelectionForFilter();
 finishSelect();await pendingSelect;
 assert.equal(runInContext("selection.size",ctx),0);
 assert(!$("selectAll").checked);
+// A slow selection for the text just typed survives the same search's debounce.
+let applySearch;
+ctx.setTimeout=fn=>{applySearch=fn};
+$("accountSearch").value="Tài";
+$("accountSearch").oninput();
+ctx.setTimeout=setTimeout;
+$("selectAll").checked=true;
+const slowSelect=$("selectAll").onchange();
+applySearch();
+finishSelect();await slowSelect;
+assert.equal(runInContext("selection.size",ctx),132,"debounce must preserve selection for the same query");
 hook.fn=null;
 // The bulk actions send the whole selection, not just the visible page.
 runInContext("selection.clear();for(const n of [1,50,101])selection.add(n);render();",ctx);
 const bulkBodies=[];
 hook.fn=async(path,opts)=>{
+ if(path.startsWith("/accounts?"))return Response.json(firstPage);
  if(path==="/bulk"){
   bulkBodies.push(JSON.parse(opts.body));
   return new Response(JSON.stringify({ok:true}),{status:200,headers:{"Content-Type":"application/json"}});

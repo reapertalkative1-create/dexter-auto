@@ -1035,7 +1035,7 @@ function confirmAction(text){
  });
 }
 const selection=new Set();
-let filterSeq=0,selectingAll=false;
+let filterSeq=0,selectingAll=null;
 let aliasOpen=false;
 function selectedRows(){return (data?.accounts||[]).filter(r=>selection.has(r.slot))}
 function updateSelectionUi(){
@@ -1051,15 +1051,15 @@ function updateSelectionUi(){
  $("bulkBar").hidden=!page.length&&!n;
  $("bulkOps").hidden=!n;
  for(const id of ["bulkCheck","bulkHealth","bulkConnect","bulkPause","bulkForget","bulkForward"])
-  $(id).disabled=!n||busy||selectingAll||!!data?.bulk?.running;
+  $(id).disabled=!n||busy||!!selectingAll||!!data?.bulk?.running;
  $("bulkGroup").disabled=$("bulkGroupAdd").disabled=$("bulkGroupRemove").disabled=
-  !n||busy||selectingAll||!(data?.groups||[]).length;
+  !n||busy||!!selectingAll||!(data?.groups||[]).length;
  $("aliasForm").hidden=!(aliasOpen&&first);
  if(aliasOpen&&n===1&&first){
   $("aliasInput").value=first.alias||"";
   $("labelInput").value=first.label||"";
  }
- $("selectAll").checked=selectingAll||(n>0&&n===data?.total&&page.every(slot=>selection.has(slot)));
+ $("selectAll").checked=!!selectingAll||(n>0&&n===data?.total&&page.every(slot=>selection.has(slot)));
  $("selectAll").indeterminate=!$("selectAll").checked&&n>0;
  $("selectAll").disabled=!page.length||busy;
  drawBulkProgress();
@@ -1286,16 +1286,18 @@ $("switchMode").onclick=()=>{const r=document.documentElement;r.dataset.theme=r.
 // answer comes from the backend and anything it leaves out is dropped: a tick
 // can never survive into rows the user can no longer see.
 function cancelSelectAll(){
- if(selectingAll){selectingAll=false;filterSeq++}
+ if(selectingAll){selectingAll=null;filterSeq++}
 }
 function selectionFilter(){
  return {query:$("accountSearch").value.trim(),state:$("accountFilter").value,label:$("labelFilter").value,group:groupFilter};
 }
 async function pruneSelectionForFilter(){
+ // The search timer can fire after the user already selected this exact query.
+ if(selectingAll===JSON.stringify(selectionFilter()))return;
  // An empty selection still retires any answer still in flight: the next ticks
  // belong to this filter, not to the list the older request asked about.
  const stamp=++filterSeq;
- if(selectingAll){selectingAll=false;updateSelectionUi()}
+ if(selectingAll){selectingAll=null;updateSelectionUi()}
  if(!selection.size)return;
  let slots;
  try{
@@ -1318,7 +1320,7 @@ function syncTiles(){
   t.setAttribute("aria-pressed",String(t.dataset.filter===state));
 }
 function clearSelection(){
- filterSeq++;selectingAll=false;selection.clear();render();
+ filterSeq++;selectingAll=null;selection.clear();render();
 }
 $("tileSelected").onclick=clearSelection;
 $("prevPage").onclick=()=>{offset=Math.max(0,offset-pageSize);refresh()};
@@ -1326,16 +1328,16 @@ $("nextPage").onclick=()=>{offset+=pageSize;refresh()};
 $("selectAll").onchange=async()=>{
  if(!$("selectAll").checked)return clearSelection();
  const stamp=++filterSeq,filter=selectionFilter();
- selectingAll=true;aliasOpen=false;updateSelectionUi();
+ selectingAll=JSON.stringify(filter);aliasOpen=false;updateSelectionUi();
  try{
   const r=await api("/select",filter);
-  if(stamp!==filterSeq||JSON.stringify(filter)!==JSON.stringify(selectionFilter()))return;
+  if(stamp!==filterSeq||selectingAll!==JSON.stringify(selectionFilter()))return;
   const slots=r?.slots||[];
   selection.clear();
   for(const n of slots)selection.add(n);
   if(!slots.length)showError("Không có tài khoản nào khớp bộ lọc.");
  }catch(e){if(stamp===filterSeq)showError(e.message)}
- finally{if(stamp===filterSeq){selectingAll=false;render()}}
+ finally{if(stamp===filterSeq){selectingAll=null;render()}}
 };
 async function bulk(op,confirmText){
  if(!selection.size||busy)return;
