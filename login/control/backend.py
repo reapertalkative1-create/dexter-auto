@@ -4,6 +4,7 @@ import base64
 import binascii
 import hashlib
 import json
+import math
 import random
 import re
 import socket
@@ -1765,8 +1766,35 @@ def judge_probe(error=None, wait=None, restricted=None, unregistered=None, banne
     return "ok", "", 0
 
 
+class _DesktopClient(TelegramClient):
+    """Keep QR events during login, then use just RPC replies and keepalives.
+
+    In Telethon 1.42 receive_updates=False suppresses pushes from Telegram,
+    but the default update loop still asks for history after 900 s of silence.
+    The sender also queues a second copy of our own RPC updates. Drain those
+    copies without scheduling history requests or dispatching chat events.
+    Telethon still owns the task, including its cancellation on disconnect.
+    """
+    async def _update_loop(self):
+        if not self._no_updates:
+            return await super()._update_loop()
+        while self.is_connected():
+            await self._updates_queue.get()
+            self._updates_queue.task_done()
+
+    async def set_receive_updates(self, receive_updates):
+        changed = self._no_updates == receive_updates
+        await super().set_receive_updates(receive_updates)
+        task = self._updates_handle
+        if changed and task and self.is_connected():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            if self.is_connected() and self._updates_handle is task:
+                self._updates_handle = self.loop.create_task(self._update_loop())
+
+
 class Backend:
-    def __init__(self, folder, factory=TelegramClient):
+    def __init__(self, folder, factory=_DesktopClient):
         self.registry=Registry(folder)
         self.folder=folder
         self.factory=factory
@@ -1940,6 +1968,8 @@ class Backend:
         skipped = sum(1 for r in rows if r["state"] == "skipped")
         hold = state.get("hold", "")
         next_in = int(state.get("next_in", 0) or 0)
+        if "deadline" in state:
+            next_in = max(0, math.ceil(state["deadline"] - time.monotonic()))
         if hold == "source":
             reason = f"{state['reason']} Tự thử lại sau {_forward_span(next_in)}."
         elif hold:
@@ -3468,6 +3498,7 @@ class Backend:
             if state:
                 state["running"] = False
                 state["phase"] = "paused"
+                state.pop("deadline", None)
                 state["next_in"] = 0
                 state["hold"] = ""
                 state["reason"] = ""
@@ -3539,7 +3570,7 @@ class Backend:
         try:
             await asyncio.to_thread(self._copy_session, self.folder / f"slot-{slot}.session", copy)
             options = dict(connection_retries=2, request_retries=1, flood_sleep_threshold=0,
-                           raise_last_call_error=True, device_model="DEXTER Backend")
+                           receive_updates=False, raise_last_call_error=True, device_model="DEXTER Backend")
             proxy = await self.proxy_for_run(slot)
             if proxy:
                 options["proxy"] = proxy
@@ -3930,12 +3961,14 @@ class Backend:
         return len(rows)
 
     async def _forward_wait(self, state, seconds):
-        """Sleep in one-second steps so Dừng takes effect immediately."""
-        end = time.time() + seconds
-        while state["running"] and time.time() < end:
-            state["next_in"] = max(1, int(round(end - time.time())))
-            await asyncio.sleep(min(1, max(0.05, end - time.time())))
-        state["next_in"] = 0
+        """Dừng cancels the sleep. Only a reader needs the live countdown."""
+        end = state["deadline"] = time.monotonic() + seconds
+        try:
+            while state["running"] and (left := end - time.monotonic()) > 0:
+                await asyncio.sleep(left)
+        finally:
+            state.pop("deadline", None)
+            state["next_in"] = 0
 
     @staticmethod
     def _copy_session(source, target):
@@ -4546,7 +4579,7 @@ class Backend:
             elif op!="login" and not path.is_file():
                 self.registry.state(n,"reauth")
                 raise Problem("Thiếu tệp phiên. Đăng nhập lại trên web.")
-            c=self.clients.pop(n,None)
+            held=self.clients.get(n)
             # A held session only exists to show "live" and to keep the login
             # warm. Telegram would otherwise stream every update of that account
             # into it, and decrypting that stream costs about 2% of a CPU core
@@ -4554,9 +4587,11 @@ class Backend:
             # needs updates (QR confirmation arrives as one), so only other
             # operations switch them off.
             wants_updates = op=="login"
-            if c and wants_updates and getattr(c,"_no_updates",False):
+            if held and (not held.is_connected() or
+                         (wants_updates and getattr(held,"_no_updates",False))):
                 await self.disconnect(n)
-                c=None
+            else:
+                c=self.clients.pop(n,None)
             if not c:
                 args=(str(path),*self.credentials(n))
                 options=dict(connection_retries=2,request_retries=1,
@@ -4586,6 +4621,8 @@ class Backend:
                         raise
                 authorized=True
                 self._phase(n,"verifying")
+                if hasattr(c, "set_receive_updates"):
+                    await c.set_receive_updates(False)
             if op=="import":
                 if not await asyncio.wait_for(c.is_user_authorized(),20):
                     raise Problem("Tệp phiên không còn hiệu lực. Hãy nhập tệp .session mới hơn.")
