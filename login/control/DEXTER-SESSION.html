@@ -866,13 +866,13 @@ const healths={ok:["Sạch","ok"],limited:["Chờ giới hạn","warn"],spam:["S
 // clean first, then the send limits, then the dead sessions, then the ones that
 // need a person to look (proxy, error) or that were never probed.
 const STATE_ORDER=["ok","limited","spam","restricted","blocked","banned","deleted","revoked","missing","proxy","error","unknown"];
-// The connection side has four real states plus one shortcut. "Cần chú ý" is a
+// "Đã lưu" stays in the filter menu only. "Cần chú ý" is a
 // shortcut, not a state: it is what the tiles add up to when an account needs a
 // person (reauth, never probed) or its session is already dead.
-const STATE_KEYS=["live","saved","reauth","unknown","attention"];
-const STATE_LABEL={live:"Đang kết nối",saved:"Đã lưu",reauth:"Cần đăng nhập",unknown:"Chưa xác định",attention:"Cần chú ý"};
+const STATE_KEYS=["live","reauth","unknown","attention"];
+const STATE_LABEL={live:"Đang kết nối",reauth:"Cần đăng nhập",unknown:"Chưa xác định",attention:"Cần chú ý"};
 const ATTENTION_KEYS=["revoked","banned","deleted","missing"];
-const STATE_TONE={live:"ok",saved:"",reauth:"warn",unknown:"",attention:"warn"};
+const STATE_TONE={live:"ok",reauth:"warn",unknown:"",attention:"warn"};
 // What a tile asks the list to show. The two groups never collide: the
 // connection group always asks for a connection state, the health group always
 // for one health verdict, so the same box can carry either.
@@ -900,15 +900,14 @@ function drawTiles(){
  if(!data)return;
  const counts=data.counts||{},hc=data.health_counts||{},chosen=$("accountFilter").value;
  const stored=data.stored??data.total??0;
- const live=counts.live||0,saved=counts.saved||0;
- const conn={live,saved,reauth:counts.reauth||0,unknown:counts.unknown||0};
+ const conn={live:counts.live||0,reauth:counts.reauth||0,unknown:counts.unknown||0};
  conn.attention=conn.reauth+conn.unknown+ATTENTION_KEYS.reduce((n,k)=>n+(hc[k]||0),0);
  const box=$("dashGroups");
  const all=stateTile("",stored,"","Tất cả",false,chosen);
  all.title="Bỏ lọc trạng thái";
  box.replaceChildren(all);
  for(const key of STATE_KEYS){
-  if(!conn[key]||(key==="saved"&&saved===stored))continue;
+  if(!conn[key])continue;
   box.append(stateTile(key,conn[key],STATE_TONE[key],STATE_LABEL[key],false,chosen));
  }
  const healthBox=$("dashHealths");

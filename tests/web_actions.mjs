@@ -249,11 +249,12 @@ runInContext("const previousData=data;data={stored:27,total:1,counts:{saved:27},
 assert.deepEqual(filtersShown(),["","h:ok","h:blocked"]);
 assert.deepEqual(tileEls().map(t=>t.children[1].textContent),["27","26","1"]);
 runInContext("data.counts={live:1,saved:26};drawTiles()",ctx);
-assert.deepEqual(filtersShown(),["","live","saved","h:ok","h:blocked"]);
+assert.deepEqual(filtersShown(),["","live","h:ok","h:blocked"]);
+assert(markup.includes('<option value="saved">Đã lưu</option>'));
 $("tileH-blocked").onclick();
 assert.equal($("tileH-blocked").getAttribute("aria-pressed"),"true");
 runInContext("data.health_counts={ok:27};drawTiles()",ctx);
-assert.deepEqual(filtersShown(),["","live","saved","h:ok"]);
+assert.deepEqual(filtersShown(),["","live","h:ok"]);
 assert.equal($("accountFilter").value,"h:blocked");
 await until(()=>$("pageInfo").textContent==="");
 $("tileTotal").onclick();
