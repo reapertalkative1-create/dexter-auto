@@ -16,4 +16,6 @@ Giảm số dòng dài và thao tác giữ Ctrl khi chọn tài khoản. Giữ c
 
 ## Giới hạn và kiểm tra
 
+Người dùng chọn giữ đủ kết quả của **Chọn theo bộ lọc** qua nhiều trang. Báo rõ số đã chọn ngoài trang; thao tác hàng loạt và tạo cụm dùng cùng lựa chọn. Đổi bộ lọc không giữ các tài khoản ngoài danh sách mới.
+
 Thay đổi trong bảng điều khiển dùng chung cho web và ứng dụng, giao diện tiếng Việt. Chỉ tải danh sách chuyển tiếp khi cần. Giữ quy tắc một tài khoản một cụm, API, hàng đợi, thời gian chờ và cách gửi. Thử với dữ liệu tạm: không có tài khoản, toàn bộ đã có cụm, danh sách hỗn hợp, nhiều trang, tên dài, cửa sổ rộng/hẹp, cập nhật trong khi đang chọn, lưu và hủy.

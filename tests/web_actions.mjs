@@ -391,20 +391,13 @@ await $("bulkHealth").onclick();
 await until(()=>$("bulkProgress").textContent.startsWith("check spam"));
 assert($("teleNote").textContent.includes("kiểm tra sức khoẻ"));
 await until(()=>$("bulkProgress").textContent.includes("xong"));
-// FORWARD: the four blocks exist, the account picker lists the saved account,
-// and checking the pasted list keeps valid groups while reporting the rest.
-// The picker list costs a walk over the whole shelf, so the page asks for it
-// only on the forward tab; say which tab this is, the way the panel does.
+// FORWARD: account selection is a draft until the user accepts the picker.
 listener({source:parent,origin:"https://dexter-auto.finnhr.workers.dev",data:{kind:"dexter-view",view:"forward"}});
-for(const id of ["forwardSlot","forwardPost","forwardList","forwardCheck","forwardStart","forwardStop","forwardClear","forwardRowsList","forwardReason","forwardInvalidBox","forwardClusterList","forwardEmpty","forwardNew","forwardDialog","forwardViewDialog","forwardViewList"])assert(id in ids,"missing "+id);
+for(const id of ["forwardPicker","forwardPost","forwardList","forwardCheck","forwardStart","forwardStop","forwardClear","forwardRowsList","forwardReason","forwardInvalidBox","forwardClusterList","forwardEmpty","forwardNew","forwardDialog","forwardViewDialog","forwardViewList"])assert(id in ids,"missing "+id);
 assert(!("forwardRestart" in ids),"old restart button is gone");
 assert(!markup.includes("Chạy tiếp"),"continue label is gone");
 assert(/id="forwardList"[^>]*rows="8"/.test(markup),"group list box");
-await until(()=>$("forwardSlot").children.length===1);
-assert($("forwardSlot").children[0].textContent.includes("#1"),"picker names the account");
-// The picker is a multi-select: one tick makes one cluster, and an account
-// already owned by a cluster is marked and locked.
-assert($("forwardSlot").children[0].textContent.includes("đang rảnh"),$("forwardSlot").children[0].textContent);
+await until(()=>runInContext("data.forward.saved.length===1",ctx));
 // The card grid is the face of the tab; the form lives in a dialog that the
 // "+ Thêm cụm" buttons open.
 assert.equal($("forwardEmpty").hidden,false,"empty state first");
@@ -412,13 +405,25 @@ assert.equal($("forwardDialog").open,false,"form starts closed");
 $("forwardNew").onclick();
 assert.equal($("forwardDialog").open,true,"add opens the form");
 assert.equal($("forwardDialogTitle").textContent,"Thêm cụm");
+assert.equal($("forwardStart").disabled,true);
+assert.equal($("forwardProgressBlock").hidden,true);
+$("forwardChoose").onclick();
+assert.equal($("forwardPicker").open,true);
+assert.equal($("forwardPickRows").children.length,1);
 // Picking a group ticks every free member and names the group in the note.
 assert.equal($("forwardGroup").disabled,false,"group pick available for a new cluster");
 assert($("forwardGroup").children.some(o=>o.value===gid&&o.textContent.includes("ban-hang-moi")),"group in the FORWARD picker");
 $("forwardGroup").value=gid;$("forwardGroup").onchange();
 await until(()=>$("forwardGroupNote").textContent.includes("ban-hang-moi"));
 assert($("forwardGroupNote").textContent.includes("1 tài khoản rảnh"),$("forwardGroupNote").textContent);
-assert.equal($("forwardSlot").children[0].selected,true,"group pick ticks the free account");
+assert.deepEqual([...ctx.forwardPicked()],[],"group choice is still a draft");
+$("forwardPickDone").onclick();
+assert.deepEqual([...ctx.forwardPicked()],[1]);
+assert($("forwardSlotNote").textContent.includes("#1"),"summary names the account");
+$("forwardChoose").onclick();
+$("forwardPickNone").onclick();
+$("forwardPickCancel").onclick();
+assert.deepEqual([...ctx.forwardPicked()],[1],"cancel keeps applied accounts");
 $("forwardPost").value="t.me/kenh/12";$("forwardPost").oninput();
 $("forwardList").value="@GiaDinh\nhttps://t.me/ChoTot\nrac\n@GiaDinh";$("forwardList").oninput();
 assert.equal($("forwardLineCount").textContent,"4 dòng");
@@ -430,6 +435,8 @@ assert.equal($("forwardInvalidBox").hidden,false);
 assert.equal($("forwardInvalid").children.length,1);
 assert.equal($("forwardStart").textContent,"Bắt đầu");
 assert.equal($("forwardStart").disabled,false);
+assert.equal($("forwardProgressBlock").hidden,false);
+assert.equal($("forwardDialogTitle").textContent,"Sửa cụm #1");
 // A class handed to add() as its second argument used to be printed instead of
 // applied, which is what broke the cluster cards. Check the source once so the
 // mistake cannot come back anywhere else in the page.
@@ -477,16 +484,25 @@ assert.equal($("forwardViewDialog").open,false,"close leaves the detail");
 // Back in a new-cluster form, picking the group again leaves the member that
 // already owns a cluster locked and unticked, and says how many were skipped.
 $("forwardNew").onclick();
+assert($("forwardSlotNote").textContent.includes("cụm #1"),"all accounts taken: name their cluster");
+$("forwardChoose").onclick();
+assert.equal($("forwardPickFree").disabled,true);
+$("forwardTaken").onclick();
+assert.equal($("forwardPickRows").children[0].children[0].disabled,true);
+$("forwardPickFree").onclick();
 $("forwardGroup").value=gid;$("forwardGroup").onchange();
 await until(()=>$("forwardGroupNote").textContent.includes("Bỏ qua 1"),$("forwardGroupNote").textContent);
 assert($("forwardGroupNote").textContent.includes("0 tài khoản rảnh"),$("forwardGroupNote").textContent);
-assert.equal($("forwardSlot").children[0].disabled,true,"owned account stays locked");
-assert.equal($("forwardSlot").children[0].selected,false,"owned account stays unticked");
-// Editing an existing cluster disables the quick group pick (one account only).
+$("forwardPickDone").onclick();
+assert.deepEqual([...ctx.forwardPicked()],[],"owned account stays unticked");
+$("forwardDialogClose").onclick();
+// Editing is read-only for members.
 const editCard=$("forwardClusterList").children[0];
 editCard.children[3].children[1].onclick({stopPropagation(){}});
 assert.equal($("forwardDialog").open,true,"edit opens the form");
+$("forwardChoose").onclick();
 assert.equal($("forwardGroup").disabled,true,"group pick waits for a new cluster");
+$("forwardPickDone").onclick();
 $("forwardDialog").oncancel({preventDefault(){}});
 assert.equal($("forwardDialog").open,false);
 // Deleting a group from the dialog leaves its accounts alone: the list, the
@@ -633,6 +649,37 @@ ctx.openForwardView(22);
 assert.equal($("forwardViewStop").hidden,true,"stopped cluster hides Dừng");
 assert.equal($("forwardViewFilter").value,"","filter resets on open");
 $("forwardViewCloseFoot").onclick();
+// The picker paginates the view, never the selection. Prepare a large snapshot
+// without creating real sessions, then simulate the next poll while it is open.
+const catalog=Array.from({length:102},(_,i)=>({slot:i+1,cluster:0,username:"acct"+(i+1),
+ name:"Tài khoản "+(i+1),alias:i===101?"Hải Đăng":"",proxy:"",groups:[]}));
+ctx.catalog=catalog;
+runInContext("data={groups:[],forward:{clusters:[],saved:catalog}}",ctx);
+ctx.openForwardForm(null);
+$("forwardChoose").onclick();
+assert.equal($("forwardPickRows").children.length,50);
+$("forwardPickFree").onclick();
+$("forwardPickNext").onclick();
+assert.equal($("forwardPickRows").children[0].children[0].checked,true);
+const findAccount=q=>{$("forwardSearch").value=q;$("forwardSearch").oninput()};
+findAccount("HẢI ĐĂNG");
+assert.equal($("forwardPickRows").children.length,1);
+findAccount("Tài khoản 102");
+assert.equal($("forwardPickRows").children.length,1,"search original name even under an alias");
+findAccount("@acct100");
+assert.equal($("forwardPickRows").children.length,1);
+$("forwardPickDone").onclick();
+assert.equal(ctx.forwardPicked().length,102);
+$("forwardChoose").onclick();
+findAccount("#102");
+runInContext("data.forward.saved=catalog.slice(1).map(a=>a.slot===2?{...a,cluster:8}:a);drawForward()",ctx);
+assert.equal($("forwardSearch").value,"#102");
+$("forwardPickDone").onclick();
+assert.deepEqual([...ctx.forwardForm().slots],catalog.slice(2).map(a=>a.slot),"exclude newly owned and missing accounts");
+runInContext("data.forward.saved=[];drawForward()",ctx);
+assert.deepEqual([...ctx.forwardPicked()],[]);
+assert($("forwardSlotNote").textContent.includes("phiên"),"explain missing sessions");
+$("forwardDialogClose").onclick();
 const fresh=Object.fromEntries(Object.keys(ids).map(id=>[id,new Element()]));
 const next={...ctx,location:{hash:"",pathname:"/desktop/panel"},document:{...ctx.document,getElementById:id=>fresh[id]},setInterval(){}};
 runInNewContext(source,next);

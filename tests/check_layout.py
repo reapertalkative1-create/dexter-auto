@@ -21,10 +21,8 @@ const {attachLocal} = await import(process.env.HOP_URL);
 const {strict: assert} = require("node:assert");
 const origin = "https://dexter-auto.finnhr.workers.dev";
 const browser = await chromium.launch({channel: "chrome", headless: true});
-try {
- // Wide on purpose: every page must fill the window instead of sitting in a
- // centred reading column.
- const context = await browser.newContext({viewport: {width: 1500, height: 950}});
+const openPanel = async (viewport, key) => {
+ const context = await browser.newContext({viewport});
  const page = await context.newPage();
  const session = await context.newCDPSession(page);
  const {targetInfo: {browserContextId}} = await session.send("Target.getTargetInfo");
@@ -40,8 +38,13 @@ try {
   await route.fulfill({status: r.status, headers: Object.fromEntries(r.headers), body: await r.text()});
  });
  await attachLocal(context, {origin, port: Number(process.env.TEST_PORT)});
- await page.goto(origin + "/#attach/" + process.env.KEY);
- const panel = page.frameLocator("#desktopFrame");
+ await page.goto(origin + "/#attach/" + key);
+ return {context, page, panel: page.frameLocator("#desktopFrame")};
+};
+try {
+ // Wide on purpose: every page must fill the window instead of sitting in a
+ // centred reading column.
+ const {page, panel} = await openPanel({width: 1500, height: 950}, process.env.KEY);
  await panel.locator("#accounts .row").first().waitFor({timeout: 20000});
  const rows = panel.locator("#accounts .row");
  const n = await rows.count();
@@ -113,6 +116,28 @@ try {
   return !!hit && el.contains(hit);
  });
  assert.ok(onTop, "cluster form footer is covered by the scrolling body");
+ const picker=panel.locator("#forwardPicker");
+ assert.equal(await picker.count(),1,"account picker has a separate dialog");
+ await form.locator("#forwardPost").fill("https://t.me/kenh/123");
+ await form.locator("#forwardList").fill("@nhommau");
+ assert.equal(await form.locator("#forwardCheck").isDisabled(),true);
+ await form.locator("#forwardChoose").click();
+ const pickRows=picker.locator("#forwardPickRows input");
+ const checkDialog=async dialog=>{
+  const fit=await dialog.evaluate(el=>{
+   const foot=el.querySelector(".fw-dialog-foot").getBoundingClientRect();
+   return {overflow:[el,...el.querySelectorAll(".body,.fw-dialog-foot,#forwardPickRows,.fw-person")]
+    .some(node=>node.scrollWidth>node.clientWidth+1),bottom:foot.bottom,height:el.ownerDocument.defaultView.innerHeight};
+  });
+  assert.ok(!fit.overflow && fit.bottom<=fit.height+1,JSON.stringify(fit));
+ };
+ await picker.locator("#forwardSearch").fill("@user5");
+ assert.equal(await pickRows.count(),1);
+ await pickRows.first().check();
+ await checkDialog(picker);
+ await page.keyboard.press("Escape");
+ assert.equal(await picker.isVisible(),false);
+ assert.equal(await form.locator("#forwardCheck").isDisabled(),true,"Esc drops draft changes");
  await form.locator("#forwardDialogClose").click();
  assert.equal(await form.evaluate(el => el.open), false, "close button leaves the form");
  // A cluster with many groups: the detail dialog and the edit form must each
@@ -144,6 +169,11 @@ try {
  const loaded = (await form.locator("#forwardList").inputValue()).split(/\r?\n/)
   .filter(line => line.trim()).length;
  assert.equal(loaded, 40, "edit form loads the full saved group list");
+ await form.locator("#forwardChoose").click();
+ assert.equal(await pickRows.count(),2,"keep even a member without a usable session");
+ assert.equal(await picker.locator("#forwardPickRows input:enabled").count(),0);
+ assert.equal(await picker.locator("#forwardPickFree").isVisible(),false);
+ await picker.locator("#forwardPickDone").click();
  const editScroll = await form.locator("#forwardRowsList").evaluate(el => {
   el.scrollTop = 0;
   el.scrollTop = 400;
@@ -201,9 +231,44 @@ try {
  assert.equal(await view.locator("#forwardViewList .fw-row").count(),30,
   "empty filter shows every row again");
  await view.locator("#forwardViewCloseFoot").click();
+ // A fresh phone-width context: both dialogs have to fit the narrow window
+ // and Xong has to apply the draft, without relying on a mid-session resize
+ // (Chromium keeps stale iframe hit-test geometry after an emulated resize).
+ const narrow = await openPanel({width: 390, height: 720}, process.env.KEY2);
+ const nPage = narrow.page, nPanel = narrow.panel;
+ await nPage.evaluate(() => { location.hash = "#forward"; });
+ const nForward = nPanel.locator("#forwardPage");
+ await nForward.waitFor({state: "visible", timeout: 20000});
+ await nForward.locator(".fw-card").first().waitFor({timeout: 20000});
+ await nPanel.locator("#forwardNew").click();
+ const nForm = nPanel.locator("#forwardDialog");
+ await nForm.waitFor({state: "visible", timeout: 8000});
+ await nForm.locator("#forwardPost").fill("https://t.me/kenh/123");
+ await nForm.locator("#forwardList").fill("@nhommau");
+ await nForm.locator("#forwardChoose").click();
+ const nPicker = nPanel.locator("#forwardPicker");
+ const nRows = nPicker.locator("#forwardPickRows input");
+ await nPicker.waitFor({state: "visible", timeout: 8000});
+ await checkDialog(nPicker);
+ await nPicker.locator("#forwardTaken").click();
+ assert.equal(await nRows.count(), 4);
+ assert.equal(await nPicker.locator("#forwardPickRows input:enabled").count(), 0);
+ await nPicker.locator("#forwardFree").click();
+ await nPicker.locator("#forwardSearch").fill("#5");
+ await nRows.first().check();
+ await nPicker.locator("#forwardSelected").click();
+ assert.equal(await nRows.count(), 1);
+ await checkDialog(nPicker);
+ await nPicker.locator("#forwardPickDone").click();
+ await checkDialog(nForm);
+ assert.equal(await nForm.locator("#forwardPost").inputValue(), "https://t.me/kenh/123");
+ assert.equal(await nForm.locator("#forwardList").inputValue(), "@nhommau");
+ assert.equal(await nForm.locator("#forwardStart").isEnabled(), true);
+ await narrow.context.close();
  console.log("PASS layout: " + n + " rows, status x=" + stateX[0] + ", buttons x=" + actionsX[0]
    + ", frame " + Math.round(frame.width) + "/" + viewport.width
-   + ", panel " + Math.round(list.width) + ", pages " + JSON.stringify(pageWidths));
+   + ", panel " + Math.round(list.width) + ", pages " + JSON.stringify(pageWidths)
+   + ", narrow 390x720");
 } finally {
  await browser.close();
 }
@@ -220,7 +285,9 @@ def seed(c):
         for i in range(1, 7):
             b.db.execute(
                 "INSERT INTO accounts(slot,name,username,state,checked) VALUES(?,?,?,?,?)",
-                (i, f"Tai khoan {i}", f"user{i}", "saved", 1797843132))
+                 (i, f"Tai khoan {i}", f"user{i}", "saved", 1797843132))
+        b.db.execute("UPDATE accounts SET alias=? WHERE slot=5", ("Tên" + "x"*75,))
+        b.db.execute("UPDATE accounts SET state='reauth' WHERE slot=2")
     for i, verdict, note in ((1, "ok", ""), (2, "ok", ""),
                              (3, "blocked", "Tạm khoá do vi phạm điều khoản Telegram."),
                              (4, "blocked", "Tạm khoá do vi phạm điều khoản Telegram."),
@@ -296,7 +363,8 @@ async def main():
                        HOP_URL=Path(__file__).with_name("localhop.mjs").as_uri(),
                        WORKER_URL=Path(__file__).resolve().parent.parent.joinpath(
                            "cloudflare", "worker.mjs").as_uri(),
-                       KEY=dashboard_url(c.authority).split("#attach/")[1])
+                       KEY=dashboard_url(c.authority).split("#attach/")[1],
+                       KEY2=dashboard_url(c.authority).split("#attach/")[1])
             child = await asyncio.create_subprocess_exec(
                 "node", "--input-type=module", "-e", CHECK, env=env)
             if await asyncio.wait_for(child.wait(), 180):

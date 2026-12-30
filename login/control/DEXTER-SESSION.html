@@ -324,7 +324,7 @@ html[data-view=forward] #forwardPage{display:grid;gap:10px;padding:10px 12px;ali
 /* The form is the scrolling middle: its four blocks can be taller than the
    window, while the footer that submits them stays visible. */
 .fw-dialog .body{overflow:auto;min-height:0;flex:1 1 auto}
-.fw-form{gap:10px}
+.fw-form{grid-template-columns:minmax(0,1fr);align-content:start}
 .fw-dialog-foot{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px 14px;border-top:1px solid var(--line);background:var(--card)}
 .fw-dialog-foot .sub{flex:1 1 180px;min-width:0}
 #forwardEmpty{display:grid;gap:6px;justify-items:start;padding:18px;border:1px dashed var(--line-strong);border-radius:3px;background:var(--base)}
@@ -353,9 +353,10 @@ html[data-view=forward] #forwardPage{display:grid;gap:10px;padding:10px 12px;ali
 .fw-card-foot{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
 .fw-card-foot button{min-height:26px;font-size:11.5px;padding:0 9px}
 .fw-card-foot .sub{margin-left:auto;font:10.5px var(--mono);font-variant-numeric:tabular-nums}
-.fw-block{border:1px solid var(--line);border-radius:3px;background:var(--base);padding:10px 11px;display:grid;gap:7px;align-content:start;min-width:0}
-.fw-block h3{font:600 12.5px var(--mono);margin:0;display:flex;align-items:center;gap:7px}
-.fw-block h3 span{display:grid;place-items:center;width:18px;height:18px;border-radius:2px;background:var(--tint);color:var(--tone);font:600 10px var(--mono);flex:none}
+.fw-block{display:grid;grid-template-columns:minmax(0,1fr);gap:9px;min-width:0}
+.fw-block+.fw-block{border-top:1px solid var(--line);padding-top:14px}
+.fw-block h3{font:600 14px "Segoe UI",sans-serif;margin:0;display:flex;align-items:center;gap:8px}
+.fw-block h3 span{display:grid;place-items:center;width:21px;height:21px;border-radius:5px;background:var(--tint);color:var(--tone-2);font:600 12px var(--mono);flex:none}
 .fw-line{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .fw-field{display:grid;gap:4px;font:10px var(--mono);letter-spacing:.4px;text-transform:uppercase;color:var(--sub);min-width:0}
 .fw-field select,.fw-field input,.fw-field textarea,.fw-block>textarea{width:100%;font:12.5px/1.45 "Segoe UI",sans-serif;background:var(--card);color:var(--fg);border:1px solid var(--line-strong);border-radius:2px;padding:6px 8px;min-height:32px}
@@ -364,9 +365,53 @@ html[data-view=forward] #forwardPage{display:grid;gap:10px;padding:10px 12px;ali
 .fw-block>textarea{font:12px/1.5 var(--mono);min-height:118px}
 .fw-field select:focus,.fw-field input:focus,.fw-field textarea:focus,.fw-block>textarea:focus{outline:2px solid var(--tone);outline-offset:0}
 .fw-count{text-align:right;font:10.5px var(--mono);font-variant-numeric:tabular-nums}
-.fw-tools{justify-content:flex-start}
-.fw-tools button{min-height:30px}
-#forwardCheckNote{flex:1 1 220px}
+.fw-editor{padding:0;border-radius:10px;width:min(740px,calc(100vw - 24px))}
+.fw-editor>.bar h2{font:600 17px "Segoe UI",sans-serif;color:var(--fg);letter-spacing:0;text-transform:none}
+.fw-editor>.bar button{font-size:19px;padding-inline:9px}
+.fw-editor .body{padding:16px 20px 18px;gap:14px}
+.fw-editor button,.fw-editor input,.fw-editor select{font:500 13px "Segoe UI",sans-serif;min-height:34px;border-radius:5px}
+.fw-editor button.primary{background:var(--tone-2);border-color:transparent;color:var(--ink)}
+.fw-editor button.primary:hover:not(:disabled){background:var(--tone-2);color:var(--ink)}
+.fw-editor .fw-dialog-foot{justify-content:flex-end;padding:12px 18px;background:var(--base);gap:8px}
+.fw-editor .sub{font-size:12px;overflow-wrap:anywhere}
+.fw-editor p:empty{display:none}
+#forwardSlotNote{overflow-wrap:anywhere}
+#forwardSlotNote.names{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fw-editor h3 label{font:inherit}
+#forwardPost,#forwardList{background:var(--base);padding:9px 11px;border-radius:5px}
+#forwardList{font-size:13px;max-height:42dvh}
+#forwardCheckNote{color:var(--ok)}
+#forwardReason{flex-basis:100%}
+#forwardPicker{width:min(820px,calc(100vw - 24px))}
+#forwardPicker .body{display:flex;flex-direction:column;gap:10px}
+#forwardPicker .body>*{flex:none}
+.fw-find{display:flex;gap:9px;flex-wrap:wrap}
+#forwardSearch{flex:1 1 220px}
+#forwardGroup{flex:1 1 160px;max-width:min(100%,280px)}
+.fw-tabs{display:flex;gap:15px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.fw-tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--sub);background:none;padding:4px 0 9px}
+.fw-tabs button[aria-pressed=true]{color:var(--tone-2);border-color:var(--tone)}
+.fw-tabs b,#forwardPickCount{font:600 12px var(--mono)}
+.fw-tabs b{margin-left:4px}
+#forwardPickCount{color:var(--fg)}
+#forwardPicker .body>#forwardPickRows{flex:1 1 auto;min-height:96px;max-height:clamp(160px,47dvh,460px);overflow:auto;overscroll-behavior:contain}
+.fw-person{display:grid;grid-template-columns:18px minmax(0,1fr) 88px 94px;align-items:center;gap:10px;padding:9px 10px;min-height:51px;border-bottom:1px solid var(--line);cursor:pointer}
+.fw-person:has(:checked){background:var(--tint)}
+.fw-person:has(:disabled){cursor:default}
+.fw-person:hover,.fw-person:focus-within{background:var(--control)}
+.fw-person input[type=checkbox]{margin:0;width:16px;height:16px;accent-color:var(--tone);cursor:inherit}
+.fw-person>span{min-width:0}
+.fw-person b,.fw-person small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fw-person b{font-size:13px;font-weight:600}
+.fw-person small,.fw-network{font-size:12px;color:var(--sub)}
+.fw-network{cursor:help}
+.fw-availability{color:var(--ok);text-align:right;font-weight:500}
+.fw-person:has(:disabled) .fw-availability{color:var(--sub)}
+#forwardPickEmpty{padding:28px 8px;text-align:center}
+#forwardPickPager{display:flex;align-items:center;gap:6px;margin-left:auto}
+#forwardPickPager button{padding-inline:10px}
+#forwardPickActions{justify-content:flex-start}
+#forwardGroupNote,#forwardSource{color:var(--warn)}
 .cluster-tools button{min-height:26px;font-size:11.5px;padding:0 9px}
 .cluster-chip{font:600 10.5px var(--mono);padding:2px 6px;border-radius:2px;background:var(--tint);color:var(--tone);white-space:nowrap}
 .cluster-chip.run{background:color-mix(in srgb,var(--ok) 18%,transparent);color:var(--ok)}
@@ -432,7 +477,22 @@ html[data-standalone] #appbar{display:block;position:sticky;top:0;z-index:30;bac
 #standaloneRetry{min-height:30px}
 html[data-standalone] main{max-width:1090px;margin:auto;padding:0 26px}
 html[data-standalone] .top{max-width:1090px;margin:auto;padding:2px 26px}
-@media(max-width:760px){.fw-grid{grid-template-columns:1fr}}
+@media(max-width:540px){
+ .fw-editor .body,.fw-editor .fw-dialog-foot{padding:12px}
+ .fw-editor .fw-dialog-foot .sub{flex-basis:100%}
+ .fw-editor .fw-dialog-foot button{flex:1 1 auto;padding-inline:7px}
+ .fw-editor .bar{padding:9px 12px}
+ .fw-editor .bar h2{font-size:15px}
+ #forwardGroup{max-width:100%}
+ .fw-tabs{gap:4px 12px}
+ .fw-tabs button{font-size:12px}
+ .fw-person{grid-template-columns:16px minmax(0,1fr) auto;gap:1px 8px;padding-inline:5px}
+ .fw-person input,.fw-person .fw-identity{grid-row:1/3}
+ .fw-network{grid-column:3;grid-row:2;text-align:right;font-size:11px}
+ .fw-availability{grid-column:3;grid-row:1}
+ #forwardInvalid li{flex-wrap:wrap}
+ #forwardInvalid li small{white-space:normal;overflow-wrap:anywhere;max-width:100%}
+}
 @media(max-width:650px){
  main,.top{padding-inline:12px}
  .brand{font-size:13px;gap:7px}
@@ -561,7 +621,7 @@ html[data-standalone] .top{max-width:1090px;margin:auto;padding:2px 26px}
 <div class="tools pager"><button id="prevPage" type="button" disabled>‹ Trang trước</button><span class="sub" id="pageInfo" role="status"></span><button id="nextPage" type="button" disabled>Trang sau ›</button></div></section>
 <section class="panel fw" id="forwardPage" aria-label="Chuyển tiếp bài viết">
 <div class="fw-head">
-<div><h2>Chuyển tiếp bài viết kênh</h2><p class="sub">Mỗi cụm là một tài khoản gửi link bài viết vào danh sách nhóm của riêng nó, cách nhau 150–180 giây. Các cụm chạy song song, không chờ nhau. Hết danh sách thì cụm đó tự xáo lại và bắt đầu vòng mới.</p></div>
+<div><h2>Chuyển tiếp bài viết kênh</h2><p class="sub">Các tài khoản trong cụm dùng chung bài viết và danh sách nhóm. Mỗi tài khoản gửi cách nhau 150–180 giây và tự xáo lại danh sách khi hết vòng.</p></div>
 <div class="fw-head-tools">
 <span class="chip" id="forwardChip" role="status">Chưa có cụm</span>
 <button type="button" class="primary" id="forwardNew">+ Thêm cụm</button>
@@ -571,60 +631,87 @@ html[data-standalone] .top{max-width:1090px;margin:auto;padding:2px 26px}
 <div class="fw-cards">
 <div class="fw-empty" id="forwardEmpty">
 <h3>Chưa có cụm nào</h3>
-<p class="sub">Mỗi cụm là một tài khoản gửi, một bài viết và một danh sách nhóm riêng. Tạo cụm đầu tiên để bắt đầu gửi.</p>
+<p class="sub">Chọn một hoặc nhiều tài khoản, thêm bài viết và nhóm nhận để tạo cụm đầu tiên.</p>
 <button type="button" class="primary" id="forwardEmptyNew">+ Thêm cụm đầu tiên</button>
 </div>
 <ul id="forwardClusterList"></ul>
 </div>
 </section>
-<dialog id="forwardDialog" class="dialog-wide fw-dialog" aria-labelledby="forwardDialogTitle">
+<dialog id="forwardDialog" class="fw-dialog fw-editor" aria-labelledby="forwardDialogTitle">
 <div class="bar">
 <h2 id="forwardDialogTitle">Thêm cụm</h2>
-<span class="chip" id="forwardProgress" role="status">0/0</span>
+<span class="chip" id="forwardProgress" role="status" hidden></span>
 <button type="button" class="ghost" id="forwardDialogClose" aria-label="Đóng">×</button>
 </div>
-<div class="body fw-form">
-<div class="fw-grid">
+<div class="body fw-form" id="forwardFormBody">
 <div class="fw-block">
-<h3><span>1</span> Tài khoản gửi</h3>
-<label class="fw-field" for="forwardGroup">Chọn nhanh theo nhóm<select id="forwardGroup"><option value="">— Chọn nhóm —</option></select></label>
-<p class="sub" id="forwardGroupNote" role="status"></p>
-<label class="fw-field" for="forwardSlot">Tài khoản gửi (giữ Ctrl để chọn nhiều)<select id="forwardSlot" multiple size="6"></select></label>
-<p class="sub" id="forwardSlotNote" role="status"></p>
-<div class="fw-line fw-tools">
-<button type="button" id="forwardPickFree">Chọn tài khoản rảnh</button>
-<button type="button" id="forwardPickNone">Bỏ chọn</button>
-</div>
+<div class="fw-line"><h3><span>1</span> Tài khoản gửi</h3>
+<button type="button" id="forwardChoose" aria-haspopup="dialog">Chọn tài khoản</button></div>
+<p id="forwardSlotNote" role="status"></p>
+<p class="sub" id="forwardSource" role="status"></p>
 </div>
 <div class="fw-block">
-<h3><span>2</span> Bài viết</h3>
-<label class="fw-field" for="forwardPost">Link bài viết<input id="forwardPost" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://t.me/kenh/123"></label>
-</div>
+<h3><span>2</span> <label for="forwardPost">Liên kết bài viết</label></h3>
+<input id="forwardPost" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://t.me/kenh/123">
 </div>
 <div class="fw-block">
-<div class="fw-line"><h3><span>3</span> Nhóm nhận</h3><span class="sub" id="forwardLineCount">0 dòng</span></div>
-<textarea id="forwardList" rows="8" spellcheck="false" aria-label="Danh sách link nhóm, mỗi dòng một link" placeholder="Mỗi dòng một link nhóm, ví dụ:&#10;https://t.me/nhom1&#10;https://t.me/nhom2&#10;https://t.me/+AbCdEfGhIj"></textarea>
-<div class="fw-line fw-tools">
-<button type="button" id="forwardCheck">Kiểm tra danh sách</button>
-<span class="sub" id="forwardCheckNote" role="status"></span>
-</div>
+<div class="fw-line"><h3><span>3</span> <label for="forwardList">Nhóm nhận</label></h3><span class="sub" id="forwardLineCount">0 dòng</span></div>
+<textarea id="forwardList" rows="8" spellcheck="false" placeholder="https://t.me/nhom1&#10;https://t.me/nhom2&#10;https://t.me/+AbCdEfGhIj"></textarea>
+<p class="sub">Mỗi dòng một liên kết nhóm, tối đa 200 nhóm. Mỗi tài khoản có hàng đợi riêng.</p>
+<p class="sub" id="forwardCheckNote" role="status"></p>
 <details id="forwardInvalidBox" hidden><summary id="forwardInvalidTitle"></summary><ul id="forwardInvalid"></ul></details>
 </div>
-<div class="fw-block">
+<div class="fw-block" id="forwardProgressBlock" hidden>
 <div class="fw-line"><h3><span>4</span> Tiến độ</h3></div>
 <p class="fw-status" id="forwardStatus" role="status">Chưa có cụm.</p>
-<p class="fw-reason" id="forwardReason" role="alert"></p>
 <div class="fw-rows" id="forwardRows" hidden>
+<p class="sub" id="forwardRowsTitle"></p>
 <div class="fw-row fw-row-head"><span>Nhóm</span><span>Trạng thái</span><span>Lý do</span></div>
 <ul id="forwardRowsList"></ul>
 </div>
 </div>
 </div>
 <div class="fw-dialog-foot">
-<button type="button" class="primary" id="forwardStart" disabled>Thêm cụm</button>
-<button type="button" id="forwardStop" hidden>Dừng</button>
-<button type="button" class="ghost danger" id="forwardClear" hidden>Bỏ chọn cụm</button>
+<p class="fw-reason" id="forwardReason" role="alert"></p>
 <span class="sub" id="forwardFootNote" role="status"></span>
+<button type="button" class="ghost" id="forwardClear" hidden>Bỏ chọn cụm</button>
+<button type="button" id="forwardCheck" disabled>Kiểm tra và lưu</button>
+<button type="button" class="primary" id="forwardStart" disabled>Tạo và bắt đầu</button>
+<button type="button" id="forwardStop" hidden>Dừng</button>
+</div>
+</dialog>
+<dialog id="forwardPicker" class="fw-dialog fw-editor" aria-labelledby="forwardPickerTitle">
+<div class="bar">
+<h2 id="forwardPickerTitle">Chọn tài khoản gửi</h2>
+<button type="button" class="ghost" id="forwardPickClose" aria-label="Đóng">×</button>
+</div>
+<div class="body">
+<div class="fw-find">
+<input type="search" id="forwardSearch" aria-label="Tìm tài khoản gửi" placeholder="Tìm tên, bí danh, @tên hoặc số tài khoản" autocomplete="off" autofocus>
+<select id="forwardGroup" aria-label="Chọn nhanh theo nhóm" title="Thay lựa chọn bằng các tài khoản rảnh trong nhóm"></select>
+</div>
+<div class="fw-tabs" id="forwardTabs" role="group" aria-label="Trạng thái tài khoản">
+<button type="button" id="forwardFree">Đang rảnh <b id="forwardFreeCount"></b></button>
+<button type="button" id="forwardSelected">Đã chọn <b id="forwardSelectedCount"></b></button>
+<button type="button" id="forwardTaken">Đã có cụm <b id="forwardTakenCount"></b></button>
+</div>
+<p class="sub" id="forwardGroupNote" role="status"></p>
+<div id="forwardPickRows" role="group" aria-label="Danh sách tài khoản"></div>
+<p class="sub" id="forwardPickEmpty" role="status"></p>
+<div class="fw-line" id="forwardPickActions">
+<button type="button" id="forwardPickFree">Chọn tất cả đang rảnh</button>
+<button type="button" id="forwardPickNone" class="ghost">Bỏ chọn tất cả</button>
+<div id="forwardPickPager">
+<button type="button" id="forwardPickPrev" aria-label="Trang trước">‹</button>
+<span class="sub" id="forwardPickPage" role="status"></span>
+<button type="button" id="forwardPickNext" aria-label="Trang sau">›</button>
+</div>
+</div>
+</div>
+<div class="fw-dialog-foot">
+<span id="forwardPickCount" class="sub" role="status"></span>
+<button type="button" id="forwardPickCancel">Hủy</button>
+<button type="button" id="forwardPickDone" class="primary">Xong</button>
 </div>
 </dialog>
 <dialog id="forwardViewDialog" class="fw-dialog" aria-labelledby="forwardViewTitle">
@@ -1888,15 +1975,184 @@ modal.oncancel=e=>{e.preventDefault();cancel()};
 // The backend owns each cluster's queue, round and countdown. This page lists
 // the clusters, lets one be added or picked for editing, and sends every
 // action with the cluster id it belongs to.
-const forwardState={touched:false,dirty:false,savedSig:"",rowsSig:"",groupSig:"",checkNote:null,invalid:[],error:"",cid:0,listSig:"",editing:0,view:0,focus:0,filter:""};
-// One click ticks every free account; there is no cap on the count, the same
-// way nothing else in DEXTER truncates a selection at a fixed number.
-function forwardSlotLabel(a){
- const name=a.alias||a.name||("Tài khoản #"+a.slot);
- const taken=a.cluster?" · đã thuộc cụm #"+a.cluster:" · đang rảnh";
- return name+(a.username?" @"+a.username:"")+" · #"+a.slot+" · "+
-  (a.proxy?"Proxy "+a.proxy:"Mạng nhà")+taken;
+const forwardState={dirty:false,rowsSig:"",checkNote:null,invalid:[],error:"",listSig:"",editing:0,view:0,focus:0,filter:"",slots:new Set()};
+const picker={draft:new Set(),tab:"Free",page:0,rowsSig:"",groupSig:""};
+const pickPageSize=50;
+// Session membership survives loss of credentials. Such accounts can still
+// appear in a read-only roster, never among the free accounts.
+function forwardAccounts(){
+ const accounts=new Map((data.forward.saved||[]).map(a=>[a.slot,a]));
+ for(const c of data.forward.clusters||[]){
+  for(const {slot} of c.sessions||[]){
+   const a=accounts.get(slot);
+   if(!a||a.cluster!==c.id)accounts.set(slot,{slot,...a,cluster:c.id,unavailable:!a});
+  }
+ }
+ return accounts;
 }
+function forwardName(a){return a.alias||a.name||(a.username?"@"+a.username:"Tài khoản")}
+function forwardAvailability(accounts){
+ if(!accounts.size)return "Chưa có tài khoản đủ điều kiện. Kiểm tra tệp phiên, thông tin API và trạng thái đăng nhập.";
+ const owners=new Set();
+ let free=0;
+ for(const a of accounts.values())if(a.cluster)owners.add(a.cluster);else free++;
+ if(free)return "Có "+free+" tài khoản rảnh.";
+ return "Chưa có tài khoản rảnh. "+accounts.size+" tài khoản đã thuộc "+
+  (owners.size===1?"cụm #"+[...owners][0]:"các cụm khác")+".";
+}
+function drawForwardChoices(f){
+ const accounts=forwardAccounts();
+ if(!forwardState.editing){
+  // Reconcile both copies on every poll, even if the picker is closed.
+  for(const set of [forwardState.slots,picker.draft]){
+   for(const n of set)if(!accounts.has(n)||accounts.get(n).cluster)set.delete(n);
+  }
+ }
+ const slots=f?f.sessions.map(s=>s.slot):[...forwardState.slots];
+ const summary=$("forwardSlotNote"),choose=$("forwardChoose");
+ const names=slots.slice(0,3).map(n=>forwardName(accounts.get(n))+" #"+n);
+ summary.classList.toggle("names",!!names.length);
+ summary.textContent=names.length?names.join(" · ")+(slots.length>3?" · +"+(slots.length-3):""):forwardAvailability(accounts);
+ summary.title=summary.textContent;
+ choose.textContent=f?"Xem thành viên":slots.length?"Chỉnh lựa chọn":"Chọn tài khoản";
+ choose.disabled=busy||!!(forwardState.editing&&!f);
+ $("forwardFootNote").textContent=slots.length+" tài khoản · "+forwardLineCount()+" dòng nhóm";
+ if($("forwardPicker").open)drawForwardPicker(accounts);
+}
+function pickerMatches(a,q){
+ if(!q)return true;
+ if(q.startsWith("#"))return String(a.slot)===q.slice(1);
+ return [a.alias,a.name,"@"+(a.username||""),String(a.slot)].some(t=>t&&t.toLowerCase().includes(q));
+}
+function pickerRow(a){
+ const row=add("label","","fw-person"),box=add("input","");
+ box.type="checkbox";box.value=String(a.slot);box.disabled=!!a.cluster;
+ box.onchange=()=>{
+  if(box.checked)picker.draft.add(a.slot);else picker.draft.delete(a.slot);
+  forwardResetGroupPick();
+  drawForwardPicker();
+ };
+ const info=add("span","","fw-identity"),name=forwardName(a);
+ const detail=["#"+a.slot];
+ if(a.username&&name!=="@"+a.username)detail.push("@"+a.username);
+ if(a.unavailable)detail.push("Phiên không khả dụng");
+ info.append(add("b",name),add("small",detail.join(" · ")));
+ info.title=[name,a.alias?a.name:"",...detail].filter(Boolean).join(" · ");
+ const network=add("span",a.unavailable?"—":a.proxy?"Proxy":"Trực tiếp","fw-network");
+ network.title=a.proxy||network.textContent;
+ row.append(box,info,network,add("span",a.cluster?"Cụm #"+a.cluster:"Rảnh","fw-availability"));
+ return row;
+}
+function drawForwardPicker(accounts=forwardAccounts()){
+ const editing=forwardState.editing,group=$("forwardGroup"),groups=data.groups||[];
+ const sig=JSON.stringify(groups);
+ if(picker.groupSig!==sig){
+  picker.groupSig=sig;
+  const blank=add("option","Chọn nhanh theo nhóm");blank.value="";
+  group.replaceChildren(blank);
+  for(const g of groups){
+   const o=add("option",g.name+" ("+g.count+")");o.value=String(g.id);group.append(o);
+  }
+  forwardResetGroupPick();
+ }
+ group.disabled=!!editing||!groups.length;
+ group.hidden=$("forwardTabs").hidden=$("forwardPickCancel").hidden=!!editing;
+ $("forwardPickerTitle").textContent=editing?"Thành viên cụm #"+editing:"Chọn tài khoản gửi";
+ const q=$("forwardSearch").value.trim().toLowerCase();
+ const rows=[];
+ let free=0,selected=0,taken=0,members=0;
+ for(const a of accounts.values()){
+  if(editing&&a.cluster!==editing)continue;
+  members++;
+  if(!pickerMatches(a,q))continue;
+  if(a.cluster)taken++;else free++;
+  if(picker.draft.has(a.slot))selected++;
+  if(editing||(picker.tab==="Selected"?picker.draft.has(a.slot):picker.tab==="Taken"?a.cluster:!a.cluster))rows.push(a);
+ }
+ for(const [tab,count] of [["Free",free],["Selected",selected],["Taken",taken]]){
+  $("forward"+tab).setAttribute("aria-pressed",String(picker.tab===tab));
+  $("forward"+tab+"Count").textContent=count;
+ }
+ $("forwardPickCount").textContent=editing?members+" tài khoản · Chỉ xem":picker.draft.size+" đã chọn";
+ $("forwardPickFree").hidden=!!editing||picker.tab!=="Free";
+ $("forwardPickFree").disabled=!free||selected===free;
+ $("forwardPickFree").textContent=q?"Chọn "+free+" tài khoản rảnh đã lọc":"Chọn tất cả đang rảnh";
+ $("forwardPickNone").hidden=!!editing;
+ $("forwardPickNone").disabled=!picker.draft.size;
+ const pages=Math.max(1,Math.ceil(rows.length/pickPageSize));
+ picker.page=Math.min(picker.page,pages-1);
+ $("forwardPickPager").hidden=pages===1;
+ $("forwardPickActions").hidden=!!editing&&pages===1;
+ $("forwardPickPrev").disabled=picker.page===0;
+ $("forwardPickNext").disabled=picker.page===pages-1;
+ $("forwardPickPage").textContent="Trang "+(picker.page+1)+"/"+pages;
+ const start=picker.page*pickPageSize,page=rows.slice(start,start+pickPageSize);
+ const list=$("forwardPickRows");
+ list.hidden=!page.length;
+ $("forwardPickEmpty").textContent=page.length?"":q||editing?"Không tìm thấy tài khoản phù hợp.":
+  picker.tab==="Selected"?"Chưa chọn tài khoản nào.":picker.tab==="Taken"?"Chưa có tài khoản nào thuộc cụm.":forwardAvailability(accounts);
+ // Polling should leave the scroll position and keyboard focus intact.
+ const rowsSig=JSON.stringify(page);
+ if(picker.rowsSig!==rowsSig){
+  picker.rowsSig=rowsSig;
+  list.replaceChildren(...page.map(pickerRow));
+ }
+ for(const row of list.children){
+  const box=row.children[0];
+  box.checked=!!editing||picker.draft.has(Number(box.value));
+ }
+}
+function pickerPage(page=0){
+ picker.page=page;
+ $("forwardPickRows").scrollTop=0;
+ drawForwardPicker();
+}
+function openForwardPicker(){
+ picker.draft=new Set(forwardState.slots);
+ picker.tab="Free";
+ $("forwardSearch").value="";
+ forwardResetGroupPick();
+ pickerPage();
+ $("forwardPicker").showModal();
+}
+function closeForwardPicker(){
+ $("forwardPicker").close();
+ picker.draft.clear();
+}
+$("forwardChoose").onclick=openForwardPicker;
+$("forwardPickCancel").onclick=$("forwardPickClose").onclick=closeForwardPicker;
+$("forwardPicker").oncancel=e=>{e.preventDefault();closeForwardPicker()};
+$("forwardPickDone").onclick=()=>{
+ if(!forwardState.editing){
+  forwardState.slots=new Set(picker.draft);
+  forwardState.error="";$("forwardSource").textContent="";
+ }
+ closeForwardPicker();drawForward();
+};
+for(const tab of ["Free","Selected","Taken"])$("forward"+tab).onclick=()=>{picker.tab=tab;pickerPage()};
+$("forwardSearch").oninput=()=>pickerPage();
+$("forwardPickPrev").onclick=()=>pickerPage(Math.max(0,picker.page-1));
+$("forwardPickNext").onclick=()=>pickerPage(picker.page+1);
+$("forwardPickFree").onclick=()=>{
+ const q=$("forwardSearch").value.trim().toLowerCase();
+ for(const a of forwardAccounts().values())if(!a.cluster&&pickerMatches(a,q))picker.draft.add(a.slot);
+ forwardResetGroupPick();drawForwardPicker();
+};
+$("forwardPickNone").onclick=()=>{
+ picker.draft.clear();forwardResetGroupPick();pickerPage();
+};
+// Group membership and availability come from the same snapshot. A group
+// shortcut replaces the draft, just like the original multi-select.
+$("forwardGroup").onchange=()=>{
+ const group=data.groups.find(g=>g.id===Number($("forwardGroup").value));
+ if(!group){forwardResetGroupPick();return}
+ const members=data.forward.saved.filter(a=>a.groups.includes(group.name));
+ picker.draft=new Set(members.filter(a=>!a.cluster).map(a=>a.slot));
+ const taken=members.length-picker.draft.size,missing=group.count-members.length;
+ $("forwardGroupNote").textContent="Nhóm "+group.name+": đã chọn "+picker.draft.size+" tài khoản rảnh."+
+  (taken?" Bỏ qua "+taken+" tài khoản đã có cụm.":"")+(missing>0?" "+missing+" tài khoản chưa đủ điều kiện.":"");
+ $("forwardSearch").value="";picker.tab=picker.draft.size?"Selected":"Free";pickerPage();
+};
 function forwardLineCount(){
  return $("forwardList").value.replace(/,/g,"\n").split(/\r?\n/).filter(l=>l.trim()).length;
 }
@@ -2003,12 +2259,19 @@ function drawForwardViewRows(c){
 // The picker is a multi-select: one tick creates one cluster. While editing an
 // existing cluster only its own account is choosable.
 function forwardPicked(){
- const sel=$("forwardSlot"),out=[];
- for(const o of sel.children||[])if(o.selected&&!o.disabled)out.push(Number(o.value));
- return out;
+ if(forwardState.editing)return (forwardCurrent()?.sessions||[]).map(s=>s.slot);
+ const accounts=forwardAccounts();
+ return [...forwardState.slots].filter(n=>accounts.has(n)&&!accounts.get(n).cluster);
 }
 function forwardForm(){
- return {slots:forwardPicked(),slot:forwardPicked()[0]||0,
+ // The edit API validates one existing member and preserves every session.
+ let slots=forwardPicked();
+ if(forwardState.editing){
+  const usable=new Set(data.forward.saved.map(a=>a.slot));
+  const member=slots.find(n=>usable.has(n))||slots[0];
+  slots=member?[member]:[];
+ }
+ return {slots,slot:slots[0]||0,
   link:$("forwardPost").value.trim(),groups:$("forwardList").value};
 }
 function forwardCluster(cid){
@@ -2021,40 +2284,30 @@ function forwardCurrent(){
  return forwardState.editing?forwardCluster(forwardState.editing):null;
 }
 function forwardChanged(f){
- if(!f)return !!forwardState.dirty;
- const form=forwardForm();
- const first=(f.sessions||[])[0]||{};
- const sameSlot=form.slots.length===1&&form.slots[0]===Number(first.slot||0);
- return forwardState.dirty||!sameSlot||form.link!==(f.link||"");
+ return forwardState.dirty||$("forwardPost").value.trim()!==(f.link||"");
 }
 function forwardResetGroupPick(){
  if($("forwardGroup"))$("forwardGroup").value="";
  if($("forwardGroupNote"))$("forwardGroupNote").textContent="";
 }
 function forwardClearForm(){
- $("forwardPost").value="";$("forwardList").value="";
- forwardResetGroupPick();
- for(const o of $("forwardSlot").children||[])o.selected=false;
- forwardState.dirty=true;forwardState.invalid=[];forwardState.checkNote=null;
- forwardState.error="";forwardState.editing=0;forwardState.touched=true;
+ forwardLoadForm({});
 }
 function forwardLoadForm(f){
- if(!f)return;
  const first=(f.sessions||[])[0]||{};
- const slot=Number(first.slot||0);
- for(const o of $("forwardSlot").children||[])o.selected=Number(o.value)===slot;
+ forwardState.slots.clear();
+ $("forwardSource").textContent="";
  $("forwardPost").value=f.link||"";
  // Every session of a cluster walks the same list, so the form shows one
  // session's rows instead of all of them concatenated.
  const rows=first.items||[];
  $("forwardList").value=rows.map(r=>r.link||r.key).join("\n");
  forwardState.editing=f.id||0;forwardState.dirty=false;forwardState.invalid=[];
- forwardState.checkNote=null;forwardState.error="";forwardState.touched=true;
+ forwardState.checkNote=null;forwardState.error="";
  forwardResetGroupPick();
 }
 function drawForwardClusters(clusters){
- const cid=forwardState.editing;
- const sig=JSON.stringify(clusters.map(c=>[c.id,c.link,c.count,c.phase,c.running,c.sending,
+ const sig=busy+JSON.stringify(clusters.map(c=>[c.id,c.link,c.count,c.phase,c.running,c.sending,
   c.holding,c.paused,c.done,c.pending,c.skipped,c.total,c.percent]));
  if(sig===forwardState.listSig)return;
  forwardState.listSig=sig;
@@ -2106,7 +2359,7 @@ function drawForwardClusters(clusters){
   };
   const edit=add("button","Sửa","ghost");
   edit.type="button";
-  edit.onclick=e=>{e.stopPropagation();openForwardForm(c)};
+  edit.onclick=e=>{e.stopPropagation();openForwardForm(forwardCluster(c.id))};
   const del=add("button","Xoá","ghost danger");
   del.type="button";
   del.onclick=async e=>{
@@ -2121,18 +2374,17 @@ function drawForwardClusters(clusters){
  }
 }
 function openForwardForm(f){
- if(f)forwardLoadForm(f);else forwardLoadForm({slot:0,link:"",items:[]});
- forwardState.editing=f?f.id:0;
- $("forwardDialogTitle").textContent=f?("Sửa cụm #"+f.id):"Thêm cụm";
+ forwardLoadForm(f||{});
  const dlg=$("forwardDialog");
  if(!dlg.open)dlg.showModal();
+ $("forwardFormBody").scrollTop=0;
  drawForward();
 }
 function closeForwardForm(){
+ if(busy)return;
  const dlg=$("forwardDialog");
  if(dlg.open)dlg.close();
- forwardState.invalid=[];forwardState.error="";forwardState.checkNote=null;
- forwardResetGroupPick();drawForward();
+ forwardClearForm();drawForward();
 }
 function drawForwardView(){
  const c=forwardCluster(forwardState.view);
@@ -2174,59 +2426,24 @@ function drawForward(){
  // Off the forward tab the poll carries no picker list; leave what is drawn
  // alone and let setView's refresh fill it when the tab opens.
  if(document.documentElement.dataset.view!=="forward"&&!(data.forward.saved||[]).length)return;
- const saved=data.forward.saved||[],clusters=data.forward.clusters||[];
+ const clusters=data.forward.clusters||[];
  const words={pending:"Chờ gửi",sent:"Đã gửi",skipped:"Bỏ qua"};
- drawForwardClusters(clusters,words);
+ drawForwardClusters(clusters);
+ if(forwardState.view){
+  if(forwardCluster(forwardState.view))drawForwardView();else closeForwardView();
+ }
+ if(!$("forwardDialog").open)return;
  // The form edits one cluster. With none picked it starts a new one.
  const f=forwardCurrent();
- const running=!!(f&&f.running);
+ const running=!!f?.running,missing=!!forwardState.editing&&!f;
  const first=((f&&f.sessions)||[])[0]||null;
  const items=(first&&first.items)||[];
  const total=f?f.total||0:0,pending=f?f.pending||0:0,done=f?f.done||0:0;
  const skipped=f?f.skipped||0:0;
- // Account picker: rebuilt only when the server's list changes, keeping the
- // selection. Accounts already owned by another cluster are marked and locked,
- // except the one this cluster is editing.
- const sel=$("forwardSlot"),savedSig=JSON.stringify(saved);
- if(savedSig!==forwardState.savedSig||sel.children.length!==saved.length){
-  forwardState.savedSig=savedSig;
-  const keep=new Set(saved.filter(a=>a.selected).map(a=>String(a.slot)));
-  sel.replaceChildren();
-  for(const a of saved){
-   const o=add("option",forwardSlotLabel(a));
-   o.value=String(a.slot);
-   if(a.cluster&&a.cluster!==forwardState.editing)o.disabled=true;
-   o.selected=keep.has(o.value);
-   sel.append(o);
-  }
- }
- sel.disabled=running||busy;
- // Quick pick by group: the group list mirrors data.groups, and is only usable
- // while adding new clusters (an existing cluster has exactly one account).
- const groupList=data.groups||[];
- const groupSel=$("forwardGroup"),groupSig=JSON.stringify(groupList.map(g=>[g.id,g.name,g.count]));
- if(groupSig!==forwardState.groupSig||groupSel.children.length!==groupList.length+1){
-  forwardState.groupSig=groupSig;
-  const keep=groupSel.value||"";
-  groupSel.replaceChildren();
-  const blank=add("option","— Chọn nhóm —");blank.value="";groupSel.append(blank);
-  for(const g of groupList){const o=add("option",g.name+" ("+g.count+")");o.value=String(g.id);groupSel.append(o)}
-  groupSel.value=groupList.some(g=>String(g.id)===keep)?keep:"";
- }
- groupSel.disabled=running||busy||!!forwardState.editing;
- if(forwardState.editing&&groupSel.value){groupSel.value="";}
- const free=saved.filter(a=>!a.cluster||a.cluster===forwardState.editing).length;
- const picked=forwardPicked();
- const held=(f&&(f.sessions||[]).map(s=>s.slot))||[];
- $("forwardSlotNote").textContent=!saved.length
-  ?"Chưa có tài khoản nào dùng được: cần tệp .session, API ID/Hash và phiên chưa bị thu hồi."
-  :forwardState.editing
-   ?("Cụm #"+forwardState.editing+" dùng "+held.length+" tài khoản: "+
-     (held.map(n=>"#"+n).join(", ")||"chưa có")+". Bấm Sửa chỉ để đổi bài viết và danh sách nhóm.")
-   :(free+" / "+saved.length+" tài khoản đang rảnh · đã chọn "+picked.length+
-     (picked.length>1?" — các tài khoản sẽ chạy chung trong một cụm, mỗi tài khoản một phiên riêng.":"."));
- $("forwardPost").disabled=running;
- $("forwardList").disabled=running;
+ $("forwardDialogTitle").textContent=forwardState.editing?"Sửa cụm #"+forwardState.editing:"Thêm cụm";
+ $("forwardDialogClose").disabled=busy;
+ drawForwardChoices(f);
+ $("forwardPost").disabled=$("forwardList").disabled=running||busy||missing;
  const lines=forwardLineCount();
  $("forwardLineCount").textContent=lines+" dòng";
  const bad=forwardState.invalid||[];
@@ -2240,42 +2457,31 @@ function drawForward(){
    ul.append(li);
   }
  }
- let note=running?null:forwardState.checkNote;
- if(note===null){
-  if(running)note="Cụm #"+f.id+" đang gửi theo hàng đợi của nó.";
-  else if(!f)note="Điền form để thêm cụm mới, hoặc bấm Sửa trên một cụm để xem lại.";
-  else if(lines)note="Đã dán "+lines+" dòng. Bấm Kiểm tra danh sách để lọc link hợp lệ.";
-  else if(total>0)note="Đang sửa cụm #"+f.id+" ("+total+" nhóm). Dán lại danh sách nếu muốn thay.";
-  else note="Dán link nhóm (tối đa 200 nhóm) rồi bấm Kiểm tra danh sách. Chỉ kiểm tra hình dạng link, không mở chat.";
- }
- $("forwardCheckNote").textContent=note;
- $("forwardStart").textContent=f?"Bắt đầu":"Thêm cụm";
+ $("forwardCheckNote").textContent=forwardState.checkNote||"";
+ $("forwardStart").textContent=f?"Bắt đầu":"Tạo và bắt đầu";
  $("forwardStart").hidden=running;
- $("forwardStart").disabled=running||busy||!saved.length; $("forwardStop").hidden=!running;
+ const ready=!missing&&(f?!!first:forwardState.slots.size>0)&&!!$("forwardPost").value.trim()&&lines>0;
+ $("forwardCheck").disabled=$("forwardStart").disabled=running||busy||!ready;
+ $("forwardCheck").hidden=running;
+ $("forwardStop").hidden=!running;
  $("forwardStop").disabled=busy;
  $("forwardClear").hidden=!f;
  $("forwardClear").disabled=busy||running;
- $("forwardClear").textContent=f?"Bỏ chọn cụm":"Xoá danh sách";
- $("forwardCheck").disabled=running||busy||!saved.length;
- let chip=clusters.length?clusters.length+" cụm":"Chưa có cụm";
- const holding=!!(f&&(f.holding||0)>0);
- if(running)chip=holding?"Chờ Telegram":"Đang gửi";
- $("forwardChip").textContent=chip;
- $("forwardProgress").textContent=f?(done+"/"+total+(skipped?" · "+skipped+" bỏ qua":"")):"0/0";
+ $("forwardProgress").hidden=$("forwardProgressBlock").hidden=!f;
+ $("forwardProgress").textContent=f?(done+"/"+total+(skipped?" · "+skipped+" bỏ qua":"")):"";
+ $("forwardReason").textContent=missing?"Cụm này không còn tồn tại. Hãy đóng biểu mẫu và chọn lại.":forwardState.error;
+ if(!f)return;
+ $("forwardRowsTitle").textContent=first?"Kết quả của tài khoản #"+first.slot:"";
  let statusText;
  if(running){
   statusText="Cụm #"+f.id+" đang gửi: "+done+" đã gửi, "+skipped+" bỏ qua, "+pending+" nhóm chờ";
   const parts=forwardSessionSummary(f);
   if(parts)statusText+=" · "+parts;
   statusText+=".";
- }else if(!f)statusText=clusters.length
-  ?("Đang có "+clusters.length+" cụm. Chọn một cụm ở danh sách bên trên hoặc điền form để thêm cụm mới.")
-  :"Chưa có cụm nào. Chọn tài khoản, dán link bài và danh sách nhóm để tạo cụm đầu tiên.";
- else if(pending===0)statusText="Cụm #"+f.id+" đã xong vòng này: "+done+" đã gửi"+(skipped?", "+skipped+" bỏ qua":"")+".";
+ }else if(pending===0)statusText="Cụm #"+f.id+" đã xong vòng này: "+done+" đã gửi"+(skipped?", "+skipped+" bỏ qua":"")+".";
  else if(f.phase==="paused"&&pending>0)statusText="Cụm #"+f.id+" đã dừng: "+done+"/"+total+" đã gửi, còn "+pending+" nhóm chờ. Bấm Bắt đầu để chạy lại từ đầu.";
  else statusText="Cụm #"+f.id+" sẵn sàng: "+pending+" nhóm chờ gửi.";
  $("forwardStatus").textContent=statusText;
- $("forwardReason").textContent=forwardState.error||"";
  const rowsSig=JSON.stringify([f?f.id:0,first?first.round:0,items.map(r=>[r.key,r.link,r.title,r.state,r.note])]);
  if(rowsSig!==forwardState.rowsSig){
   forwardState.rowsSig=rowsSig;
@@ -2289,122 +2495,60 @@ function drawForward(){
    list.append(li);
   }
  }
- if(forwardState.view){
-  if(forwardCluster(forwardState.view))drawForwardView();else closeForwardView();
- }
 }
 async function forwardSend(body){
  if(busy||stopped)return null;
  busy=true;seq++;forwardState.error="";
+ if($("forwardDialog").open)drawForward();
  try{
   const res=await api("/forward",body);
-  busy=false;
+  if(body.do==="check"&&res.id){
+   forwardState.editing=res.id;
+   forwardState.slots.clear();
+   $("forwardSource").textContent="";
+   if(res.status)data.forward=res.status;
+  }
   await refresh();
   return res;
  }catch(e){
-  busy=false;forwardState.error=e.message;
+  forwardState.error=e.message;
+  if(!$("forwardDialog").open)showError(e.message);
   return null;
  }finally{
   busy=false;
   if(data)drawForward();
  }
 }
-// Ticks: "chọn tài khoản rảnh" ticks every free account (there is no cap on
-// the count), "bỏ chọn" clears the list.
-$("forwardPickFree").onclick=()=>{
- if(busy)return;
- for(const o of $("forwardSlot").children||[]){
-  if(!o.disabled)o.selected=true;
- }
- forwardState.dirty=true;forwardState.error="";forwardResetGroupPick();
- drawForward();
-};
-$("forwardPickNone").onclick=()=>{
- if(busy)return;
- for(const o of $("forwardSlot").children||[])o.selected=false;
- forwardState.dirty=true;forwardState.error="";forwardResetGroupPick();
- drawForward();
-};
-$("forwardSlot").onchange=()=>{forwardState.dirty=true;forwardState.error="";drawForward()};
-// Picking a group ticks every free member of it; members already owned by a
-// cluster stay locked in the list and are counted in the note instead of being
-// silently dropped.
-async function forwardGroupPick(gid){
- const res=await forwardSend({do:"group",group:gid});
- if(!res)return;
- const free=new Set((res.free||[]).map(String));
- for(const o of $("forwardSlot").children||[])o.selected=!o.disabled&&free.has(o.value);
- forwardState.dirty=true;forwardState.error="";
- const taken=(res.taken||[]).length;
- const total=Number((data.groups||[]).find(g=>g.id===gid)?.count||(res.picks||[]).length);
- const missing=Math.max(0,total-(res.picks||[]).length);
- let note="Nhóm "+res.name+": đã chọn "+free.size+" tài khoản rảnh.";
- if(taken)note+=" Bỏ qua "+taken+" tài khoản đã thuộc cụm khác.";
- if(missing)note+=" "+missing+" tài khoản chưa có phiên dùng được.";
- $("forwardGroupNote").textContent=note;
- drawForward();
-}
-$("forwardGroup").onchange=()=>{
- const gid=Number($("forwardGroup").value)||0;
- if(gid)forwardGroupPick(gid);else $("forwardGroupNote").textContent="";
-};
 for(const id of ["forwardPost","forwardList"])$(id).oninput=()=>{
- forwardState.dirty=true;forwardState.error="";forwardState.checkNote=null;drawForward();
+ forwardState.dirty=true;forwardState.error="";forwardState.checkNote=null;forwardState.invalid=[];drawForward();
 };
-$("forwardCheck").onclick=async()=>{
- if(busy||!data?.forward)return;
+async function saveForward(){
+ if(busy||!data?.forward||$("forwardCheck").disabled)return;
  const form=forwardForm();
  const res=await forwardSend({do:"check",...(forwardState.editing?{id:forwardState.editing}:{}),...form});
  if(!res)return;
  forwardState.dirty=false;
- forwardState.editing=res.id||0;
  forwardState.invalid=(res.items||[]).filter(it=>it.state==="invalid");
  forwardState.checkNote=res.valid+" nhóm hợp lệ"+(res.invalid?", "+res.invalid+" dòng bỏ qua.":".")+
   (res.id?" Đã lưu vào cụm #"+res.id+(form.slots.length>1?" ("+form.slots.length+" tài khoản).":"."):"");
  $("forwardPost").value=res.link||form.link;
- forwardState.touched=true;
  forwardState.error="";
  drawForward();
-};
+ return res.id;
+}
+$("forwardCheck").onclick=saveForward;
 $("forwardStart").onclick=async()=>{
- if(busy||!data?.forward)return;
+ if(busy||!data?.forward||$("forwardStart").disabled)return;
  const f=forwardCurrent();
  if(f&&f.running)return;
- const form=forwardForm();
- const cid=f?f.id:0;
  if(!f){
-  // No cluster picked: every ticked account goes into one cluster, each account
-  // as its own session, and the whole cluster starts.
-  if(!form.slots.length){
-   forwardState.error="Tick ít nhất một tài khoản gửi.";
-   drawForward();return;
-  }
-  if(!form.groups.trim()){
-   forwardState.error="Dán danh sách nhóm rồi bấm Kiểm tra danh sách trước khi tạo cụm.";
-   drawForward();return;
-  }
-  const res=await forwardSend({do:"check",...form});
-  if(!res)return;
-  forwardState.editing=0;forwardState.dirty=false;forwardState.invalid=[];forwardState.checkNote=null;
-  if(res.id)await forwardSend({do:"start",id:res.id});
-  drawForward();
+  const id=await saveForward();
+  if(id)await forwardSend({do:"start",id});
   return;
  }
- const hasQueue=(f.total||0)>0;
- const changed=forwardChanged(f);
- if(!hasQueue||changed){
-  if(!form.groups.trim()){
-   forwardState.error=hasQueue
-    ?"Thay đổi cần danh sách nhóm: dán lại link nhóm rồi bấm Kiểm tra danh sách."
-    :"Dán danh sách nhóm rồi bấm Kiểm tra danh sách trước khi bắt đầu.";
-   drawForward();return;
-  }
-  const res=await forwardSend({do:"start",id:cid,...form});
-  if(res){forwardState.dirty=false;forwardState.invalid=[];forwardState.checkNote=null;drawForward()}
-  return;
- }
- const res=await forwardSend({do:"start",id:cid});
- if(res){forwardState.checkNote=null;drawForward()}
+ const changes=!f.total||forwardChanged(f)?forwardForm():{};
+ const res=await forwardSend({do:"start",id:f.id,...changes});
+ if(res){forwardState.dirty=false;forwardState.checkNote=null;drawForward()}
 };
 $("forwardStop").onclick=()=>{
  const f=forwardCurrent();
@@ -2414,8 +2558,7 @@ $("forwardClear").onclick=async()=>{
  if(busy||!data?.forward)return;
  const f=forwardCurrent();
  if(!f)return;
- if(!await confirmAction("Bỏ chọn cụm #"+f.id+"? Cụm vẫn được giữ và vẫn chạy; chỉ form được xoá trắng."))return;
- forwardClearForm();
+ if(!await confirmAction("Bỏ chọn cụm #"+f.id+"? Cụm vẫn được giữ, các thay đổi chưa lưu sẽ mất."))return;
  closeForwardForm();
 };
 // Both dialogs close on Escape or their × button; the card list stays put
