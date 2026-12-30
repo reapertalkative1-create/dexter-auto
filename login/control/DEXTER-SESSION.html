@@ -959,19 +959,18 @@ function selectedRows(){return (data?.accounts||[]).filter(r=>selection.has(r.sl
 function updateSelectionUi(){
  const n=selection.size;
  $("selectCount").textContent=n+" đã chọn";
- // The bar has to be shown whenever there are accounts to tick; the operations
- // below it stay hidden until at least one account is selected.
- $("bulkBar").hidden=!(data?.accounts?.length);
- $("bulkOps").hidden=!n;
- for(const id of ["bulkCheck","bulkHealth","bulkConnect","bulkPause","bulkForget"])$(id).disabled=!n||busy||!!data?.bulk?.running;
- $("bulkGroupAdd").disabled=$("bulkGroupRemove").disabled=!n||busy||!(data?.groups||[]).length;
- $("aliasForm").hidden=!(aliasOpen&&n);
+ // An empty result can retain a selection. Allow clearing it without acting on hidden rows.
+ const page=(data?.accounts||[]).map(r=>r.slot);
  const first=selectedRows()[0];
- if(aliasOpen&&n===1){
+ $("bulkBar").hidden=!page.length&&!n;
+ $("bulkOps").hidden=!first;
+ for(const id of ["bulkCheck","bulkHealth","bulkConnect","bulkPause","bulkForget"])$(id).disabled=!first||busy||!!data?.bulk?.running;
+ $("bulkGroupAdd").disabled=$("bulkGroupRemove").disabled=!first||busy||!(data?.groups||[]).length;
+ $("aliasForm").hidden=!(aliasOpen&&first);
+ if(aliasOpen&&n===1&&first){
   $("aliasInput").value=first.alias||"";
   $("labelInput").value=first.label||"";
  }
- const page=(data?.accounts||[]).map(r=>r.slot);
  $("selectAll").checked=page.length>0&&page.every(n=>selection.has(n));
  $("selectAll").disabled=!page.length;
  drawBulkProgress();
