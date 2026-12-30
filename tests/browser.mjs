@@ -70,11 +70,26 @@ try{
  assert.equal(await panel.getByText("Đồng bộ trạng thái lên web").count(),0);
  assert.equal(await panel.getByText("Dừng backend").count(),0);
  await panel.locator("#prevPage").waitFor({timeout:6000});
- // Five connection tiles plus one per check verdict, and the selection tile
- // stands apart because it clears rather than filters.
+ // Connection and health filters occupy separate rows. Selection is a bulk action.
  assert.equal(await panel.locator("#dashGroups .tile").count(),6);
  assert.equal(await panel.locator("#dashHealths .tile").count(),12);
- assert.equal(await panel.locator(".dash .tile[data-clear]").count(),1);
+ assert.equal(await panel.locator(".dash small,#healthLine,#dashSelected,#dashLabels").count(),0);
+ assert.equal(await panel.locator("#bulkBar #tileSelected").count(),1);
+ assert.deepEqual(await panel.locator(".dash .dash-label").allTextContents(),["Kết nối","Kiểm tra"]);
+ const viewport=page.viewportSize();
+ for(const width of [1920,480]){
+  await page.setViewportSize({...viewport,width});
+  const metrics=await panel.locator("#dash").evaluate(d=>{
+   const [a,b]=d.querySelectorAll(".group");
+   const lines=g=>new Set([...g.children].map(x=>Math.round(x.getBoundingClientRect().top))).size;
+   return {separate:a.getBoundingClientRect().bottom<=b.getBoundingClientRect().top,
+    fits:[d,a,b].every(x=>x.scrollWidth<=x.clientWidth),rows:[lines(a),lines(b)],width:d.clientWidth};
+  });
+  assert.ok(metrics.separate&&metrics.fits,JSON.stringify(metrics));
+  if(width===1920)assert.deepEqual(metrics.rows,[1,1],JSON.stringify(metrics));
+  else assert.ok(metrics.rows[1]>1,JSON.stringify(metrics));
+ }
+ await page.setViewportSize(viewport);
  // A verdict with no account is shown as a dimmed zero instead of vanishing, so
  // the strip keeps the same shape whatever the last check found.
  assert.equal(await panel.locator("#tileH-proxy").getAttribute("data-empty"),"true");
@@ -89,6 +104,7 @@ try{
  }
  assert.equal(await panel.locator("#accountFilter").inputValue(),"live");
  assert.equal(await panel.locator("#tile-live").getAttribute("aria-pressed"),"true");
+ assert.equal(await panel.locator("#tile-live").evaluate(el=>getComputedStyle(el).opacity),"1");
  await panel.locator("#tile-live").click();
  assert.equal(await panel.locator("#accountFilter").inputValue(),"");
  await panel.locator("#accountFilter").selectOption("attention");

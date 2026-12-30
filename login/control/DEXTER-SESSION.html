@@ -292,21 +292,19 @@ details.more[open]>summary{border-color:var(--tone);color:var(--tone);background
 #forwardGroupNote:empty{display:none}
 section.panel{container-type:inline-size}
 @container (min-width:560px){.bulk{flex-direction:row;flex-wrap:wrap;align-items:center;row-gap:6px}.bulk>.line{width:auto}.bulk>.line~.line{margin-left:auto}.bulk-ops{flex:0 1 auto;grid-template-columns:repeat(4,auto);justify-content:flex-end}.bulk-ops button{padding-inline:9px}}
-.dash{display:grid;gap:6px;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));padding:8px 10px;border-bottom:1px solid var(--line)}
-.dash .group{display:contents} /* tiles of both strips share one grid */
-.dash .tile{display:grid;gap:1px;padding:7px 9px;border:1px solid var(--line);border-radius:2px;background:var(--card);font-size:11px;color:var(--sub);text-align:left;font-family:inherit;cursor:pointer;transition:border-color .12s,background .12s}
+.dash{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 12px;padding:8px 10px;border-bottom:1px solid var(--line)}
+.dash-label{font-size:12px;color:var(--sub);line-height:30px;font-weight:600}
+.dash .group{display:flex;flex-wrap:wrap;gap:5px}
+@container (max-width:540px){.dash{grid-template-columns:minmax(0,1fr)}.dash-label{line-height:18px}}
+.dash button.tile{display:inline-flex;align-items:center;gap:8px;white-space:nowrap;min-height:30px;padding:4px 8px;border:1px solid var(--line);border-radius:4px;background:var(--card);font-family:inherit;font-size:12px;color:var(--fg);cursor:pointer;transition:border-color .12s,background .12s}
 .dash .tile:hover{border-color:var(--tone);background:var(--control)}
 .dash .tile:focus-visible{outline:2px solid var(--tone);outline-offset:2px}
 .dash .tile[aria-pressed=true]{border-color:var(--ok);box-shadow:inset 0 0 0 1px var(--ok);background:var(--tint)}
-.dash .tile b{font:600 18px/1.2 var(--mono);color:var(--fg);font-variant-numeric:tabular-nums}
+.dash .tile b{font:600 14px/1.2 var(--mono);color:var(--fg);font-variant-numeric:tabular-nums}
 .dash .tile.ok b{color:var(--ok)}.dash .tile.warn b{color:var(--warn)}
-.dash .tile small{font-size:10.5px;color:var(--sub)}
-.dash button.tile{appearance:none;border-style:solid;padding:7px 9px}
-/* One chip per health verdict, in a single strip that scrolls sideways on a
-   narrow window instead of wrapping into three rows of small buttons. */
-/* A tile that counts nothing is dimmed rather than removed, so the strip keeps its shape. */
-.dash .tile[data-empty=true]{opacity:.5}
-.dash .tile[data-empty=true]:hover{opacity:1}
+.dash .tile.bad b{color:var(--error)}
+.dash .tile[data-empty=true]:not([aria-pressed=true]):not(:hover):not(:focus-visible){color:var(--sub)}
+.dash .tile[data-empty=true] b{color:inherit}
 body{background:transparent}main{padding:0 2px;max-width:none}.top{max-width:none;margin:0;padding:0 3px;min-height:28px}
 .tools select,.tools input{font-size:12.5px}.row small{font-size:11.5px}
 header{background:transparent;border:0}.hero{margin:8px 0}.hero h1{font-size:19px;letter-spacing:-.2px}
@@ -487,7 +485,7 @@ html[data-standalone] .top{max-width:1090px;margin:auto;padding:2px 26px}
 </div></div>
 <header><div class="top"><span class="status" id="health">Đang kết nối</span><button id="switchMode" hidden>Sáng / tối</button></div></header>
 <main>
-<div class="bar hero"><div><h1>Tài khoản Telegram</h1><p class="sub" id="count">Đang tải danh sách…</p><p class="sub" id="healthLine"></p></div><span class="actions"><button class="primary" id="teleLogin" disabled>＋ Đăng nhập Telegram</button><button id="importSession" disabled>Nhập tệp phiên</button><button id="proxyPool" disabled>Proxy</button></span></div>
+<div class="bar hero"><div><h1>Tài khoản Telegram</h1><p class="sub" id="count">Đang tải danh sách…</p></div><span class="actions"><button class="primary" id="teleLogin" disabled>＋ Đăng nhập Telegram</button><button id="importSession" disabled>Nhập tệp phiên</button><button id="proxyPool" disabled>Proxy</button></span></div>
 <div id="banner" hidden role="alert"></div>
 <p id="teleNote" role="status"></p>
 <details id="settings">
@@ -518,9 +516,10 @@ html[data-standalone] .top{max-width:1090px;margin:auto;padding:2px 26px}
      A tile is a shortcut for one entry of #accountFilter, so the number on it
      always matches the rows the box would show. -->
 <div class="dash" id="dash" aria-label="Tổng quan tài khoản">
-<div class="group" id="dashGroups" role="group" aria-label="Theo trạng thái kết nối"></div>
-<div class="group" id="dashHealths" role="group" aria-label="Theo tình trạng kiểm tra"></div>
-<button type="button" class="tile" id="tileSelected" data-clear="1" aria-pressed="false" title="Bỏ chọn tất cả tài khoản đang chọn"><b id="dashSelected">0</b><span>Đang chọn</span><small id="dashLabels">0 nhãn</small></button>
+<span class="dash-label" id="connectionTitle">Kết nối</span>
+<div class="group" id="dashGroups" role="group" aria-labelledby="connectionTitle"></div>
+<span class="dash-label" id="healthTitle">Kiểm tra</span>
+<div class="group" id="dashHealths" role="group" aria-labelledby="healthTitle"></div>
 </div>
 <div class="tools"><input type="search" id="accountSearch" placeholder="Tìm tên, nhãn, nhóm hoặc @username" aria-label="Tìm tài khoản"><select id="accountFilter" aria-label="Lọc trạng thái"><option value="">Tất cả trạng thái</option><optgroup label="Trạng thái kết nối"><option value="live">Đang kết nối</option><option value="saved">Đã lưu</option><option value="reauth">Cần đăng nhập</option><option value="unknown">Chưa xác định</option><option value="attention">Cần chú ý (gộp)</option></optgroup><optgroup label="Tình trạng kiểm tra"><option value="h:ok">Sạch (SpamBot báo OK)</option><option value="h:limited">Chờ giới hạn</option><option value="h:spam">Spam</option><option value="h:restricted">Bị hạn chế</option><option value="h:blocked">Tạm khoá</option><option value="h:banned">Bị khoá</option><option value="h:deleted">Đã xoá</option><option value="h:revoked">Thu hồi</option><option value="h:missing">Thiếu tệp</option><option value="h:proxy">Lỗi proxy</option><option value="h:error">Lỗi kiểm tra</option><option value="h:unknown">Chưa kiểm tra</option></optgroup></select><select id="labelFilter" aria-label="Lọc theo nhãn"><option value="">Tất cả nhãn</option></select><button id="reload">Làm mới</button></div>
 <div class="tools group-bar" id="groupBar" role="group" aria-label="Lọc theo nhóm">
@@ -533,6 +532,7 @@ html[data-standalone] .top{max-width:1090px;margin:auto;padding:2px 26px}
 <label class="check"><input type="checkbox" id="selectAll"> Chọn trang này</label>
 <button id="selectMatching" type="button" class="ghost">Chọn theo bộ lọc</button>
 <span class="chip" id="selectCount" role="status">0 đã chọn</span>
+<button type="button" class="ghost" id="tileSelected" hidden>Bỏ chọn tất cả</button>
 <span class="sub progress" id="bulkProgress" role="status"></span>
 </div>
 <div class="line ops" id="bulkOps" hidden>
@@ -793,9 +793,6 @@ const STATE_ORDER=["ok","limited","spam","restricted","blocked","banned","delete
 const STATE_KEYS=["live","saved","reauth","unknown","attention"];
 const STATE_LABEL={live:"Đang kết nối",saved:"Đã lưu",reauth:"Cần đăng nhập",unknown:"Chưa xác định",attention:"Cần chú ý"};
 const ATTENTION_KEYS=["revoked","banned","deleted","missing"];
-// The small line under each connection tile, so a zero still says what it means.
-const STATE_NOTE={live:"sẵn sàng",saved:"chưa mở",reauth:"cần đăng nhập",
-                  unknown:"chưa kiểm tra",attention:"cần xử lý"};
 const STATE_TONE={live:"ok",saved:"",reauth:"warn",unknown:"",attention:"warn"};
 // What a tile asks the list to show. The two groups never collide: the
 // connection group always asks for a connection state, the health group always
@@ -804,18 +801,17 @@ function filterFor(key,health){
  if(!health)return key;
  return key==="unknown"?"h:unknown":"h:"+key;
 }
-// One builder for both strips and for the little row already under the search
-// box, so a number can never mean two different things in two places.
-function stateTile(key,count,tone,text,note,health,chosen){
+function stateTile(key,count,tone,text,health,chosen){
  const b=add("button","","tile"+(tone?" "+tone:""));
  b.type="button";b.dataset.filter=filterFor(key,health);b.dataset.empty=String(!count);
  b.id=health?"tileH-"+key:(key?"tile-"+key:"tileTotal");
  b.setAttribute("aria-pressed",String(chosen===b.dataset.filter));
  b.title=(count?count+" tài khoản":"Không có tài khoản")+" · "+text+". Bấm để chỉ xem nhóm này.";
- b.append(add("b",String(count)),add("span",text),add("small",note));
+ b.append(add("span",text),add("b",String(count)));
  b.onclick=()=>{
-  const next=$("accountFilter").value===b.dataset.filter?"":b.dataset.filter;
-  $("accountFilter").value=next;offset=0;drawTiles();refresh();
+  const filter=$("accountFilter");
+  filter.value=filter.value===b.dataset.filter?"":b.dataset.filter;
+  filter.onchange();
  };
  return b;
 }
@@ -828,25 +824,18 @@ function drawTiles(){
  const live=counts.live||0,saved=counts.saved||0;
  const conn={live,saved,reauth:counts.reauth||0,unknown:counts.unknown||0};
  conn.attention=conn.reauth+conn.unknown+ATTENTION_KEYS.reduce((n,k)=>n+(hc[k]||0),0);
- const pages=Math.max(1,Math.ceil((data.total||0)/(data.limit||1)));
- const page=data.total?("trang "+(Math.floor(data.offset/(data.limit||1))+1)+"/"+pages):"trống";
  const box=$("dashGroups");
- // "Tài khoản" counts everything, so its note carries the page instead of a
- // state; it has no filter, so tapping it clears the box.
- box.replaceChildren(stateTile("",stored,"","Tài khoản",page,false,chosen));
+ const all=stateTile("",stored,"","Tất cả",false,chosen);
+ all.title="Bỏ lọc trạng thái";
+ box.replaceChildren(all);
  for(const key of STATE_KEYS){
-  box.append(stateTile(key,conn[key],STATE_TONE[key],STATE_LABEL[key],STATE_NOTE[key],false,chosen));
+  box.append(stateTile(key,conn[key],STATE_TONE[key],STATE_LABEL[key],false,chosen));
  }
- // The page number is the only thing that does not describe a state, so it
- // lives in the tooltip of the "Tài khoản" tile and the text under it.
- box.children[0].title=stored+" tài khoản đã lưu · "+page+". Bấm để xem tất cả.";
  const healthBox=$("dashHealths");
  healthBox.replaceChildren();
  for(const key of STATE_ORDER){
   const [text,tone]=healths[key];
-  // Only a verdict somebody actually carries gets a note; a bare zero says the
-  // rest, so twelve "không có" lines do not crowd the strip.
-  healthBox.append(stateTile(key,hc[key]||0,tone,text,hc[key]?"đã kiểm tra":"",true,chosen));
+  healthBox.append(stateTile(key,hc[key]||0,tone,text,true,chosen));
  }
 }
 function healthLine(r,now){
@@ -986,8 +975,7 @@ function updateSelectionUi(){
  $("selectAll").checked=page.length>0&&page.every(n=>selection.has(n));
  $("selectAll").disabled=!page.length;
  drawBulkProgress();
- $("dashSelected").textContent=n;
- $("dashLabels").textContent=(data?.labels||[]).length+" nhãn";
+ $("tileSelected").hidden=!n;
 }
 function pruneSelection(){
  if(!(data?.stored??data?.total)){selection.clear();return}
@@ -1075,14 +1063,13 @@ async function groupSend(body,note){
 function render(){
  if(!data)return;
  pruneSelection();
- const live=data.counts?.live||0,stored=data.stored??data.total??0;
- $("count").textContent=stored+" tài khoản đã lưu · "+live+" đang kết nối";
- const hc=data.health_counts||{};
- $("healthLine").textContent=stored?[["sạch "+(hc.ok||0)],["spam "+((hc.spam||0)+(hc.limited||0))],["die "+((hc.revoked||0)+(hc.banned||0)+(hc.deleted||0)+(hc.missing||0))]].map(t=>t).join(" · "):"";
+ const stored=data.stored??data.total??0;
+ $("count").hidden=true;
  drawTiles();
- syncTiles();
  const labels=data.labels||[],current=$("labelFilter").value;
- $("labelFilter").replaceChildren(add("option","",""));$("labelFilter").children[0].value="";$("labelFilter").children[0].textContent="Tất cả nhãn";
+ const allLabels=add("option","Tất cả nhãn ("+labels.length+")");
+ allLabels.value="";
+ $("labelFilter").replaceChildren(allLabels);
  for(const tag of labels){const o=add("option",tag);o.value=tag;$("labelFilter").append(o)}
  $("labelFilter").value=labels.includes(current)?current:"";
  drawGroups();
@@ -1208,23 +1195,10 @@ $("accountFilter").onchange=()=>{offset=0;syncTiles();refresh()};
 $("labelFilter").onchange=()=>{offset=0;refresh()};
 function syncTiles(){
  const state=$("accountFilter").value;
- // Every tile carries the filter it stands for, so lighting them is the same
- // check for the strip, the health row and the selection tile (which has none).
  for(const t of document.querySelectorAll(".dash .tile[data-filter]"))
   t.setAttribute("aria-pressed",String(t.dataset.filter===state));
 }
-for(const tile of document.querySelectorAll(".dash .tile")){
- tile.onclick=()=>{
-  if(tile.dataset.clear){
-   if(!selection.size)return;
-   selection.clear();render();return;
-  }
-  const want=tile.dataset.filter||"";
-  const next=$("accountFilter").value===want?"":want;
-  $("accountFilter").value=next;
-  offset=0;syncTiles();refresh();
- };
-}
+$("tileSelected").onclick=()=>{selection.clear();render()};
 $("prevPage").onclick=()=>{offset=Math.max(0,offset-pageSize);refresh()};
 $("nextPage").onclick=()=>{offset+=pageSize;refresh()};
 $("selectAll").onchange=()=>{
