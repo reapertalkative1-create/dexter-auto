@@ -800,6 +800,24 @@ hook.fn=null;
 assert.deepEqual(JSON.parse(runInContext("JSON.stringify([...selection].sort((a,b)=>a-b))",ctx)),[50,101],"filter change drops out-of-list accounts");
 assert.equal($("selectCount").textContent,"2 đã chọn · 1 ngoài trang");
 assert.deepEqual(filterBodies,[{query:"Tài",state:"",label:"",group:0}],"the live filter is what narrows the selection");
+// An answer that belongs to an older filter must never prune accounts picked
+// after it, even when the filter changed while nothing was ticked.
+let answerStale=null;
+hook.fn=async(path,opts)=>{
+ if(path==="/select"&&!answerStale)
+  return new Promise(resolve=>{answerStale=()=>resolve(new Response(JSON.stringify({slots:[50]}),{status:200,headers:{"Content-Type":"application/json"}}))});
+ return null;
+};
+runInContext("selection.clear();selection.add(1);render();",ctx);
+const staleAnswer=ctx.pruneSelectionForFilter();
+await until(()=>!!answerStale);
+runInContext("selection.clear();updateSelectionUi();",ctx);
+await ctx.pruneSelectionForFilter();
+runInContext("selection.add(101);updateSelectionUi();",ctx);
+answerStale();
+await staleAnswer;
+hook.fn=null;
+assert.deepEqual(JSON.parse(runInContext("JSON.stringify([...selection])",ctx)),[101],"a stale filter answer cannot clear a newer selection");
 // The bulk actions send the whole selection, not just the visible page.
 runInContext("selection.clear();for(const n of [1,50,101])selection.add(n);render();",ctx);
 const bulkBodies=[];
@@ -815,6 +833,36 @@ hook.fn=null;
 assert.equal(bulkBodies.length,1);
 assert.equal(bulkBodies[0].op,"stop");
 assert.deepEqual([...bulkBodies[0].slots].sort((a,b)=>a-b),[1,50,101],"bulk action uses the full selection");
+// A refused bulk delete keeps every tick so the user can retry.
+let forgetBody=null;
+hook.fn=async(path,opts)=>{
+ if(path==="/bulk"){
+  forgetBody=JSON.parse(opts.body);
+  return new Response(JSON.stringify({error:"Không xoá được tài khoản."}),{status:500,headers:{"Content-Type":"application/json"}});
+ }
+ return null;
+};
+const forgetRun=$("bulkForget").onclick();
+$("yes").onclick();
+await forgetRun;
+hook.fn=null;
+assert.equal(forgetBody.op,"forget");
+assert.deepEqual(JSON.parse(runInContext("JSON.stringify([...selection].sort((a,b)=>a-b))",ctx)),[1,50,101],"failed bulk delete keeps the selection");
+assert(($("banner").textContent+$("error").textContent).includes("Không xoá được tài khoản."),$("banner").textContent+" / "+$("error").textContent);
+// A successful bulk delete clears the ticks of the deleted rows.
+hook.fn=async(path,opts)=>{
+ if(path==="/bulk"){
+  forgetBody=JSON.parse(opts.body);
+  return new Response(JSON.stringify({ok:true}),{status:200,headers:{"Content-Type":"application/json"}});
+ }
+ return null;
+};
+const forgetOk=$("bulkForget").onclick();
+$("yes").onclick();
+await forgetOk;
+hook.fn=null;
+assert.equal(forgetBody.op,"forget");
+assert.deepEqual(JSON.parse(runInContext("JSON.stringify([...selection])",ctx)),[],"successful bulk delete clears the selection");
 const fresh=Object.fromEntries(Object.keys(ids).map(id=>[id,new Element()]));
 const next={...ctx,location:{hash:"",pathname:"/desktop/panel"},document:{...ctx.document,getElementById:id=>fresh[id]},setInterval(){}};
 runInNewContext(source,next);

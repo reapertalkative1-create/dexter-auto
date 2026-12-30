@@ -1282,10 +1282,10 @@ async function refresh(){
  }
 }
 async function post(path,body={},after=null){
- if(busy||stopped)return;busy=true;seq++;
+ if(busy||stopped)return false;busy=true;seq++;
  $("banner").hidden=true;$("error").textContent="";
- try{await api(path,body);await refresh();if(after&&data)after()}
- catch(e){showError(e.message)}finally{busy=false;if(data){updateSelectionUi();drawForward()}}
+ try{await api(path,body);await refresh();if(after&&data)after();return true}
+ catch(e){showError(e.message);return false}finally{busy=false;if(data){updateSelectionUi();drawForward()}}
 }
 $("switchMode").onclick=()=>{const r=document.documentElement;r.dataset.theme=r.dataset.theme==="light"?"dark":"light"};
 // A new filter is a new list. The page only holds a hundred rows, so the whole
@@ -1293,8 +1293,10 @@ $("switchMode").onclick=()=>{const r=document.documentElement;r.dataset.theme=r.
 // can never survive into rows the user can no longer see.
 let filterSeq=0;
 async function pruneSelectionForFilter(){
- if(!selection.size)return;
+ // An empty selection still retires any answer still in flight: the next ticks
+ // belong to this filter, not to the list the older request asked about.
  const stamp=++filterSeq;
+ if(!selection.size)return;
  const q=$("accountSearch").value.trim(),state=$("accountFilter").value,label=$("labelFilter").value;
  let slots;
  try{
@@ -1342,9 +1344,10 @@ async function bulk(op,confirmText){
  if(!selection.size||busy)return;
  if(confirmText&&!await confirmAction(confirmText))return;
  // Run every selected account in one turn; a selection is never trimmed here.
+ // The caller hears whether the backend accepted it, so only a real delete
+ // clears the ticks.
  const slots=[...selection];
- await post("/bulk",op==="forget"?{op,slots,confirm:true}:{op,slots});
- return true;
+ return await post("/bulk",op==="forget"?{op,slots,confirm:true}:{op,slots});
 }
 $("bulkCheck").onclick=()=>bulk("check");
 $("bulkHealth").onclick=()=>bulk("health");
