@@ -296,7 +296,7 @@ assert(/<optgroup label="Trạng thái kết nối">/.test(markup)&&/<optgroup l
 // soon as a page has accounts, even before anything is selected.
 assert.equal($("bulkBar").hidden,false);
 assert.equal($("bulkOps").hidden,true);
-$("selectAll").checked=true;$("selectAll").onchange();
+$("selectAll").checked=true;await $("selectAll").onchange();
 assert.equal($("bulkOps").hidden,false);
 assert.equal($("selectCount").textContent,"1 đã chọn");
 $("aliasInput").value="Nick QA";$("labelInput").value="team-A";
@@ -306,7 +306,7 @@ await until(()=>[...$("labelFilter").children].some(o=>o.value==="team-A"));
 assert.equal($("labelFilter").children[0].textContent,"Tất cả nhãn (1)");
 $("labelFilter").value="team-A";$("labelFilter").onchange();
 await until(()=>$("pageInfo").textContent==="1–1 / 1");
-$("selectAll").checked=true;$("selectAll").onchange();
+$("selectAll").checked=true;await $("selectAll").onchange();
 assert.equal($("tileSelected").hidden,false);
 selectState("reauth");
 await until(()=>$("pageInfo").textContent==="");
@@ -323,7 +323,7 @@ assert.equal($("accountFilter").value,"reauth");
 assert.equal($("labelFilter").value,"team-A");
 $("tileTotal").onclick();
 await until(()=>$("pageInfo").textContent==="1–1 / 1");
-$("selectAll").checked=true;$("selectAll").onchange();
+$("selectAll").checked=true;await $("selectAll").onchange();
 $("labelFilter").value="";$("labelFilter").onchange();
 await until(()=>$("pageInfo").textContent==="1–1 / 1");
 // Account groups: the chip bar sits above the selection bar, "+ Nhóm" opens
@@ -386,14 +386,14 @@ $("labelFilter").value="team-A";$("labelFilter").onchange();
 await until(()=>$("pageInfo").textContent==="1–1 / 1");
 $("labelFilter").value="";$("labelFilter").onchange();
 await until(()=>$("pageInfo").textContent==="1–1 / 1");
-// "Chọn theo bộ lọc" carries the active group filter to the backend too.
-$("selectAll").checked=false;$("selectAll").onchange();
+// Chọn tất cả respects the group filter too.
+$("selectAll").checked=false;await $("selectAll").onchange();
 assert.equal($("selectCount").textContent,"0 đã chọn");
-await $("selectMatching").onclick();
+$("selectAll").checked=true;await $("selectAll").onchange();
 assert.equal($("selectCount").textContent,"1 đã chọn","select matching honours the group filter");
 $("groupChips").children[0].onclick();
 await until(()=>$("groupChips").children[0].getAttribute("aria-pressed")==="false");
-$("selectAll").checked=true;$("selectAll").onchange();
+$("selectAll").checked=true;await $("selectAll").onchange();
 await $("bulkCheck").onclick();
 await until(()=>$("bulkProgress").textContent.includes("xong"));
 // The dedicated health check is a separate, read-only action.
@@ -822,6 +822,28 @@ answerStale();
 await staleAnswer;
 hook.fn=null;
 assert.deepEqual(JSON.parse(runInContext("JSON.stringify([...selection])",ctx)),[101],"a stale filter answer cannot clear a newer selection");
+// A full first page is still only part of the 132 matching accounts.
+const allSlots=Array.from({length:132},(_,i)=>i+1);
+runInContext("selection.clear();data="+JSON.stringify({...base,total:132,stored:132,offset:0,accounts:allSlots.slice(0,100).map(acc)})+";render()",ctx);
+hook.fn=async path=>path==="/select"?Response.json({slots:allSlots}):null;
+$("selectAll").checked=true;await $("selectAll").onchange();
+assert.equal($("selectCount").textContent,"132 đã chọn · 32 ngoài trang");
+assert($("selectAll").checked);
+assert(!ids.selectMatching);
+assert.match(markup,/id="selectAll">\s*Chọn tất cả/);
+runInContext("for(let i=101;i<=132;i++)selection.delete(i);updateSelectionUi()",ctx);
+assert(!$("selectAll").checked&&$("selectAll").indeterminate);
+$("tileSelected").onclick();
+let finishSelect;
+hook.fn=async path=>path==="/select"?new Promise(resolve=>{finishSelect=()=>resolve(Response.json({slots:allSlots}))}):null;
+$("selectAll").checked=true;
+const pendingSelect=$("selectAll").onchange();
+$("accountSearch").value="new";
+await ctx.pruneSelectionForFilter();
+finishSelect();await pendingSelect;
+assert.equal(runInContext("selection.size",ctx),0);
+assert(!$("selectAll").checked);
+hook.fn=null;
 // The bulk actions send the whole selection, not just the visible page.
 runInContext("selection.clear();for(const n of [1,50,101])selection.add(n);render();",ctx);
 const bulkBodies=[];

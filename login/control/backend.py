@@ -211,6 +211,9 @@ class Registry:
                         " group_id INTEGER NOT NULL, slot INTEGER NOT NULL,"
                         " PRIMARY KEY(group_id, slot))")
         self.db.execute("CREATE INDEX IF NOT EXISTS group_members_slot ON group_members(slot)")
+        # Older versions left memberships behind when deleting accounts.
+        # Repair them before any vacant slot can be assigned to a new account.
+        self.db.execute("DELETE FROM group_members WHERE slot NOT IN (SELECT slot FROM accounts)")
         # One row per saved choice that is not tied to a proxy or an account.
         self.db.execute("CREATE TABLE IF NOT EXISTS settings("
                         " key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '')")
@@ -549,6 +552,7 @@ class Registry:
 
     def remove(self, slot):
         with self.db:
+            self.db.execute("DELETE FROM group_members WHERE slot=?", (slot,))
             self.db.execute("DELETE FROM accounts WHERE slot=?", (slot,))
 
     # --- proxy pool -------------------------------------------------------
@@ -2948,11 +2952,7 @@ class Backend:
             await asyncio.sleep(SPAMBOT_POLL)
 
     def select_slots(self, data):
-        """Every slot matching the current search and filter, across all pages.
-
-        "Chọn theo bộ lọc" used to tick only the hundred rows on screen, which made
-        a filter selection silently smaller than the list it described.
-        """
+        """Every slot matching the current search and filter, across all pages."""
         slots = self.registry.select(
             str(data.get("query", ""))[:60], str(data.get("state", "")),
             str(data.get("label", ""))[:MAX_LABEL], _group_arg(data))

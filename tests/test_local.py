@@ -654,6 +654,44 @@ class Local(unittest.IsolatedAsyncioTestCase):
         await self.post("/forget/1",{"confirm":True})
         self.assertEqual(self.b.snapshot()["total"],0)
         self.assertFalse(self.b.folder.joinpath("slot-1.session").exists())
+    async def test_forget_clears_memberships_and_keeps_empty_groups(self):
+        await self.config()
+        r=self.b.registry
+        slots=list(range(1,133))
+        with r.db:
+            r.db.executemany("INSERT INTO accounts(slot,name,state) VALUES(?, '', 'saved')",
+                             [(n,) for n in slots])
+        gid=r.group_create("aaa")
+        other=r.group_create("bbb")
+        r.group_assign(gid,slots)
+        r.group_assign(other,[1,132])
+        self.assertEqual([g["count"] for g in r.groups()],[132,2])
+        await self.post("/forget/1",{"confirm":True})
+        self.assertEqual([g["count"] for g in r.groups()],[131,1])
+        await self.post("/bulk",{"op":"forget","slots":slots[1:],"confirm":True})
+        self.assertEqual([(g["name"],g["count"]) for g in self.b.snapshot()["groups"]],
+                         [("aaa",0),("bbb",0)])
+        with r.db:
+            r.db.execute("INSERT INTO accounts(slot,name,state) VALUES(1, 'new', 'saved')")
+        self.assertEqual(r.select(group=gid),[])
+        self.assertEqual(r.group_slots(other),[])
+
+    async def test_reopen_cleans_only_missing_group_members(self):
+        r=self.b.registry
+        gid=r.group_create("aaa")
+        other=r.group_create("keep")
+        with r.db:
+            r.db.execute("INSERT INTO accounts(slot,name,state) VALUES(133, '', 'saved')")
+            r.db.executemany("INSERT INTO group_members(group_id,slot) VALUES(?,?)",
+                             [(gid,n) for n in range(1,133)]+[(other,133)])
+        r.db.close()
+        self.b.registry=backend_module.Registry(self.b.folder)
+        self.b.db=self.b.registry.db
+        self.assertEqual(self.b.registry.groups(),[{"id":gid,"name":"aaa","count":0},
+                                                   {"id":other,"name":"keep","count":1}])
+        self.assertEqual(self.b.registry.group_slots(gid),[])
+        self.assertEqual(self.b.registry.group_slots(other),[133])
+
     async def test_forget_bulk_and_running_guard(self):
         await self.config()
         with self.b.db:

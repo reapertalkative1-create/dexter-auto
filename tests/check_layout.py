@@ -303,7 +303,8 @@ try {
  await panel.locator("#accountSearch").fill("bulk");
  await waitText(panel.locator("#pageInfo"), "1–100 / 110");
  assert.equal(await panel.locator("#bulkOps").isHidden(), true);
- await panel.locator("#selectMatching").click();
+ const allMatches = panel.locator("#selectAll");
+ await allMatches.check();
  await waitText(panel.locator("#selectCount"), "110 đã chọn · 10 ngoài trang");
  assert.equal(await panel.locator("#selectAll").isChecked(), true);
  assert.equal(await panel.locator("#bulkForward").isEnabled(), true);
@@ -330,6 +331,11 @@ try {
  assert.equal(await pageRows.locator("input[type=checkbox]:checked").count(), 10, "whole page stays ticked");
  assert.equal(await panel.locator("#selectAll").isChecked(), true);
  assert.equal(await panel.locator("#bulkOps").isVisible(), true);
+ await allMatches.uncheck();
+ await waitText(panel.locator("#selectCount"), "0 đã chọn");
+ assert.equal(await pageRows.locator("input[type=checkbox]:checked").count(), 0);
+ await allMatches.check();
+ await waitText(panel.locator("#selectCount"), "110 đã chọn · 100 ngoài trang");
  await page.waitForTimeout(1700);
  assert.equal((await panel.locator("#selectCount").textContent()).trim(), "110 đã chọn · 100 ngoài trang",
   "a poll keeps the off-page selection");

@@ -581,8 +581,7 @@ html[data-standalone] .top{max-width:1090px;margin:auto;padding:2px 26px}
 </div>
 <div id="bulkBar" class="tools bulk" hidden>
 <div class="line">
-<label class="check"><input type="checkbox" id="selectAll"> Chọn trang này</label>
-<button id="selectMatching" type="button" class="ghost">Chọn theo bộ lọc</button>
+<label class="check" title="Chọn tất cả tài khoản khớp bộ lọc trên mọi trang"><input type="checkbox" id="selectAll"> Chọn tất cả</label>
 <span class="chip" id="selectCount" role="status">0 đã chọn</span>
 <button type="button" class="ghost" id="tileSelected" hidden>Bỏ chọn tất cả</button>
 <span class="sub progress" id="bulkProgress" role="status"></span>
@@ -1036,6 +1035,7 @@ function confirmAction(text){
  });
 }
 const selection=new Set();
+let filterSeq=0,selectingAll=false;
 let aliasOpen=false;
 function selectedRows(){return (data?.accounts||[]).filter(r=>selection.has(r.slot))}
 function updateSelectionUi(){
@@ -1051,17 +1051,17 @@ function updateSelectionUi(){
  $("bulkBar").hidden=!page.length&&!n;
  $("bulkOps").hidden=!n;
  for(const id of ["bulkCheck","bulkHealth","bulkConnect","bulkPause","bulkForget","bulkForward"])
-  $(id).disabled=!n||busy||!!data?.bulk?.running;
+  $(id).disabled=!n||busy||selectingAll||!!data?.bulk?.running;
  $("bulkGroup").disabled=$("bulkGroupAdd").disabled=$("bulkGroupRemove").disabled=
-  !n||busy||!(data?.groups||[]).length;
+  !n||busy||selectingAll||!(data?.groups||[]).length;
  $("aliasForm").hidden=!(aliasOpen&&first);
  if(aliasOpen&&n===1&&first){
   $("aliasInput").value=first.alias||"";
   $("labelInput").value=first.label||"";
  }
- $("selectAll").checked=page.length>0&&page.every(n=>selection.has(n));
- $("selectAll").indeterminate=!$("selectAll").checked&&page.some(n=>selection.has(n));
- $("selectAll").disabled=!page.length;
+ $("selectAll").checked=selectingAll||(n>0&&n===data?.total&&page.every(slot=>selection.has(slot)));
+ $("selectAll").indeterminate=!$("selectAll").checked&&n>0;
+ $("selectAll").disabled=!page.length||busy;
  drawBulkProgress();
  $("tileSelected").hidden=!n;
 }
@@ -1165,7 +1165,7 @@ function render(){
  for(const r of data.accounts){
   const name=r.alias||r.name||"Phiên "+r.slot,row=add("article","","row"),info=add("div","","info"),state=add("div","","state"),buttons=add("div","","actions");
   const pick=add("input");pick.type="checkbox";pick.checked=selection.has(r.slot);pick.setAttribute("aria-label","Chọn "+name);
-  pick.onchange=()=>{if(pick.checked)selection.add(r.slot);else selection.delete(r.slot);updateSelectionUi()};
+  pick.onchange=()=>{cancelSelectAll();if(pick.checked)selection.add(r.slot);else selection.delete(r.slot);updateSelectionUi()};
   info.append(add("strong",name),add("small",(r.username?"@"+r.username+" · ":"")+("#"+r.slot)));
   // Which path this account takes: its own proxy, or the home network. Only
   // shown once the account has API credentials; otherwise nothing will run.
@@ -1207,7 +1207,7 @@ function render(){
    menu.append(pause);
   }
   const rename=add("button","Đổi tên");rename.disabled=r.pending;
-  rename.onclick=()=>{selection.clear();selection.add(r.slot);aliasOpen=true;render()};
+  rename.onclick=()=>{cancelSelectAll();selection.clear();selection.add(r.slot);aliasOpen=true;render()};
   menu.append(rename);
   const remove=add("button","Xoá","danger");remove.disabled=r.pending;
   remove.onclick=async()=>{
@@ -1285,16 +1285,21 @@ $("switchMode").onclick=()=>{const r=document.documentElement;r.dataset.theme=r.
 // A new filter is a new list. The page only holds a hundred rows, so the whole
 // answer comes from the backend and anything it leaves out is dropped: a tick
 // can never survive into rows the user can no longer see.
-let filterSeq=0;
+function cancelSelectAll(){
+ if(selectingAll){selectingAll=false;filterSeq++}
+}
+function selectionFilter(){
+ return {query:$("accountSearch").value.trim(),state:$("accountFilter").value,label:$("labelFilter").value,group:groupFilter};
+}
 async function pruneSelectionForFilter(){
  // An empty selection still retires any answer still in flight: the next ticks
  // belong to this filter, not to the list the older request asked about.
  const stamp=++filterSeq;
+ if(selectingAll){selectingAll=false;updateSelectionUi()}
  if(!selection.size)return;
- const q=$("accountSearch").value.trim(),state=$("accountFilter").value,label=$("labelFilter").value;
  let slots;
  try{
-  const r=await api("/select",{query:q,state,label,group:groupFilter});
+  const r=await api("/select",selectionFilter());
   slots=new Set(r?.slots||[]);
  }catch{
   return;
@@ -1312,27 +1317,25 @@ function syncTiles(){
  for(const t of document.querySelectorAll(".dash .tile[data-filter]"))
   t.setAttribute("aria-pressed",String(t.dataset.filter===state));
 }
-$("tileSelected").onclick=()=>{selection.clear();render()};
+function clearSelection(){
+ filterSeq++;selectingAll=false;selection.clear();render();
+}
+$("tileSelected").onclick=clearSelection;
 $("prevPage").onclick=()=>{offset=Math.max(0,offset-pageSize);refresh()};
 $("nextPage").onclick=()=>{offset+=pageSize;refresh()};
-$("selectAll").onchange=()=>{
- const page=data?.accounts||[];
- for(const r of page){if($("selectAll").checked)selection.add(r.slot);else selection.delete(r.slot)}
- render();
-};
-$("selectMatching").onclick=async()=>{
- // Ask the backend for every matching slot: the page only holds one hundred rows,
- // so ticking what is on screen would quietly shrink a filtered selection.
- const q=$("accountSearch").value.trim();
- const state=$("accountFilter").value,label=$("labelFilter").value;
+$("selectAll").onchange=async()=>{
+ if(!$("selectAll").checked)return clearSelection();
+ const stamp=++filterSeq,filter=selectionFilter();
+ selectingAll=true;aliasOpen=false;updateSelectionUi();
  try{
-  const r=await api("/select",{query:q,state,label,group:groupFilter});
+  const r=await api("/select",filter);
+  if(stamp!==filterSeq||JSON.stringify(filter)!==JSON.stringify(selectionFilter()))return;
   const slots=r?.slots||[];
-  if(!slots.length){showError("Không có tài khoản nào khớp bộ lọc.");return}
   selection.clear();
   for(const n of slots)selection.add(n);
-  render();
- }catch(e){showError(e.message)}
+  if(!slots.length)showError("Không có tài khoản nào khớp bộ lọc.");
+ }catch(e){if(stamp===filterSeq)showError(e.message)}
+ finally{if(stamp===filterSeq){selectingAll=false;render()}}
 };
 async function bulk(op,confirmText){
  if(!selection.size||busy)return;
