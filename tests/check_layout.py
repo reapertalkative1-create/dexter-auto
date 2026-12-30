@@ -21,6 +21,17 @@ const {attachLocal} = await import(process.env.HOP_URL);
 const {strict: assert} = require("node:assert");
 const origin = "https://dexter-auto.finnhr.workers.dev";
 const browser = await chromium.launch({channel: "chrome", headless: true});
+// Poll a locator's text instead of racing the 1.5s panel poll.
+const waitText = async (locator, text, timeout = 15000) => {
+ const end = Date.now() + timeout;
+ let last = "";
+ for (;;) {
+  last = ((await locator.textContent().catch(() => "")) || "").trim();
+  if (last.includes(text)) return last;
+  if (Date.now() > end) throw new Error("Chờ '" + text + "' nhưng thấy: " + last);
+  await new Promise(r => setTimeout(r, 80));
+ }
+};
 const openPanel = async (viewport, key) => {
  const context = await browser.newContext({viewport});
  const page = await context.newPage();
@@ -231,6 +242,118 @@ try {
  assert.equal(await view.locator("#forwardViewList .fw-row").count(),30,
   "empty filter shows every row again");
  await view.locator("#forwardViewCloseFoot").click();
+ // --- Task 2: create a forward cluster from Quản lý Session ----------------
+ const forwardPosts = [];
+ page.on("request", r => {
+  try {
+   if (r.method() === "POST" && new URL(r.url()).pathname === "/forward") forwardPosts.push(r.postData() || "");
+  } catch (e) {}
+ });
+ await page.evaluate(() => { location.hash = "#manager"; });
+ const accountsPage = panel.locator("#accountsPage");
+ await accountsPage.waitFor({state: "visible", timeout: 10000});
+ assert.equal(await panel.locator("#bulkForward").count(), 1, "missing #bulkForward");
+ assert.equal((await panel.locator("#bulkForward").textContent()).trim(), "Tạo cụm chuyển tiếp");
+ await panel.locator("#accounts .row").nth(6).waitFor({timeout: 10000});
+ // Two pages, so "chọn theo bộ lọc" can prove it keeps rows it cannot see.
+ await waitText(panel.locator("#pageInfo"), "1–100 / 117");
+ const rowOfSlot = slot => panel.locator("#accounts .row").nth(slot - 1);
+ for (const slot of [3, 5, 7]) {
+  const text = await rowOfSlot(slot).innerText();
+  assert.ok(text.includes("#" + slot), "row " + slot + ": " + text);
+ }
+ await rowOfSlot(3).locator("input[type=checkbox]").check();
+ await rowOfSlot(5).locator("input[type=checkbox]").check();
+ await rowOfSlot(7).locator("input[type=checkbox]").check();
+ assert.equal((await panel.locator("#selectCount").textContent()).trim(), "3 đã chọn");
+ assert.equal(await panel.locator("#bulkOps").isVisible(), true);
+ assert.equal(await panel.locator("#bulkForward").isEnabled(), true);
+ await panel.locator("#nextPage").click();
+ await waitText(panel.locator("#pageInfo"), "101–117 / 117");
+ assert.equal((await panel.locator("#selectCount").textContent()).trim(), "3 đã chọn · 3 ngoài trang");
+ assert.equal(await panel.locator("#bulkForward").isEnabled(), true, "off-page selection can create a cluster");
+ const hireForm = panel.locator("#forwardDialog");
+ const clustersBefore = await panel.locator("#forwardClusterList .fw-card").count();
+ await panel.locator("#bulkForward").click();
+ await hireForm.waitFor({state: "visible", timeout: 10000});
+ assert.equal(await page.evaluate(() => location.hash), "#manager", "parent page stays put");
+ assert.equal((await hireForm.locator("#forwardDialogTitle").textContent()).trim(), "Thêm cụm");
+ const source = await waitText(hireForm.locator("#forwardSource"), "thiếu điều kiện");
+ assert.ok(source.includes("1 tài khoản hợp lệ"), source);
+ assert.ok(source.includes("bỏ qua 1 tài khoản đã có cụm"), source);
+ assert.ok(source.includes("bỏ qua 1 tài khoản thiếu điều kiện"), source);
+ assert.ok((await hireForm.locator("#forwardSlotNote").textContent()).includes("#5"), "free account copied");
+ assert.equal(await hireForm.locator("#forwardStart").isDisabled(), true, "missing post keeps create disabled");
+ assert.equal(await hireForm.locator("#forwardCheck").isDisabled(), true);
+ assert.equal(forwardPosts.length, 0, "opening the form must not save or start");
+ await hireForm.locator("#forwardDialogClose").click();
+ assert.equal(await hireForm.isVisible(), false);
+ assert.equal((await panel.locator("#selectCount").textContent()).trim(), "3 đã chọn · 3 ngoài trang",
+  "close keeps the selection");
+ assert.ok((await panel.locator("#pageInfo").textContent()).trim().startsWith("101–117 / 117"), "close keeps the page");
+ assert.equal(await panel.locator("#accountFilter").inputValue(), "");
+ assert.equal(await panel.locator("#accountSearch").inputValue(), "");
+ assert.equal(await panel.locator("#forwardClusterList .fw-card").count(), clustersBefore, "no cluster created");
+ assert.equal(forwardPosts.length, 0);
+ await panel.locator("#tileSelected").click();
+ assert.equal((await panel.locator("#selectCount").textContent()).trim(), "0 đã chọn");
+ // A filter selection keeps every matching slot across pages: 110 accounts,
+ // ten of them on the second page. A bulk group assignment proves the same
+ // selection reaches the backend, and creating a cluster copies all of it.
+ await panel.locator("#accountSearch").fill("bulk");
+ await waitText(panel.locator("#pageInfo"), "1–100 / 110");
+ assert.equal(await panel.locator("#bulkOps").isHidden(), true);
+ await panel.locator("#selectMatching").click();
+ await waitText(panel.locator("#selectCount"), "110 đã chọn · 10 ngoài trang");
+ assert.equal(await panel.locator("#selectAll").isChecked(), true);
+ assert.equal(await panel.locator("#bulkForward").isEnabled(), true);
+ await panel.locator("#groupManage").click();
+ const groupDialog = panel.locator("#groupDialog");
+ await groupDialog.waitFor({state: "visible", timeout: 8000});
+ await groupDialog.locator("#groupName").fill("nhom-lon");
+ await groupDialog.locator("#groupSave").click();
+ await waitText(panel.locator("#groupChips"), "nhom-lon");
+ await groupDialog.locator("#groupDialogClose").click();
+ const gid = await panel.locator("#bulkGroup").evaluate(sel => {
+  const option = [...sel.options].find(o => o.textContent.includes("nhom-lon"));
+  return option ? option.value : "";
+ });
+ assert.ok(gid, "group option after creating it");
+ await panel.locator("#bulkGroup").selectOption(gid);
+ await panel.locator("#bulkGroupAdd").click();
+ await waitText(panel.locator("#groupChips"), "nhom-lon · 110");
+ await panel.locator("#nextPage").click();
+ await waitText(panel.locator("#pageInfo"), "101–110 / 110");
+ assert.equal((await panel.locator("#selectCount").textContent()).trim(), "110 đã chọn · 100 ngoài trang");
+ const pageRows = panel.locator("#accounts .row");
+ assert.equal(await pageRows.count(), 10);
+ assert.equal(await pageRows.locator("input[type=checkbox]:checked").count(), 10, "whole page stays ticked");
+ assert.equal(await panel.locator("#selectAll").isChecked(), true);
+ assert.equal(await panel.locator("#bulkOps").isVisible(), true);
+ await page.waitForTimeout(1700);
+ assert.equal((await panel.locator("#selectCount").textContent()).trim(), "110 đã chọn · 100 ngoài trang",
+  "a poll keeps the off-page selection");
+ await panel.locator("#bulkForward").click();
+ await hireForm.waitFor({state: "visible", timeout: 10000});
+ const fullSource = await waitText(hireForm.locator("#forwardSource"), "110 tài khoản hợp lệ");
+ assert.ok(fullSource.includes("bỏ qua 0 tài khoản đã có cụm"), fullSource);
+ assert.ok(fullSource.includes("bỏ qua 0 tài khoản thiếu điều kiện"), fullSource);
+ const summary = await hireForm.locator("#forwardSlotNote").textContent();
+ assert.ok(summary.includes("+107"), "summary names three and the rest: " + summary);
+ assert.equal((await hireForm.locator("#forwardFootNote").textContent()).trim(), "110 tài khoản · 0 dòng nhóm");
+ assert.equal(await hireForm.locator("#forwardStart").isDisabled(), true);
+ assert.equal(forwardPosts.length, 0);
+ await hireForm.locator("#forwardDialogClose").click();
+ assert.equal((await panel.locator("#selectCount").textContent()).trim(), "110 đã chọn · 100 ngoài trang");
+ assert.ok((await panel.locator("#pageInfo").textContent()).trim().startsWith("101–110 / 110"));
+ // Changing the filter keeps only the accounts inside the new list.
+ await panel.locator("#accountSearch").fill("bulk 110");
+ await waitText(panel.locator("#pageInfo"), "1–1 / 1");
+ await waitText(panel.locator("#selectCount"), "1 đã chọn");
+ const afterFilter = (await panel.locator("#selectCount").textContent()).trim();
+ assert.equal(afterFilter, "1 đã chọn", "out-of-list accounts are dropped: " + afterFilter);
+ assert.equal(await panel.locator("#nextPage").isDisabled(), true);
+ assert.equal(await panel.locator("#bulkForward").isEnabled(), true);
  // A fresh phone-width context: both dialogs have to fit the narrow window
  // and Xong has to apply the draft, without relying on a mid-session resize
  // (Chromium keeps stale iframe hit-test geometry after an emulated resize).
@@ -275,19 +398,34 @@ try {
 """
 
 
+BULK = 110
+
+
 def seed(c):
-    """Give the panel a few accounts with the states it has to draw."""
+    """Give the panel a few accounts with the states it has to draw.
+
+    Slots 8..117 are dull "bulk" accounts: they exist so a selection can span
+    several pages, which a handful of rows could never show.
+    """
     import base64
     b = c.backend
-    for i in range(1, 7):
+    last = 7 + BULK
+    for i in range(1, last + 1):
         (b.folder / f"slot-{i}.session").write_bytes(base64.b64decode(session_b64(i)))
     with b.db:
-        for i in range(1, 7):
+        for i in range(1, 8):
             b.db.execute(
                 "INSERT INTO accounts(slot,name,username,state,checked) VALUES(?,?,?,?,?)",
                  (i, f"Tai khoan {i}", f"user{i}", "saved", 1797843132))
+        b.db.executemany(
+            "INSERT INTO accounts(slot,name,username,state,checked) VALUES(?,?,?,?,?)",
+            [(i, f"Tai khoan bulk {i - 7}", f"bulk{i - 7}", "saved", 1797843132)
+             for i in range(8, last + 1)])
         b.db.execute("UPDATE accounts SET alias=? WHERE slot=5", ("Tên" + "x"*75,))
         b.db.execute("UPDATE accounts SET state='reauth' WHERE slot=2")
+        # Slot 7 is the "missing a condition" account for the handover: no
+        # usable session, so no cluster may offer it.
+        b.db.execute("UPDATE accounts SET state='reauth' WHERE slot=7")
     for i, verdict, note in ((1, "ok", ""), (2, "ok", ""),
                              (3, "blocked", "Tạm khoá do vi phạm điều khoản Telegram."),
                              (4, "blocked", "Tạm khoá do vi phạm điều khoản Telegram."),

@@ -45,6 +45,8 @@ let tick=async()=>{},writes=0,listener;
 // is answered here and the write is never forwarded to the real controller.
 const auto={calls:[],reply:{ok:true,autostart:true},fail:"",state:null};
 const events=[];
+const calls=[];
+const hook={fn:null};
 const parent={postMessage(event,to){assert.equal(to,"https://dexter-auto.finnhr.workers.dev");events.push(event)}};
 const window={addEventListener(name,fn){if(name==="message")listener=fn}};
 // All tiles are shortcuts into the filter box.
@@ -52,6 +54,8 @@ const tiles={get length(){return tileEls().length},map(fn){return tileEls().map(
 // The page builds <option> nodes for the region filter, so the shim needs one.
 class Option {constructor(text,value){this.text=text;this.value=value;this.textContent=text}}
 const ctx={window,parent,setTimeout,clearTimeout,Option,document:{getElementById:$,createElement:()=>new Element(),documentElement:new Element(),querySelectorAll:(sel)=>sel.startsWith(".dash .tile")?tileEls().filter(el=>sel.includes("[data-filter]")?"filter" in el.dataset:true):[]},location:{hash:"#"+process.env.TEST_KEY,pathname:"/"},history:{replaceState(){}},localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},AbortSignal,setInterval(fn){tick=fn},fetch:async(path,opts)=>{
+ calls.push({path,method:(opts&&opts.method)||"GET",body:opts&&opts.body});
+ if(hook.fn){const hit=await hook.fn(path,opts);if(hit)return hit}
  if(path==="/configure")writes++;
  if(path==="/autostart"){
   auto.calls.push(JSON.parse(opts.body));
@@ -302,9 +306,12 @@ $("selectAll").checked=true;$("selectAll").onchange();
 assert.equal($("tileSelected").hidden,false);
 $("tile-reauth").onclick();
 await until(()=>$("pageInfo").textContent==="");
-assert.equal($("selectCount").textContent,"1 đã chọn");
-assert.equal($("bulkBar").hidden,false,"can clear selection even with no matches");
-assert.equal($("bulkOps").hidden,true,"do not expose operations on invisible accounts");
+// A new filter means a new list: a tick that is not in it is dropped instead
+// of being acted on invisibly.
+await until(()=>$("selectCount").textContent==="0 đã chọn");
+assert.equal($("bulkBar").hidden,true,"an empty list with nothing kept hides the bar");
+assert.equal($("bulkOps").hidden,true,"no operations without a selection");
+assert.equal($("tileSelected").hidden,true);
 $("tileSelected").onclick();
 assert.equal($("selectCount").textContent,"0 đã chọn");
 assert.equal($("tileSelected").hidden,true);
@@ -680,6 +687,134 @@ runInContext("data.forward.saved=[];drawForward()",ctx);
 assert.deepEqual([...ctx.forwardPicked()],[]);
 assert($("forwardSlotNote").textContent.includes("phiên"),"explain missing sessions");
 $("forwardDialogClose").onclick();
+// --- Task 2: create a forward cluster from Quản lý Session -----------------
+assert("bulkForward" in ids,"missing #bulkForward");
+assert(/id="bulkForward"[^>]*>Tạo cụm chuyển tiếp</.test(markup),"bulk forward label");
+const managerAccounts=[
+ {slot:3,alias:"",name:"Đã có cụm",username:"owned",state:"saved",configured:true,paused:false,pending:false,health:"ok",checked:1,groups:[]},
+ {slot:5,alias:"",name:"Rảnh",username:"free",state:"saved",configured:true,paused:false,pending:false,health:"ok",checked:1,groups:[]},
+ {slot:7,alias:"",name:"Thiếu điều kiện",username:"bad",state:"reauth",configured:true,paused:false,pending:false,health:"",checked:0,groups:[]}];
+const managerSaved=[
+ {slot:3,name:"Đã có cụm",alias:"",username:"owned",proxy:"",cluster:2,groups:[]},
+ {slot:5,name:"Rảnh",alias:"",username:"free",proxy:"",cluster:0,groups:[]}];
+const managerSnapshot={
+ accounts:managerAccounts,total:3,stored:3,offset:0,limit:100,
+ counts:{live:0,saved:2,reauth:1,unknown:0},health_counts:{},labels:[],groups:[],bulk:null,
+ forward:{saved:managerSaved,slots:[3,5],count:1,running:false,phase:"paused",clusters:[
+  {id:2,link:"https://t.me/kenh/9",created:0,phase:"paused",running:false,sending:0,holding:0,
+   paused:1,done:0,pending:1,skipped:0,total:1,percent:0,count:1,sessions:[
+    {id:21,cluster:2,slot:3,round:2,phase:"paused",running:false,hold:"",reason:"",
+     next_in:0,done:0,pending:1,skipped:0,total:1,items:[]}]}]},
+ forwardLoaded:true,configured:true,autostart:false,proxy:{counts:{},total:0,alive:0,dead:0},login:null};
+listener({source:parent,origin:"https://dexter-auto.finnhr.workers.dev",data:{kind:"dexter-view",view:"manager"}});
+$("accountSearch").value="";$("accountFilter").value="";$("labelFilter").value="";
+runInContext("selection.clear();aliasOpen=false;groupFilter=0;offset=0;data="+JSON.stringify(managerSnapshot)+";render();",ctx);
+const tickSlot=n=>{
+ const row=[...$("accounts").children].find(r=>r.children[2].children[1].textContent.endsWith("#"+n));
+ assert.ok(row,"row for #"+n);
+ const box=row.children[0];box.checked=true;box.onchange();
+};
+tickSlot(3);tickSlot(5);tickSlot(7);
+assert.equal($("selectCount").textContent,"3 đã chọn");
+assert.equal($("bulkOps").hidden,false);
+assert.equal($("bulkForward").disabled,false);
+$("accountSearch").value="Tài";runInContext("offset=100",ctx);
+const beforeOpen=calls.length,forwardsBefore=calls.filter(c=>c.path==="/forward").length;
+$("bulkForward").onclick();
+assert.equal($("forwardDialog").open,true,"bulk button opens the same form");
+assert.equal($("forwardDialogTitle").textContent,"Thêm cụm");
+assert.deepEqual([...ctx.forwardPicked()],[5],"only the free account is copied");
+assert.equal($("forwardFootNote").textContent,"1 tài khoản · 0 dòng nhóm");
+assert($("forwardSource").textContent.includes("1 tài khoản hợp lệ"),$("forwardSource").textContent);
+assert($("forwardSource").textContent.includes("bỏ qua 1 tài khoản đã có cụm"),$("forwardSource").textContent);
+assert($("forwardSource").textContent.includes("bỏ qua 1 tài khoản thiếu điều kiện"),$("forwardSource").textContent);
+assert.equal($("forwardStart").disabled,true,"missing post keeps create disabled");
+assert.equal($("forwardCheck").disabled,true);
+assert.equal(runInContext("document.documentElement.dataset.view",ctx),"manager","parent view is unchanged");
+assert.equal(calls.length,beforeOpen,"opening the form only reads the current snapshot");
+// A free member becoming owned while the form is open leaves the draft safely.
+runInContext("data.forward.saved=data.forward.saved.map(a=>a.slot===5?{...a,cluster:9}:a);drawForward()",ctx);
+assert.deepEqual([...ctx.forwardPicked()],[]);
+assert($("forwardSource").textContent.includes("bỏ qua 2 tài khoản đã có cụm"),$("forwardSource").textContent);
+assert($("forwardSource").textContent.includes("bỏ qua 1 tài khoản thiếu điều kiện"),$("forwardSource").textContent);
+assert($("forwardSlotNote").textContent.includes("Không có tài khoản nào trong lựa chọn"),$("forwardSlotNote").textContent);
+$("forwardDialogClose").onclick();
+assert.equal($("forwardDialog").open,false);
+assert.deepEqual(JSON.parse(runInContext("JSON.stringify([...selection].sort((a,b)=>a-b))",ctx)),[3,5,7],"close keeps the manager selection");
+assert.equal($("accountSearch").value,"Tài","close keeps the search");
+assert.equal(runInContext("offset",ctx),100,"close keeps the page");
+assert.equal(calls.filter(c=>c.path==="/forward").length,forwardsBefore,"open/close saves or starts nothing");
+// The list is fetched only when the form needs it on the account tab.
+$("forwardDialog").open=false;
+runInContext("selection.clear();updateSelectionUi();",ctx);
+await ctx.refresh();
+assert.equal(runInContext("data.forwardLoaded",ctx),false);
+assert(!runInContext("listQuery()",ctx).includes("view=forward"));
+$("forwardDialog").open=true;
+assert(runInContext("listQuery()",ctx).includes("view=forward"),"open form asks for the forward list");
+$("forwardDialog").open=false;
+const beforeNeed=calls.length;
+// Slot 999 is in no cluster and has no usable session: it can only be
+// reported as ineligible, never silently dropped.
+ctx.openForwardForm(null,[999]);
+await until(()=>runInContext("!!data?.forwardLoaded",ctx));
+assert(calls.slice(beforeNeed).some(c=>c.path.startsWith("/accounts?")&&c.path.includes("view=forward")),
+ "form loads the list on demand");
+await until(()=>$("forwardSource").textContent.includes("thiếu điều kiện"));
+assert($("forwardSource").textContent.includes("0 tài khoản hợp lệ"),$("forwardSource").textContent);
+assert($("forwardSource").textContent.includes("bỏ qua 0 tài khoản đã có cụm"),$("forwardSource").textContent);
+assert($("forwardSource").textContent.includes("bỏ qua 1 tài khoản thiếu điều kiện"),$("forwardSource").textContent);
+assert($("forwardSlotNote").textContent.includes("Không có tài khoản nào trong lựa chọn"),$("forwardSlotNote").textContent);
+assert.equal($("forwardStart").disabled,true);
+assert.equal(calls.slice(beforeNeed).filter(c=>c.path==="/forward").length,0);
+$("forwardDialogClose").onclick();
+// A filter selection keeps every slot across pages and reports off-page rows.
+const acc=slot=>({slot,name:"Tài khoản "+slot,alias:"",username:"u"+slot,state:"saved",
+ configured:true,paused:false,pending:false,health:"ok",checked:1,groups:[]});
+const base={total:230,stored:230,limit:100,counts:{live:0,saved:230,reauth:0,unknown:0},
+ health_counts:{},labels:[],groups:[],bulk:null,configured:true,autostart:false,
+ forward:{saved:[],slots:[],clusters:[],count:0,running:false,phase:"idle"},
+ forwardLoaded:true,proxy:{counts:{},total:0,alive:0,dead:0},login:null};
+runInContext("selection.clear();for(const n of [1,50,101])selection.add(n);data="+
+ JSON.stringify({...base,accounts:[acc(1),acc(50)],offset:0})+";render();",ctx);
+assert.equal($("selectCount").textContent,"3 đã chọn · 1 ngoài trang");
+assert.equal($("bulkOps").hidden,false);
+assert.equal($("bulkForward").disabled,false);
+runInContext("data="+JSON.stringify({...base,accounts:[acc(101),acc(150)],offset:100})+";render();",ctx);
+assert.equal($("selectCount").textContent,"3 đã chọn · 2 ngoài trang","off-page rows are counted");
+assert.deepEqual(JSON.parse(runInContext("JSON.stringify([...selection].sort((a,b)=>a-b))",ctx)),[1,50,101],"polling a new page keeps the selection");
+assert.equal($("accounts").children[0].children[0].checked,true);
+assert.equal($("accounts").children[1].children[0].checked,false);
+assert.equal($("bulkOps").hidden,false,"bulk actions stay usable off-page");
+// Changing the filter keeps only accounts inside the new list.
+const filterBodies=[];
+hook.fn=async(path,opts)=>{
+ if(path==="/select"){
+  filterBodies.push(JSON.parse(opts.body));
+  return new Response(JSON.stringify({slots:[50,101]}),{status:200,headers:{"Content-Type":"application/json"}});
+ }
+ return null;
+};
+await ctx.pruneSelectionForFilter();
+hook.fn=null;
+assert.deepEqual(JSON.parse(runInContext("JSON.stringify([...selection].sort((a,b)=>a-b))",ctx)),[50,101],"filter change drops out-of-list accounts");
+assert.equal($("selectCount").textContent,"2 đã chọn · 1 ngoài trang");
+assert.deepEqual(filterBodies,[{query:"Tài",state:"",label:"",group:0}],"the live filter is what narrows the selection");
+// The bulk actions send the whole selection, not just the visible page.
+runInContext("selection.clear();for(const n of [1,50,101])selection.add(n);render();",ctx);
+const bulkBodies=[];
+hook.fn=async(path,opts)=>{
+ if(path==="/bulk"){
+  bulkBodies.push(JSON.parse(opts.body));
+  return new Response(JSON.stringify({ok:true}),{status:200,headers:{"Content-Type":"application/json"}});
+ }
+ return null;
+};
+await $("bulkPause").onclick();
+hook.fn=null;
+assert.equal(bulkBodies.length,1);
+assert.equal(bulkBodies[0].op,"stop");
+assert.deepEqual([...bulkBodies[0].slots].sort((a,b)=>a-b),[1,50,101],"bulk action uses the full selection");
 const fresh=Object.fromEntries(Object.keys(ids).map(id=>[id,new Element()]));
 const next={...ctx,location:{hash:"",pathname:"/desktop/panel"},document:{...ctx.document,getElementById:id=>fresh[id]},setInterval(){}};
 runInNewContext(source,next);
