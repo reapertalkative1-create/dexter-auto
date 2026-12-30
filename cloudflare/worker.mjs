@@ -1,6 +1,7 @@
 import {routeInvite,InviteDevice} from "./invite.mjs";
 export {InviteDevice};
 import {PAGE,CSS,INIT,UI} from "./dashboard.mjs";
+import {SYSTEM_LOG} from "./systemlog.mjs";
 const SECURITY={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","X-Frame-Options":"DENY","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' http://127.0.0.1:18769/desktop/; frame-src http://127.0.0.1:18769/desktop/panel; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"};
 function reply(body,status,type,extra={}){
  return new Response(body,{status,headers:{...SECURITY,"Content-Type":type,...extra}});
@@ -15,6 +16,7 @@ export async function handle(request,env){
  if(path==="/style.css")return reply(CSS,200,"text/css; charset=utf-8");
  if(path==="/theme-init.js")return reply(INIT,200,"application/javascript; charset=utf-8");
  if(path==="/app.js")return reply(UI,200,"application/javascript; charset=utf-8");
+ if(path==="/system-log.js")return reply(SYSTEM_LOG,200,"application/javascript; charset=utf-8");
  return json({code:"not_found"},404);
 }
 export default {fetch(request,env){return handle(request,env);}};

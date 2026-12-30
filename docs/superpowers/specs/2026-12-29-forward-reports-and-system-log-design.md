@@ -40,11 +40,11 @@ backend into SQLite, read by the web page.
   halt with reason, round completion with sent/skipped counts, network retry,
   health checks, proxy check finish, login/import/configure/forget actions.
   Messages carry no tokens, secrets or group links; no per-group skip lines.
-- Web "Nhật ký hệ thống" reads `GET http://127.0.0.1:18769/desktop/logs`,
-  refreshes while the page is visible, filters by area, exports TXT and clears
-  via `POST /desktop/logs/clear` with the existing confirm dialog. When the
-  desktop app is not running on this machine it says so in Vietnamese instead
-  of showing stale browser events.
+- Web "Nhật ký hệ thống" reads `GET http://127.0.0.1:18769/desktop/logs`
+  when opened and on explicit refresh (no automatic polling), filters by area,
+  exports TXT and clears via `POST /desktop/logs/clear` with the existing
+  confirm dialog. When the desktop app is not running on this machine it says
+  so in Vietnamese instead of showing stale browser events.
 
 ## Non-goals
 
@@ -217,18 +217,21 @@ New tokenless CORS routes, only for `Origin == WEB_ORIGIN` (same gate as
   CSP stays `script-src 'self'`.
 - `PAGE` terminal section: keep `#eventLog`, `#exportLogs`, `#clearLogs`; add
   `<select id="logArea">` (Tất cả khu vực / Chuyển tiếp / Tài khoản / Proxy /
-  Hệ thống) and `<span id="logNote">`. Add `<script defer
-  src="/system-log.js"></script>` after `/app.js`. New CSS in `CSS` for row
-  grid (time, level, area, message), level colors, offline note.
+  Hệ thống), `<button id="refreshLogs">Làm mới</button>` and
+  `<span id="logNote">`. Add `<script defer src="/system-log.js"></script>`
+  after `/app.js`. New CSS in `CSS` for row grid (time, level, area, message),
+  level colors, offline note.
 - Script: neuters `appendEvent`/`renderLogs` from `UI` (replace with server
-  render, keep `logs` untouched), clones `#exportLogs` and `#clearLogs` to drop
-  old listeners, polls `http://127.0.0.1:18769/desktop/logs` every 5 s only
-  while the terminal page is visible (`[data-page="terminal"]` not hidden) and
-  `document.visibilityState === "visible"`; renders newest-first time
-  `HH:MM:SS DD/MM`, level tag, area label, message; filter sends `?area=`;
+  render, keep `logs` untouched), clones `#exportLogs`, `#clearLogs` and
+  `#refreshLogs` to drop old listeners. The user chose no automatic refresh:
+  there is no polling timer; it reads `http://127.0.0.1:18769/desktop/logs`
+  when the terminal page opens (initial load or `hashchange` into
+  `[data-page="terminal"]`), when `#logArea` changes, when "Làm mới" is
+  clicked, and after a clear. It renders newest-first time `HH:MM:SS DD/MM`,
+  level tag (Tin / Cảnh báo / Lỗi), area label, message; filter sends `?area=`;
   offline (fetch rejects / non-200) shows "Mở trên máy đang chạy DEXTER.exe để
-  xem nhật ký." and keeps the last good list dimmed; clear uses
-  `openDexDialog` confirm then `POST /desktop/logs/clear`; export builds
+  xem nhật ký." and keeps the last good list dimmed; clear uses `openDexDialog`
+  confirm then `POST /desktop/logs/clear`; export builds
   `DEXTER-system-log.txt` from the events currently loaded. No
   `alert`/`confirm`/`prompt`.
 - Device connection events from `UI` are no longer shown (the log is DEXTER's
@@ -255,9 +258,10 @@ New tokenless CORS routes, only for `Origin == WEB_ORIGIN` (same gate as
   session reason/countdown/fraction; chip priority when a sibling sends; detail
   account table and selected-session rows with filter; one-line reason title;
   live countdown from `next_in`; no stray top notice on skip.
-- Real Chrome (`tests/check_layout.py`): card layout with seeded 5-session
-  cluster, detail dialog scroll/footer, terminal page rows/offline note with the
-  test controller.
+- Real Chrome: `tests/check_layout.py` checks the card layout with a seeded
+  5-session cluster and the detail dialog scroll/footer; `tests/browser.mjs`
+  checks the terminal page rows, area filter, TXT export, clear dialog/audit
+  line and offline note against the test controller.
 - Gates before commit: `python -m unittest discover -s tests`,
   `python tests/check_web.py`, `python tests/check_layout.py`,
   `python tests/check_browser.py`, `python tests/check_desktop.py`,

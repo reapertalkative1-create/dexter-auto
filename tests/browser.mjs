@@ -3,7 +3,8 @@ import {handle} from "../cloudflare/worker.mjs";
 import {createRequire} from "node:module";
 import {strict as assert} from "node:assert";
 import {join} from "node:path";
-import {attachLocal} from "./localhop.mjs";
+import {readFileSync} from "node:fs";
+import {attachLocal,APP} from "./localhop.mjs";
 const {chromium}=createRequire(import.meta.url)(join(process.env.PW_PATH,"node_modules","playwright-core"));
 const browser=await chromium.launch({channel:"chrome",headless:true});
 try{
@@ -23,6 +24,22 @@ try{
  }
  if(!granted)throw Error("No loopback permission in this browser");
  const failures=[];
+ // waitForFunction() evaluates inside the page, which the strict CSP forbids;
+ // evaluate() goes through CDP instead, so poll with it.
+ const until=async(fn,timeout=8000)=>{
+  const end=Date.now()+timeout;
+  for(;;){
+   if(await page.evaluate(fn))return;
+   if(Date.now()>end){
+    console.log("Wait state:",await page.evaluate(()=>[
+     document.getElementById("logNote")?.textContent,
+     document.getElementById("logArea")?.value,
+     [...document.querySelectorAll("#eventLog .event-row")].map(r=>r.textContent)]));
+    throw Error("timeout waiting for "+fn.toString().slice(0,90));
+   }
+   await page.waitForTimeout(80);
+  }
+ };
  page.on("pageerror",e=>{failures.push(e.name);console.log("Page error:",e.message.slice(0,140))});
  page.on("requestfailed",r=>console.log("Request failed",new URL(r.url()).pathname,r.failure().errorText));
  page.on("console",m=>{if(m.type()==="error")console.log("Renderer:",m.text().replace(/#.+/g,"").slice(0,230))});
@@ -34,6 +51,12 @@ try{
    await route.fulfill({status:r.status,headers:Object.fromEntries(r.headers),body:await r.text()});
  });
  await attachLocal(context,{origin,port:Number(process.env.TEST_PORT)});
+ // Lets the terminal page test a closed desktop app: abort its log reads on
+ // demand, then fall back to the real loopback hop again.
+ let logBlocked=false;
+ await context.route(APP+"/desktop/logs**",async route=>{
+  if(logBlocked)await route.abort();else await route.fallback();
+ });
  await page.goto(origin+"/#attach/"+process.env.TEST_KEY);
  const panel=page.frameLocator("#desktopFrame");
  try{
@@ -197,6 +220,77 @@ try{
  const healed=await panelFrame.evaluate(()=>localStorage.getItem("dexter-control"));
  assert.match(healed,/^[a-f0-9]{64}$/);
  assert.notEqual(healed,"0".repeat(64));
+ // The system log page reads the real backend events of this machine.
+ await page.locator('nav a[href="#terminal"]').click();
+ const logRows=page.locator("#eventLog .event-row");
+ await logRows.first().waitFor({timeout:8000});
+ const rowTexts=await logRows.allInnerTexts();
+ const at=msg=>rowTexts.findIndex(t=>t.includes(msg));
+ for(const msg of ["Tài khoản #2 (cụm #1) dừng","Đã kiểm tra 2 proxy","Đăng nhập slot #7 thất bại",
+  "Bắt đầu cụm #1","DEXTER khởi động"])
+  assert.ok(at(msg)>=0,"log row present: "+msg+" in "+rowTexts.join(" || "));
+ assert.ok(at("Tài khoản #2 (cụm #1) dừng")<at("Đã kiểm tra 2 proxy")&&
+  at("Đã kiểm tra 2 proxy")<at("Đăng nhập slot #7 thất bại")&&
+  at("Đăng nhập slot #7 thất bại")<at("Bắt đầu cụm #1")&&
+  at("Bắt đầu cụm #1")<at("DEXTER khởi động"),"rows are newest first");
+ const errorRow=logRows.nth(at("Tài khoản #2 (cụm #1) dừng"));
+ assert.match(await errorRow.locator("time").textContent(),/^\d{2}:\d{2}:\d{2} \d{2}\/\d{2}$/);
+ assert.equal(await errorRow.locator(".event-level").textContent(),"Lỗi");
+ assert.equal(await errorRow.locator(".event-area").textContent(),"Chuyển tiếp");
+ assert.match(await errorRow.locator(".event-level").getAttribute("class"),/level-error/);
+ assert.match(await page.locator("#logNote").textContent(),/Cập nhật lúc \d{2}:\d{2}:\d{2} · \d+ sự kiện/);
+ // The area filter asks the backend for that area only.
+ // The panel's proxy import also checked its one proxy, so two real proxy
+ // rows exist: the check from this test run (newest) and the seeded warning.
+ await page.locator("#logArea").selectOption("proxy");
+ await until(()=>{
+  const rows=[...document.querySelectorAll("#eventLog .event-row")];
+  return rows.length===2&&
+   rows[0].textContent.includes("Đã kiểm tra 1 proxy: 0 sống, 1 chết.")&&
+   rows[1].textContent.includes("Đã kiểm tra 2 proxy: 1 sống, 1 chết.");
+ });
+ assert.equal(await logRows.locator(".event-area").allTextContents().then(a=>a.join(",")),"Proxy,Proxy");
+ assert.match(await page.locator("#logNote").textContent(),/· 2 sự kiện/);
+ // Export writes the loaded events as TXT.
+ const [download]=await Promise.all([page.waitForEvent("download"),page.locator("#exportLogs").click()]);
+ assert.equal(download.suggestedFilename(),"DEXTER-system-log.txt");
+ const exported=readFileSync(await download.path(),"utf8").trim().split(/\r?\n/);
+ assert.equal(exported.length,2);
+ assert.match(exported[0],/^\d{2}:\d{2}:\d{2} \d{2}\/\d{2} \| INFO \| Proxy \| Đã kiểm tra 1 proxy: 0 sống, 1 chết\.$/);
+ assert.match(exported[1],/^\d{2}:\d{2}:\d{2} \d{2}\/\d{2} \| WARN \| Proxy \| Đã kiểm tra 2 proxy: 1 sống, 1 chết\.$/);
+ // Clearing asks first (the new dialog, not the old browser-log one), then
+ // shows only the audit line.
+ await page.locator("#logArea").selectOption("");
+ await until(()=>document.querySelectorAll("#eventLog .event-row").length>=5);
+ await page.locator("#clearLogs").click();
+ await page.locator("#dexDialog[open]").waitFor({timeout:4000});
+ assert.equal(await page.locator("#dexDialogTitle").textContent(),"Xóa nhật ký");
+ assert.equal(await page.locator("#dexDialogMessage").textContent(),
+  "Xóa toàn bộ nhật ký hệ thống đã lưu trên máy này?");
+ await page.locator("#dexDialogCancel").click();
+ await page.locator("#dexDialog").waitFor({state:"hidden",timeout:4000});
+ assert.ok(await logRows.count()>=5,"cancel keeps the log");
+ await page.locator("#clearLogs").click();
+ await page.locator("#dexDialog[open]").waitFor({timeout:4000});
+ await page.locator("#dexDialogSubmit").click();
+ await until(()=>{
+  const rows=[...document.querySelectorAll("#eventLog .event-row")];
+  return rows.length===1&&rows[0].textContent.includes("Đã xoá nhật ký hệ thống.");
+ });
+ assert.equal(await logRows.first().locator(".event-level").textContent(),"Tin");
+ assert.equal(await logRows.first().locator(".event-area").textContent(),"Hệ thống");
+ // A closed desktop app is named in Vietnamese, and the last list stays dimmed.
+ logBlocked=true;
+ await page.locator("#refreshLogs").click();
+ await until(()=>document.getElementById("logNote").textContent
+  ==="Mở trên máy đang chạy DEXTER.exe để xem nhật ký.");
+ assert.equal(await page.locator("#eventLog").evaluate(el=>el.classList.contains("offline")),true);
+ assert.equal(await logRows.count(),1,"last good rows stay on screen");
+ logBlocked=false;
+ await page.locator("#refreshLogs").click();
+ await until(()=>document.getElementById("logNote").textContent
+  .startsWith("Cập nhật lúc "));
+ assert.equal(await page.locator("#eventLog").evaluate(el=>el.classList.contains("offline")),false);
  assert.equal(context.pages().length,1);
  assert.deepEqual(failures,[]);
  console.log("PASS Chrome: dashboard, settings, autosave, QR and phone in a single hosted tab.");

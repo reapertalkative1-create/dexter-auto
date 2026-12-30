@@ -105,3 +105,54 @@ test('FORWARD page embeds the control panel instead of the old share draft',asyn
  assert.ok(js.includes('forward:["FORWARD","Gửi một link bài viết kênh vào các nhóm đã tham gia."]'));
  assert.ok(js.includes('view==="forward"?"Chuyển tiếp bài viết"'));
 });
+
+test('system log script is served GET-only and keeps the strict CSP',async()=>{
+ const response=await handle(req('/system-log.js'),{});
+ assert.equal(response.status,200);
+ assert.equal(response.headers.get('content-type'),'application/javascript; charset=utf-8');
+ assert.equal(response.headers.get('cache-control'),'no-store');
+ const csp=response.headers.get('content-security-policy');
+ assert.ok(csp.includes("script-src 'self';"));
+ assert.ok(!csp.includes('unsafe-inline')&&!csp.includes('unsafe-eval'));
+ const body=await response.text();
+ assert.ok(body.length>500);
+ assert.doesNotThrow(()=>new vm.Script(body));
+ assert.ok(body.includes('http://127.0.0.1:18769/desktop/logs'));
+ assert.ok(body.includes('DEXTER-system-log.txt'));
+ assert.ok(body.includes('Mở trên máy đang chạy DEXTER.exe để xem nhật ký.'));
+ assert.ok(!/\b(?:alert|confirm|prompt)\s*\(/.test(body));
+ assert.ok(!/setInterval|setTimeout\s*\([^)]*load/.test(body),'no automatic refresh timer');
+ assert.ok(!/innerHTML/.test(body),'all log text is drawn through textContent');
+ assert.equal((await handle(req('/system-log.js','POST'),{})).status,405);
+ assert.equal((await handle(req('/system-log.js','PUT'),{})).status,405);
+});
+
+test('terminal page loads the system log script after app.js and carries the area filter',async()=>{
+ const response=await handle(req('/'),{});
+ const page=await response.text();
+ const appAt=page.indexOf('<script defer src="/app.js"></script>');
+ const logAt=page.indexOf('<script defer src="/system-log.js"></script>');
+ assert.ok(appAt>=0&&logAt>appAt,'system-log.js loads after app.js');
+ assert.ok(page.indexOf('id="desktopFrame"')>logAt,'the panel frame is still in the page');
+ for(const id of ['eventLog','exportLogs','clearLogs','logArea','logNote','refreshLogs'])
+  assert.ok(page.includes('id="'+id+'"'),'terminal page keeps #'+id);
+ const area=page.match(/<select id="logArea">([\s\S]*?)<\/select>/);
+ assert.ok(area,'#logArea select exists');
+ for(const value of ['forward','account','proxy','system'])
+  assert.ok(area[1].includes('<option value="'+value+'">'),'area option '+value);
+ assert.ok(page.includes('Nhật ký hệ thống'));
+ assert.ok(page.includes('Sự kiện thật do DEXTER.exe ghi lại trên máy này'));
+ assert.ok(page.includes('Tối đa 1000 mục.'));
+ assert.ok(page.includes('Chỉ xem được trên máy đang chạy DEXTER.exe. Không ghi token, mã kết nối hay link nhóm.'));
+ for(const gone of ['importModal','proxyModal','proxyClose','importClose'])
+  assert.ok(!page.includes(gone),'removed id '+gone+' stays gone');
+ const csp=response.headers.get('content-security-policy');
+ assert.ok(csp.includes("script-src 'self';"));
+});
+
+test('terminal log rows have level, area and offline styles',async()=>{
+ const css=await(await handle(req('/style.css'),{})).text();
+ for(const rule of ['.event-row','.event-level','.level-warn','.level-error','.event-area','.event-log.offline','.log-tools'])
+  assert.ok(css.includes(rule),'style '+rule);
+ assert.ok(/\.event-row\{[^}]*grid-template-columns:/.test(css));
+});
