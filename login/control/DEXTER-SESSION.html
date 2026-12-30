@@ -292,10 +292,8 @@ details.more[open]>summary{border-color:var(--tone);color:var(--tone);background
 #forwardGroupNote:empty{display:none}
 section.panel{container-type:inline-size}
 @container (min-width:560px){.bulk{flex-direction:row;flex-wrap:wrap;align-items:center;row-gap:6px}.bulk>.line{width:auto}.bulk>.line~.line{margin-left:auto}.bulk-ops{flex:0 1 auto;grid-template-columns:repeat(4,auto);justify-content:flex-end}.bulk-ops button{padding-inline:9px}}
-.dash{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 12px;padding:8px 10px;border-bottom:1px solid var(--line)}
-.dash-label{font-size:12px;color:var(--sub);line-height:30px;font-weight:600}
-.dash .group{display:flex;flex-wrap:wrap;gap:5px}
-@container (max-width:540px){.dash{grid-template-columns:minmax(0,1fr)}.dash-label{line-height:18px}}
+.dash{display:flex;flex-wrap:wrap;gap:5px;padding:8px 10px;border-bottom:1px solid var(--line)}
+.dash .group{display:contents}
 .dash button.tile{display:inline-flex;align-items:center;gap:8px;white-space:nowrap;min-height:30px;padding:4px 8px;border:1px solid var(--line);border-radius:4px;background:var(--card);font-family:inherit;font-size:12px;color:var(--fg);cursor:pointer;transition:border-color .12s,background .12s}
 .dash .tile:hover{border-color:var(--tone);background:var(--control)}
 .dash .tile:focus-visible{outline:2px solid var(--tone);outline-offset:2px}
@@ -571,15 +569,9 @@ html[data-standalone] .top{max-width:1090px;margin:auto;padding:2px 26px}
 <p class="sub" id="autostartNote" role="status"></p>
 </div></details>
 <section class="panel" id="accountsPage">
-<!-- Two strips of tiles, both drawn from STATE_ORDER: the first answers "what
-     is this account's connection", the second "what did the last check say".
-     A tile is a shortcut for one entry of #accountFilter, so the number on it
-     always matches the rows the box would show. -->
-<div class="dash" id="dash" aria-label="Tổng quan tài khoản">
-<span class="dash-label" id="connectionTitle">Kết nối</span>
-<div class="group" id="dashGroups" role="group" aria-labelledby="connectionTitle"></div>
-<span class="dash-label" id="healthTitle">Kiểm tra</span>
-<div class="group" id="dashHealths" role="group" aria-labelledby="healthTitle"></div>
+<div class="dash" id="dash" role="group" aria-label="Tổng quan tài khoản">
+<div class="group" id="dashGroups" role="group" aria-label="Kết nối"></div>
+<div class="group" id="dashHealths" role="group" aria-label="Kiểm tra"></div>
 </div>
 <div class="tools"><input type="search" id="accountSearch" placeholder="Tìm tên, nhãn, nhóm hoặc @username" aria-label="Tìm tài khoản"><select id="accountFilter" aria-label="Lọc trạng thái"><option value="">Tất cả trạng thái</option><optgroup label="Trạng thái kết nối"><option value="live">Đang kết nối</option><option value="saved">Đã lưu</option><option value="reauth">Cần đăng nhập</option><option value="unknown">Chưa xác định</option><option value="attention">Cần chú ý (gộp)</option></optgroup><optgroup label="Tình trạng kiểm tra"><option value="h:ok">Sạch (SpamBot báo OK)</option><option value="h:limited">Chờ giới hạn</option><option value="h:spam">Spam</option><option value="h:restricted">Bị hạn chế</option><option value="h:blocked">Tạm khoá</option><option value="h:banned">Bị khoá</option><option value="h:deleted">Đã xoá</option><option value="h:revoked">Thu hồi</option><option value="h:missing">Thiếu tệp</option><option value="h:proxy">Lỗi proxy</option><option value="h:error">Lỗi kiểm tra</option><option value="h:unknown">Chưa kiểm tra</option></optgroup></select><select id="labelFilter" aria-label="Lọc theo nhãn"><option value="">Tất cả nhãn</option></select><button id="reload">Làm mới</button></div>
 <div class="tools group-bar" id="groupBar" role="group" aria-label="Lọc theo nhóm">
@@ -917,13 +909,15 @@ function drawTiles(){
  all.title="Bỏ lọc trạng thái";
  box.replaceChildren(all);
  for(const key of STATE_KEYS){
+  if(!conn[key]||(key==="saved"&&saved===stored))continue;
   box.append(stateTile(key,conn[key],STATE_TONE[key],STATE_LABEL[key],false,chosen));
  }
  const healthBox=$("dashHealths");
  healthBox.replaceChildren();
  for(const key of STATE_ORDER){
+  if(!hc[key])continue;
   const [text,tone]=healths[key];
-  healthBox.append(stateTile(key,hc[key]||0,tone,text,true,chosen));
+  healthBox.append(stateTile(key,hc[key],tone,text,true,chosen));
  }
 }
 function healthLine(r,now){

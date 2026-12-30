@@ -70,62 +70,39 @@ try{
  assert.equal(await panel.getByText("Đồng bộ trạng thái lên web").count(),0);
  assert.equal(await panel.getByText("Dừng backend").count(),0);
  await panel.locator("#prevPage").waitFor({timeout:6000});
- // Connection and health filters occupy separate rows. Selection is a bulk action.
- assert.equal(await panel.locator("#dashGroups .tile").count(),6);
- assert.equal(await panel.locator("#dashHealths .tile").count(),12);
+ assert.equal(await panel.locator("#accountFilter option").count(),18);
+ assert.deepEqual(await panel.locator("#dash .tile").evaluateAll(ts=>ts.map(t=>t.dataset.filter)),[""]);
  assert.equal(await panel.locator(".dash small,#healthLine,#dashSelected,#dashLabels").count(),0);
  assert.equal(await panel.locator("#bulkBar #tileSelected").count(),1);
- assert.deepEqual(await panel.locator(".dash .dash-label").allTextContents(),["Kết nối","Kiểm tra"]);
  const viewport=page.viewportSize();
  for(const width of [1920,480]){
   await page.setViewportSize({...viewport,width});
   const metrics=await panel.locator("#dash").evaluate(d=>{
-   const [a,b]=d.querySelectorAll(".group");
-   const lines=g=>new Set([...g.children].map(x=>Math.round(x.getBoundingClientRect().top))).size;
-   return {separate:a.getBoundingClientRect().bottom<=b.getBoundingClientRect().top,
-    fits:[d,a,b].every(x=>x.scrollWidth<=x.clientWidth),rows:[lines(a),lines(b)],width:d.clientWidth};
+    const original=data;
+    try{
+     data={stored:27,counts:{saved:27},health_counts:{ok:26,blocked:1}};
+     drawTiles();
+     const buttons=[...d.querySelectorAll(".tile")];
+     const rows=new Set(buttons.map(t=>t.getBoundingClientRect().top)).size;
+     data={stored:27,counts:{saved:23,live:2,unknown:1,reauth:1},health_counts:{ok:23,blocked:1,spam:1,proxy:2}};
+     drawTiles();
+     return {filters:buttons.map(t=>t.dataset.filter),rows,fits:d.scrollWidth<=d.clientWidth};
+    }finally{data=original;drawTiles()}
   });
-  assert.ok(metrics.separate&&metrics.fits,JSON.stringify(metrics));
-  // The strip is as tight as its column allows: the six connection tiles fit
-  // one row, and the twelve verdicts fit at most two. Asking for one row of
-  // twelve would demand tiles too narrow to read on a normal window.
-  if(width===1920)assert.ok(metrics.rows[0]===1&&metrics.rows[1]<=2,JSON.stringify(metrics));
-  else assert.ok(metrics.rows[1]>1,JSON.stringify(metrics));
+   assert.deepEqual(metrics.filters,["","h:ok","h:blocked"]);
+   assert.ok(metrics.fits);
+   if(width===1920)assert.equal(metrics.rows,1);
  }
  await page.setViewportSize(viewport);
- // A verdict with no account is shown as a dimmed zero instead of vanishing, so
- // the strip keeps the same shape whatever the last check found.
- assert.equal(await panel.locator("#tileH-proxy").getAttribute("data-empty"),"true");
+ assert.equal(await panel.locator("#tileH-proxy").count(),0);
  assert.equal(await panel.locator("#tileTotal").getAttribute("aria-pressed"),"true");
- await panel.locator("#tile-live").click();
- await panel.locator("#accountFilter").waitFor({timeout:4000});
- // A tile is a toggle, so a click that lands while the page reflows can be
- // delivered twice and toggle straight back. Re-assert the intended state.
- for(let i=0;i<3&&(await panel.locator("#accountFilter").inputValue())!=="live";i++){
-  await panel.locator("#tile-live").click();
-  await page.waitForTimeout(120);
+ for(const filter of ["live","attention","h:ok"]){
+  await panel.locator("#accountFilter").selectOption(filter);
+  assert.equal(await panel.locator("#accountFilter").inputValue(),filter);
+  assert.equal(await panel.locator("#tileTotal").getAttribute("aria-pressed"),"false");
+  await panel.locator("#tileTotal").click();
+  assert.equal(await panel.locator("#accountFilter").inputValue(),"");
  }
- assert.equal(await panel.locator("#accountFilter").inputValue(),"live");
- assert.equal(await panel.locator("#tile-live").getAttribute("aria-pressed"),"true");
- assert.equal(await panel.locator("#tile-live").evaluate(el=>getComputedStyle(el).opacity),"1");
- await panel.locator("#tile-live").click();
- assert.equal(await panel.locator("#accountFilter").inputValue(),"");
- await panel.locator("#accountFilter").selectOption("attention");
- assert.equal(await panel.locator("#tile-attention").getAttribute("aria-pressed"),"true");
- // A check verdict is a filter of its own, and the box agrees with the tile.
- // The tiles are rebuilt on every poll, so a click can land on the old node and
- // be replayed on the new one; re-assert the intended state like above.
- for(let i=0;i<3&&(await panel.locator("#accountFilter").inputValue())!=="h:ok";i++){
-  await panel.locator("#tileH-ok").click();
-  await page.waitForTimeout(120);
- }
- assert.equal(await panel.locator("#accountFilter").inputValue(),"h:ok");
- assert.equal(await panel.locator("#tileH-ok").getAttribute("aria-pressed"),"true");
- assert.equal(await panel.locator("#tile-attention").getAttribute("aria-pressed"),"false",
-  "only one tile is lit at a time");
- await panel.locator("#tileTotal").click();
- assert.equal(await panel.locator("#accountFilter").inputValue(),"");
- assert.equal(await panel.locator("#tileH-ok").getAttribute("aria-pressed"),"false");
  assert.equal(await panel.locator("#prevPage").isDisabled(),true);
  assert.equal(await panel.locator("#nextPage").isDisabled(),true);
  assert.equal(await panel.locator("#selectAll").count(),1);

@@ -9,9 +9,8 @@ const markup=await new Promise((resolve,reject)=>{
   let html="";r.setEncoding("utf8");r.on("data",s=>html+=s);r.on("end",()=>resolve(html));
  }).on("error",reject);
 });
-const made=[];
 class Element {
- constructor(){this.value="";this.dataset={};this.children=[];this.open=false;this.hidden=false;this.textContent="";this.style={};this.className="";this.classList=new Set();made.push(this);
+  constructor(){this.value="";this.dataset={};this.children=[];this.open=false;this.hidden=false;this.textContent="";this.style={};this.className="";this.classList=new Set();
   this.classList.toggle=(name,on)=>on?this.classList.add(name):this.classList.delete(name)}
  append(...nodes){this.children.push(...nodes)}
  replaceChildren(...nodes){this.children=nodes}
@@ -31,7 +30,9 @@ assert(!markup.includes("Đồng bộ trạng thái lên web")&&!markup.includes
 Object.defineProperty(Element.prototype,"id",{get(){return this._id||""},
  set(v){this._id=v;ids[v]=this}});
 const $=id=>ids[id];
-const tileEls=()=>made.filter(e=>String(e.className).split(" ").includes("tile"));
+const tileEls=()=>[...$("dashGroups").children,...$("dashHealths").children];
+const filtersShown=()=>tileEls().map(t=>t.dataset.filter);
+const selectState=value=>{$("accountFilter").value=value;$("accountFilter").onchange()};
 // The real page ships the selection bar hidden and lets the controller reveal
 // it, so the simulation has to start from the same state or a missing line
 // would slip through unnoticed.
@@ -50,7 +51,6 @@ const hook={fn:null};
 const parent={postMessage(event,to){assert.equal(to,"https://dexter-auto.finnhr.workers.dev");events.push(event)}};
 const window={addEventListener(name,fn){if(name==="message")listener=fn}};
 // All tiles are shortcuts into the filter box.
-const tiles={get length(){return tileEls().length},map(fn){return tileEls().map(fn)}};
 // The page builds <option> nodes for the region filter, so the shim needs one.
 class Option {constructor(text,value){this.text=text;this.value=value;this.textContent=text}}
 const ctx={window,parent,setTimeout,clearTimeout,Option,document:{getElementById:$,createElement:()=>new Element(),documentElement:new Element(),querySelectorAll:(sel)=>sel.startsWith(".dash .tile")?tileEls().filter(el=>sel.includes("[data-filter]")?"filter" in el.dataset:true):[]},location:{hash:"#"+process.env.TEST_KEY,pathname:"/"},history:{replaceState(){}},localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},AbortSignal,setInterval(fn){tick=fn},fetch:async(path,opts)=>{
@@ -216,7 +216,7 @@ await until(()=>$("value").inputMode==="numeric");
 $("value").value="00000";submit("answerForm");
 await until(()=>$("value").inputMode==="text");
 $("value").value="secret-test";submit("answerForm");
-await until(()=>!$("tgModal").open&&$("tile-live").children[1].textContent==="1");
+await until(()=>!$("tgModal").open&&$("tile-live")?.children[1].textContent==="1");
 assert.equal(storage.size,1);
 assert.equal($("value").value,"");assert.equal($("apiHash").value,"");
 $("teleLogin").onclick();await $("tgQr").onclick();await until(()=>$("qrImage").width>80);
@@ -233,10 +233,10 @@ const rowButton=async text=>{
 };
 assert.equal(rowActions().children[0].textContent,"Kiểm tra");
 const pause=await rowButton("Tạm dừng");
-await pause.onclick();await until(()=>$("tile-live").children[1].textContent==="0");
+await pause.onclick();await until(()=>!filtersShown().includes("live"));
 const connect=rowActions().children[0];
 assert.equal(connect.textContent,"Kết nối");
-await connect.onclick();await until(()=>$("tile-live").children[1].textContent==="1");
+await connect.onclick();await until(()=>filtersShown().includes("live"));
 assert.equal(writes,1);
 assert.equal($("pageInfo").textContent,"1–1 / 1");
 assert($("prevPage").disabled&&$("nextPage").disabled);
@@ -245,21 +245,31 @@ await until(()=>$("pageInfo").textContent==="");
 assert.equal($("accounts").children[0].children[0].textContent,"Không tìm thấy tài khoản");
 $("accountSearch").value="";$("accountSearch").oninput();
 await until(()=>$("pageInfo").textContent==="1–1 / 1");
-// The strips are drawn from the data, so the tiles only exist after the first
-// render; each one must carry the filter the box would accept.
-assert($("tileTotal")&&$("tile-live")&&$("tile-saved")&&$("tile-reauth")&&
- $("tile-unknown")&&$("tile-attention"),"connection tiles drawn");
+runInContext("const previousData=data;data={stored:27,total:1,counts:{saved:27},health_counts:{ok:26,blocked:1}};drawTiles()",ctx);
+assert.deepEqual(filtersShown(),["","h:ok","h:blocked"]);
+assert.deepEqual(tileEls().map(t=>t.children[1].textContent),["27","26","1"]);
+runInContext("data.counts={live:1,saved:26};drawTiles()",ctx);
+assert.deepEqual(filtersShown(),["","live","saved","h:ok","h:blocked"]);
+$("tileH-blocked").onclick();
+assert.equal($("tileH-blocked").getAttribute("aria-pressed"),"true");
+runInContext("data.health_counts={ok:27};drawTiles()",ctx);
+assert.deepEqual(filtersShown(),["","live","saved","h:ok"]);
+assert.equal($("accountFilter").value,"h:blocked");
+await until(()=>$("pageInfo").textContent==="");
+$("tileTotal").onclick();
+await until(()=>$("pageInfo").textContent==="1–1 / 1");
+runInContext("data=previousData;drawTiles()",ctx);
 $("tile-live").onclick();
 assert.equal($("accountFilter").value,"live");
 assert.equal($("tile-live").getAttribute("aria-pressed"),"true");
 await until(()=>$("pageInfo").textContent==="1–1 / 1");
-$("tile-attention").onclick();
+selectState("attention");
 assert.equal($("accountFilter").value,"attention");
 await until(()=>$("pageInfo").textContent==="");
-$("tile-attention").onclick();
+$("tileTotal").onclick();
 assert.equal($("accountFilter").value,"");
 await until(()=>$("pageInfo").textContent==="1–1 / 1");
-$("tile-saved").onclick();
+selectState("saved");
 await until(()=>$("pageInfo").textContent==="");
 $("tileTotal").onclick();
 await until(()=>$("pageInfo").textContent==="1–1 / 1");
@@ -267,18 +277,12 @@ $("accountFilter").value="reauth";$("accountFilter").onchange();
 await until(()=>$("pageInfo").textContent==="");
 $("accountFilter").value="";$("accountFilter").onchange();
 await until(()=>$("pageInfo").textContent==="1–1 / 1");
-// The second strip carries one tile per check verdict, so a verdict with no
-// account is still reachable (and says so with a zero) instead of vanishing.
-assert($("tileH-ok")&&$("tileH-spam")&&$("tileH-blocked")&&$("tileH-proxy")&&
- $("tileH-missing")&&$("tileH-unknown"),"health tiles drawn");
-assert.deepEqual(Array.from($("tileH-ok").children,c=>c.textContent),["Sạch","0"]);
-$("tileH-ok").onclick();
+assert(!filtersShown().includes("h:ok"));
+selectState("h:ok");
 assert.equal($("accountFilter").value,"h:ok");
-assert.equal($("tileH-ok").getAttribute("aria-pressed"),"true");
 await until(()=>$("pageInfo").textContent==="");
-$("tileH-ok").onclick();
+$("tileTotal").onclick();
 assert.equal($("accountFilter").value,"");
-assert.equal($("tileH-ok").getAttribute("aria-pressed"),"false","a tile clears when tapped twice");
 await until(()=>$("pageInfo").textContent==="1–1 / 1");
 // The filter box offers every verdict the strips do, in the same wording, and
 // never lists one verdict twice.
@@ -304,7 +308,7 @@ $("labelFilter").value="team-A";$("labelFilter").onchange();
 await until(()=>$("pageInfo").textContent==="1–1 / 1");
 $("selectAll").checked=true;$("selectAll").onchange();
 assert.equal($("tileSelected").hidden,false);
-$("tile-reauth").onclick();
+selectState("reauth");
 await until(()=>$("pageInfo").textContent==="");
 // A new filter means a new list: a tick that is not in it is dropped instead
 // of being acted on invisibly.
@@ -317,7 +321,7 @@ assert.equal($("selectCount").textContent,"0 đã chọn");
 assert.equal($("tileSelected").hidden,true);
 assert.equal($("accountFilter").value,"reauth");
 assert.equal($("labelFilter").value,"team-A");
-$("tile-reauth").onclick();
+$("tileTotal").onclick();
 await until(()=>$("pageInfo").textContent==="1–1 / 1");
 $("selectAll").checked=true;$("selectAll").onchange();
 $("labelFilter").value="";$("labelFilter").onchange();
@@ -534,7 +538,7 @@ await forget.onclick();await confirming;
 await until(()=>$("pageInfo").textContent==="");
 assert.equal($("accounts").children[0].children[0].textContent,"Chưa có tài khoản");
 assert.equal($("tileTotal").children[1].textContent,"0");
-assert.equal($("tile-live").children[1].textContent,"0");
+assert.deepEqual(filtersShown(),[""]);
 assert($("bulkForget").disabled);
 assert.equal(writes,1);
 // A cluster card is a summary of the whole cluster: aggregate state counts,
