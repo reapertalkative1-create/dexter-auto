@@ -17,6 +17,7 @@ from collections import deque
 from contextlib import suppress
 from pathlib import Path
 from urllib.parse import quote
+from weakref import WeakValueDictionary
 
 # The version the window shows. It lives here so the EXE, the panel and the
 # tests read one string; the build does not stamp it separately.
@@ -1845,6 +1846,10 @@ class Backend:
         # forward_clusters plus its own queue rows and its own task here.
         self.forward_runs={}
         self.forward_tasks={}
+        # A stopped or removed run can still be releasing its socket. Keep it
+        # reachable until it finishes, even when its session id is reused.
+        self._forward_jobs=set()
+        self._forward_locks=WeakValueDictionary()
         self.config=read_config(folder/"app.cfg")
         self.workers=resolve_workers(read_workers(folder/"app.cfg"))
         # How many @SpamBot asks may be in flight follows the measured worker
@@ -2086,6 +2091,8 @@ class Backend:
     def forward_remove(self, cid):
         """Drop one cluster, its sessions and their rounds."""
         sessions = self.forward_sessions(cid)
+        for s in sessions:
+            self._forward_cancel(s["id"])
         with self.db:
             for s in sessions:
                 self.db.execute("DELETE FROM forward_group WHERE round=?", (s["round"],))
@@ -3158,7 +3165,8 @@ class Backend:
         ones the run is walking, so editing them in place would change a run
         that is half done.
         """
-        if cid is not None and (self.forward_runs.get(cid) or {}).get("running"):
+        if cid is not None and any(s.get("running") and s["cluster"] == cid
+                                   for s in self.forward_runs.values()):
             raise Problem("Cụm này đang gửi. Hãy dừng cụm trước khi sửa.")
         slots = data.get("slots")
         if slots is None:
@@ -3222,15 +3230,18 @@ class Backend:
         """
         if not items:
             raise Problem("Không có nhóm hợp lệ để gửi.")
+        sessions = self.forward_sessions(cid)
         with self.db:
             self.db.execute("UPDATE forward_clusters SET link=? WHERE id=?", (link, cid))
-            for session in self.forward_sessions(cid):
+            for session in sessions:
                 round_no = self._forward_round()
                 self.db.execute("DELETE FROM forward_group WHERE round=?",
                                 (session["round"],))
                 self.db.execute("UPDATE forward_sessions SET round=?, phase='ready',"
                                 " reason='' WHERE id=?", (round_no, session["id"]))
                 self._forward_seed(round_no, items)
+        for session in sessions:
+            self.forward_runs.pop(session["id"], None)
         return cid
 
     def forward_status(self, saved=True):
@@ -3450,8 +3461,10 @@ class Backend:
                      "retry_wait": retry_wait}
             self.forward_runs[session["id"]] = state
             self.forward_set(session["id"], "running", "")
-            self.forward_tasks[session["id"]] = asyncio.create_task(
-                self._forward_run(session["id"]))
+            task = asyncio.create_task(self._forward_run(state, link))
+            self.forward_tasks[session["id"]] = task
+            self._forward_jobs.add(task)
+            task.add_done_callback(lambda t, sid=session["id"]: self._forward_done(sid, t))
             started.append(session)
             waiting = sum(1 for r in self.forward_rows(session["round"])
                           if r["state"] == "pending")
@@ -3471,6 +3484,25 @@ class Backend:
                 "sessions": [s["id"] for s in started],
                 "status": self.forward_status()}
 
+    def _forward_done(self, sid, task):
+        # A task cancelled before its first step never enters its finally.
+        self._forward_jobs.discard(task)
+        if self.forward_tasks.get(sid) is task:
+            self.forward_tasks.pop(sid)
+
+    def _forward_cancel(self, sid):
+        state = self.forward_runs.get(sid)
+        if not state:
+            return
+        task = self.forward_tasks.get(sid)
+        # Only the first stop interrupts the run. Repeated stops must let the
+        # file copy and disconnect finish, even during application shutdown.
+        if state["running"] and task and not task.done() and not task.cancelling():
+            if task is not asyncio.current_task(loop=task.get_loop()):
+                task.cancel()
+        state.pop("deadline", None)
+        state.update(running=False, phase="paused", next_in=0, hold="", reason="")
+
     def forward_stop(self, cid=None, sid=None):
         """Stop one session, one cluster's sessions, or everything.
 
@@ -3484,24 +3516,8 @@ class Backend:
         else:
             pairs = [(cid, s["id"]) for cid in self.forward_clusters()
                      for s in self.forward_sessions(cid)]
-        try:
-            current = asyncio.current_task()
-        except RuntimeError:
-            current = None
         for _cid, one in pairs:
-            task = self.forward_tasks.get(one)
-            # A stop asked for from inside the run itself (a test hook) must not
-            # cancel the task mid-cleanup: the loop notices "running" and returns.
-            if task and not task.done() and task is not current:
-                task.cancel()
-            state = self.forward_runs.get(one)
-            if state:
-                state["running"] = False
-                state["phase"] = "paused"
-                state.pop("deadline", None)
-                state["next_in"] = 0
-                state["hold"] = ""
-                state["reason"] = ""
+            self._forward_cancel(one)
             with suppress(Exception):
                 self.forward_set(one, "paused", "")
             with suppress(Exception):
@@ -3551,24 +3567,32 @@ class Backend:
         self.log_event("forward",
                        f"Tài khoản #{slot} xong vòng: {sent} đã gửi, {skipped} bỏ qua.")
 
-    async def _forward_run(self, sid):
+    async def _forward_run(self, state, link):
+        # A quick stop/start must not open two copies of the same login.
+        # Locks are shared only by runs for that slot and expire with them.
+        async with self._forward_locks.setdefault(state["slot"], asyncio.Lock()):
+            if state["running"]:
+                await self._forward_passes(state, link)
+
+    async def _forward_passes(self, state, link):
         """Run passes over one session's list until stopped.
 
         One task per account: its own client, its own round, its own waits. The
         cluster around it is only a label the panel groups the sessions under.
         """
-        state = self.forward_runs[sid]
-        session = self.forward_session(sid)
-        slot = session["slot"]
-        link = self.db.execute("SELECT link FROM forward_clusters WHERE id=?",
-                               (session["cluster"],)).fetchone()[0]
-        round_no = session["round"]
-        state["round"] = round_no
-        scratch = Path(tempfile.mkdtemp(prefix="dexter-forward-"))
-        copy = scratch / "forward.session"
-        client = None
+        sid, slot = state["id"], state["slot"]
+        scratch = client = None
         try:
-            await asyncio.to_thread(self._copy_session, self.folder / f"slot-{slot}.session", copy)
+            scratch = Path(tempfile.mkdtemp(prefix="dexter-forward-"))
+            copy = scratch / "forward.session"
+            # Cancelling to_thread alone leaves the writer running on Windows.
+            writer = asyncio.create_task(asyncio.to_thread(
+                self._copy_session, self.folder / f"slot-{slot}.session", copy))
+            try:
+                await asyncio.shield(writer)
+            except asyncio.CancelledError:
+                await asyncio.gather(writer, return_exceptions=True)
+                raise
             options = dict(connection_retries=2, request_retries=1, flood_sleep_threshold=0,
                            receive_updates=False, raise_last_call_error=True, device_model="DEXTER Backend")
             proxy = await self.proxy_for_run(slot)
@@ -3597,15 +3621,19 @@ class Backend:
                 return
             while state["running"]:
                 round_no = state["round"]
-                targets = [r for r in self.forward_rows(round_no) if r["state"] == "pending"]
+                # These keys live across long sleeps. Links, titles, notes and
+                # timestamps belong only to the detail view.
+                targets = [r[0] for r in self.db.execute(
+                    "SELECT key FROM forward_group WHERE round=? AND state='pending'"
+                    " ORDER BY at,key", (round_no,))]
                 if not targets:
                     break
                 random.shuffle(targets)
                 passed = 0
-                for row in targets:
+                for key in targets:
                     if not state["running"]:
                         return
-                    result = await self._forward_one(client, state, round_no, row, source)
+                    result = await self._forward_one(client, state, round_no, key, source)
                     if result == "halt":
                         return
                     if result == "sent":
@@ -3640,7 +3668,6 @@ class Backend:
                     state["sent"] = 0
                     state["failed"] = 0
                     state["retried"] = 0
-                    state["round"] = self.forward_runs[sid]["round"]
                     self.notice_tab="forward"
                     self.notice = f"Chưa nhóm nào nhận được bài. Đã dựng lại vòng {total} nhóm."
                     continue
@@ -3650,7 +3677,6 @@ class Backend:
                 state["sent"] = 0
                 state["failed"] = 0
                 state["retried"] = 0
-                state["round"] = self.forward_runs[sid]["round"]
                 self.notice_tab="forward"
                 self.notice = f"Xong một vòng, đã dựng vòng mới {total} nhóm."
         except asyncio.CancelledError:
@@ -3659,18 +3685,19 @@ class Backend:
         except Exception as exc:
             self._forward_halt(state, f"{type(exc).__name__}: {_probe_text(exc)}")
         finally:
+            state["running"] = False
             if client is not None:
                 with suppress(Exception):
                     await asyncio.wait_for(client.disconnect(), 8)
-            self._wipe(copy)
-            with suppress(OSError):
-                scratch.rmdir()
-            state["running"] = False
-            self.forward_tasks.pop(sid, None)
+            if scratch is not None:
+                self._wipe(copy)
+                with suppress(OSError):
+                    scratch.rmdir()
             if state["phase"] == "running":
                 state["phase"] = "paused"
-            with suppress(Exception):
-                self.forward_set(sid, state["phase"], state.get("reason") or "")
+            if self.forward_runs.get(sid) is state:
+                with suppress(Exception):
+                    self.forward_set(sid, state["phase"], state.get("reason") or "")
 
     async def _forward_source(self, client, link, state):
         """Resolve the shared link in this session without consuming a target."""
@@ -3724,7 +3751,7 @@ class Backend:
                 state.update(hold="", reason="", next_in=0)
         return None
 
-    async def _forward_one(self, client, state, round_no, row, source):
+    async def _forward_one(self, client, state, round_no, key, source):
         """One group's send, following the error table in the spec.
 
         Returns "sent", "skipped" (that group is lost, the run goes on) or
@@ -3739,7 +3766,7 @@ class Backend:
                 # reconnect first so this group is not lost to a dead connection.
                 await self._forward_connect(client)
                 entity = await asyncio.wait_for(
-                    self._forward_chat(client, state["slot"], row["key"]), FORWARD_TIMEOUT)
+                    self._forward_chat(client, state["slot"], key), FORWARD_TIMEOUT)
                 # A real forward, not a link: the group sees
                 # "Được chuyển tiếp từ <kênh>" exactly like a person pressing
                 # Chuyển tiếp, and Telegram builds no preview card for it.
@@ -3763,7 +3790,7 @@ class Backend:
                 self._forward_halt(state, "Phiên đã bị thu hồi. Đăng nhập lại tài khoản này.")
                 return "halt"
             except ForwardSkip as exc:
-                return self._forward_skip(state, round_no, row, str(exc))
+                return self._forward_skip(state, round_no, key, str(exc))
             except Exception as exc:
                 if attempt < FORWARD_RETRY and _forward_transient(exc):
                     # A dropped connection is not the group's fault: give the
@@ -3782,15 +3809,15 @@ class Backend:
                     # Even the retry lost the network. Keep the group for the
                     # next round instead of dropping it for good: meanwhile the
                     # other groups of this pass still get their turn.
-                    return self._forward_retry(state, round_no, row)
+                    return self._forward_retry(state, round_no, key)
                 # A group that refuses one message (left, banned, no rights)
                 # is skipped by name; it must never stop the whole run.
-                return self._forward_skip(state, round_no, row, _post_error(exc))
-            self.forward_mark(round_no, row["key"], "sent", "")
+                return self._forward_skip(state, round_no, key, _post_error(exc))
+            self.forward_mark(round_no, key, "sent", "")
             state["sent"] += 1
             return "sent"
 
-    def _forward_retry(self, state, round_no, row):
+    def _forward_retry(self, state, round_no, key):
         """Keep a group whose send lost the network for the next round.
 
         The row goes back to "pending" with a short note, so the group is tried
@@ -3798,16 +3825,16 @@ class Backend:
         socket says nothing about the group.
         """
         state["retried"] = state.get("retried", 0) + 1
-        self.forward_mark(round_no, row["key"], "pending", "Mất kết nối tới Telegram.")
+        self.forward_mark(round_no, key, "pending", "Mất kết nối tới Telegram.")
         # The row's own note says what happened; the top bar stays quiet and
         # never shows a group link or username.
         self.log_event("forward", f"Tài khoản #{state.get('slot', 0)}: mất kết nối,"
                                   " để lại nhóm cho vòng sau.", "warn")
         return "retry"
 
-    def _forward_skip(self, state, round_no, row, note):
+    def _forward_skip(self, state, round_no, key, note):
         state["failed"] += 1
-        self.forward_mark(round_no, row["key"], "skipped", note)
+        self.forward_mark(round_no, key, "skipped", note)
         return "skipped"
 
     async def _forward_chat(self, client, slot, key):
@@ -4750,6 +4777,11 @@ class Backend:
         return outcome
 
     async def close(self):
+        for sid in list(self.forward_tasks):
+            if (self.forward_runs.get(sid) or {}).get("running"):
+                self._forward_cancel(sid)
+                with suppress(sqlite3.Error):
+                    self.forward_set(sid, "paused")
         if self.proxy_task:
             self.proxy_task.cancel()
             await asyncio.gather(self.proxy_task, return_exceptions=True)
@@ -4761,6 +4793,6 @@ class Backend:
             await asyncio.gather(self.import_task, return_exceptions=True)
         pending=list(self.tasks.values())
         for t in pending:t.cancel()
-        await asyncio.gather(*pending,return_exceptions=True)
+        await asyncio.gather(*pending, *self._forward_jobs, return_exceptions=True)
         await asyncio.gather(*(self.disconnect(n) for n in list(self.clients)))
         self.db.close()

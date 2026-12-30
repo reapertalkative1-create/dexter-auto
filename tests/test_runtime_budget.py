@@ -1,6 +1,7 @@
 """Offline regression checks for long-running DEXTER sessions."""
 import asyncio
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -17,7 +18,8 @@ class RuntimeBudget(unittest.IsolatedAsyncioTestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.b = backend.Backend(Path(tmp.name))
-        self.addAsyncCleanup(self.b.close)
+        self.closed = False
+        self.addAsyncCleanup(self.close)
         self.b.config = (12345, "a" * 32)
         self.path = self.b.folder / "slot-1.session"
         self.path.write_bytes(b"authorized")
@@ -25,6 +27,11 @@ class RuntimeBudget(unittest.IsolatedAsyncioTestCase):
                                       self.b.forward_links("@nhoma\n@nhomb"))
         self.session = self.b.forward_sessions(self.cid)[0]
         self.sid = self.session["id"]
+
+    async def close(self):
+        if not self.closed:
+            await self.b.close()
+            self.closed = True
 
     async def start(self, factory=ForwardFake):
         self.b.factory = factory
@@ -128,3 +135,171 @@ class RuntimeBudget(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(delays, [180])
         self.assertEqual(remaining, [90])
         self.assertEqual(self.b.forward_cluster(self.cid)["sessions"][0]["next_in"], 0)
+
+    async def test_close_drains_running_sessions_before_closing_storage(self):
+        task, client = await self.start()
+        await self.close()
+        self.assertTrue(task.done())
+        self.assertFalse(client.connected)
+        self.assertFalse(client.path.parent.exists())
+        self.assertTrue(self.path.exists())
+        reopened = backend.Backend(self.b.folder)
+        try:
+            s = reopened.forward_cluster(self.cid)["sessions"][0]
+            self.assertEqual((s["phase"], s["done"], s["pending"]), ("paused", 1, 1))
+        finally:
+            await reopened.close()
+
+    async def test_stop_before_first_task_step_releases_handle(self):
+        self.b.factory = ForwardFake
+        self.b.forward_start({"do": "start"})
+        task = self.b.forward_tasks[self.sid]
+        self.b.forward_stop()
+        await asyncio.gather(task, return_exceptions=True)
+        self.assertNotIn(self.sid, self.b.forward_tasks)
+        self.assertEqual(self.b.forward_session(self.sid)["phase"], "paused")
+
+    async def test_cancel_during_copy_waits_for_writer_before_cleanup(self):
+        entered, release = threading.Event(), threading.Event()
+        destination = []
+        original = self.b._copy_session
+
+        def copy(source, target):
+            destination.append(target)
+            entered.set()
+            release.wait(5)
+            return original(source, target)
+
+        self.b._copy_session = copy
+        self.b.factory = ForwardFake
+        self.b.forward_start({"do": "start"})
+        task = self.b.forward_tasks[self.sid]
+        self.addAsyncCleanup(self.finish, task)
+        try:
+            self.assertTrue(await asyncio.to_thread(entered.wait, 3))
+            self.b.forward_stop()
+            await asyncio.sleep(0)
+            self.assertFalse(task.done(), "cleanup ran before the worker finished writing")
+        finally:
+            release.set()
+            await asyncio.gather(task, return_exceptions=True)
+        self.assertFalse(destination[0].parent.exists())
+
+    async def test_restart_owns_its_own_task_and_phase(self):
+        old, client = await self.start()
+        self.b.forward_stop(self.cid)
+        self.b.forward_start({"do": "start"})
+        current = self.b.forward_tasks[self.sid]
+        self.addAsyncCleanup(self.finish, current)
+        await asyncio.gather(old, return_exceptions=True)
+        self.assertFalse(client.connected)
+        self.assertIs(self.b.forward_tasks.get(self.sid), current)
+        self.assertEqual(self.b.forward_session(self.sid)["phase"], "running")
+        async with asyncio.timeout(3):
+            while len(ForwardFake.sends) < 2:
+                await asyncio.sleep(.01)
+        self.b.forward_stop()
+        await asyncio.wait_for(asyncio.gather(current, return_exceptions=True), 2)
+        self.assertFalse(Fake.opened[-1].connected)
+
+    async def test_second_stop_cannot_cancel_a_disconnect(self):
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        class Slow(ForwardFake):
+            async def disconnect(self):
+                entered.set()
+                await release.wait()
+                await super().disconnect()
+
+        task, client = await self.start(Slow)
+        self.b.forward_stop()
+        await asyncio.wait_for(entered.wait(), 2)
+        self.b.forward_stop()
+        release.set()
+        await asyncio.gather(task, return_exceptions=True)
+        try:
+            self.assertFalse(client.is_connected())
+            self.assertFalse(client.path.parent.exists())
+        finally:
+            self.b._wipe(client.path)
+            if client.path.parent.exists():
+                client.path.parent.rmdir()
+
+    async def test_next_connection_waits_for_previous_disconnect_on_same_slot(self):
+        released = asyncio.Event()
+        overlap = []
+
+        class Slow(ForwardFake):
+            async def disconnect(self):
+                await released.wait()
+                await super().disconnect()
+
+            async def connect(self):
+                overlap.append(any(c.is_connected() for c in Fake.opened if isinstance(c, Slow)))
+                await super().connect()
+
+        _, old = await self.start(Slow)
+        self.b.forward_stop()
+        self.b.forward_start({"do": "start"})
+        self.addAsyncCleanup(self.finish, self.b.forward_tasks[self.sid])
+        asyncio.get_running_loop().call_later(.15, released.set)
+        async with asyncio.timeout(3):
+            while len(ForwardFake.sends) < 2:
+                await asyncio.sleep(.01)
+        self.assertEqual(overlap, [False, False])
+        self.assertFalse(old.is_connected())
+
+    async def test_scratch_failure_leaves_a_stoppable_session(self):
+        self.b.factory = ForwardFake
+        with patch.object(backend.tempfile, "mkdtemp", side_effect=OSError("no space")):
+            self.b.forward_start({"do": "start"})
+            task = self.b.forward_tasks[self.sid]
+            await asyncio.gather(task, return_exceptions=True)
+        view = self.b.forward_cluster(self.cid)["sessions"][0]
+        self.assertFalse(view["running"])
+        self.assertEqual(view["phase"], "paused")
+        self.assertTrue(view["reason"])
+        self.assertEqual(view["pending"], 2)
+
+    async def test_close_waits_for_removed_session_with_reused_id(self):
+        old, client = await self.start()
+        self.b.forward_start({"do": "remove", "id": self.cid})
+        cid = self.b.forward_add([1], "https://t.me/other/3", self.b.forward_links("@other"))
+        self.assertEqual(self.b.forward_sessions(cid)[0]["id"], self.sid)
+        await self.close()
+        self.assertTrue(old.done())
+        self.assertFalse(client.path.exists())
+        reopened = backend.Backend(self.b.folder)
+        try:
+            self.assertEqual(reopened.forward_session(self.sid)["phase"], "ready")
+        finally:
+            await reopened.close()
+
+    async def test_active_sibling_blocks_replacement_of_shared_queue(self):
+        self.b.forward_session_add(self.cid, 2)
+        (self.b.folder / "slot-2.session").write_bytes(b"authorized")
+        with self.b.db:
+            self.b.db.execute("INSERT INTO accounts(slot,name,state) VALUES(1,'','saved')")
+        sid = self.b.forward_sessions(self.cid)[1]["id"]
+        self.b.factory = ForwardFake
+        self.b.forward_start({"do": "start", "session": sid})
+        self.addAsyncCleanup(self.finish, self.b.forward_tasks[sid])
+        with self.assertRaisesRegex(backend.Problem, "đang gửi"):
+            self.b.forward_check({"id": self.cid, "slots": [1],
+                                  "groups": "@other", "link": "https://t.me/other/3"})
+
+    async def test_running_queue_reads_keys_without_materializing_detail_rows(self):
+        self.b.factory = ForwardFake
+        ForwardFake.reset(self.b)
+        self.b.forward_start({"do": "start"})
+        task = self.b.forward_tasks[self.sid]
+        self.addAsyncCleanup(self.finish, task)
+        reads = []
+        self.b.db.set_trace_callback(reads.append)
+        async with asyncio.timeout(3):
+            while not ForwardFake.sends:
+                await asyncio.sleep(.01)
+        self.b.db.set_trace_callback(None)
+        details = [sql for sql in reads if sql.startswith("SELECT") and
+                   "FROM forward_group" in sql and "link" in sql]
+        self.assertEqual(details, [])
