@@ -1,5 +1,5 @@
 // Exercise the actual inline controller against the live loopback server, with a minimal DOM.
-import {runInNewContext} from "node:vm";
+import {runInNewContext, runInContext} from "node:vm";
 import {strict as assert} from "node:assert";
 import {setTimeout as delay} from "node:timers/promises";
 const origin=process.env.TEST_ORIGIN;
@@ -499,22 +499,125 @@ assert.equal($("accounts").children[0].children[0].textContent,"Chưa có tài k
 assert.equal($("count").textContent,"0 tài khoản đã lưu · 0 đang kết nối");
 assert($("bulkForget").disabled);
 assert.equal(writes,1);
-// A cluster held by a Telegram FloodWait keeps its progress, says why it is
-// waiting with a countdown, and still offers Dừng instead of looking idle.
+// A cluster card is a summary of the whole cluster: aggregate state counts,
+// totals and a percent bar. One session's hold, countdown or reason never sits
+// on the card; that detail lives in "Chi tiết cụm", one click away.
 assert.equal(typeof ctx.drawForwardClusters,"function","forward card drawer");
 assert.equal(ctx.forwardClock(30838),"8:33:58","long wait shows hours");
 assert.equal(ctx.forwardClock(179),"2:59","short wait stays m:ss");
-ctx.drawForwardClusters([{id:9,slot:17,link:"https://t.me/kenh/12",round:5,phase:"running",
- running:true,hold:"flood",reason:"Telegram yêu cầu đợi 8 giờ 33 phút. Cụm tự chạy tiếp khi hết đợi.",
- next_in:30838,done:2,pending:27,skipped:1,total:30,items:[]}]);
+const holdText="Telegram yêu cầu đợi 8 giờ 33 phút. Cụm tự chạy tiếp khi hết đợi.";
+const seededSessions=[
+ {id:31,cluster:10,slot:1,round:5,phase:"running",running:true,hold:"",reason:"",
+  next_in:40,done:3,pending:1,skipped:1,total:5,
+  items:[{key:"u:a",link:"https://t.me/nhoma",state:"sent",note:""},
+         {key:"u:b",link:"https://t.me/nhomb",state:"sent",note:""},
+         {key:"u:c",link:"https://t.me/nhomc",state:"sent",note:""},
+         {key:"u:d",link:"https://t.me/nhomd",state:"skipped",note:"Nhóm riêng tư, tài khoản không tự vào được."},
+         {key:"u:e",link:"https://t.me/nhome",state:"pending",note:""}]},
+ {id:32,cluster:10,slot:2,round:6,phase:"running",running:true,hold:"flood",reason:holdText,
+  next_in:30838,done:0,pending:1,skipped:0,total:1,
+  items:[{key:"u:a",link:"https://t.me/nhoma",state:"pending",note:"Mất kết nối tới Telegram."}]}];
+const seededCluster={id:10,link:"https://t.me/kenh/12",created:0,phase:"running",running:true,
+ sending:1,holding:1,paused:0,done:3,pending:2,skipped:1,total:6,percent:50,count:2,
+ sessions:seededSessions};
+ctx.drawForwardClusters([seededCluster]);
 const holdCard=$("forwardClusterList").children[0];
-assert.equal(holdCard.children[0].children[1].textContent,"chờ Telegram","held chip");
-assert(holdCard.children[0].children[1].className.includes("wait"),"held chip uses wait tone");
-const holdMeta=holdCard.children[1].children[1].textContent;
-assert(holdMeta.includes("chờ Telegram 8:33:58"),"hold countdown: "+holdMeta);
-assert(holdMeta.includes("2/30 nhóm"),"progress stays: "+holdMeta);
-assert(holdCard.children[1].children[2].textContent.includes("tự chạy tiếp"),"reason on card");
-assert.equal(holdCard.children[3].children[0].textContent,"Dừng","held cluster offers Dừng");
+assert.equal(holdCard.children[0].children[1].textContent,"đang gửi","cluster chip from aggregates");
+assert(holdCard.children[0].children[1].className.includes("run"),"sending chip uses run tone");
+const holdBody=holdCard.children[1];
+assert(holdBody.children[0].textContent.includes("t.me/"),"card still names the post");
+assert(holdBody.children[1].textContent.includes("1 phiên đang gửi · 1 chờ Telegram"),
+ "aggregate state line: "+holdBody.children[1].textContent);
+assert(holdBody.children[2].textContent.includes("Đã gửi 3 · Bỏ qua 1"),
+ "aggregate totals: "+holdBody.children[2].textContent);
+const cardText=holdBody.children.map(c=>c.textContent).join(" | ");
+assert(!/chờ Telegram \d/.test(cardText),"no session countdown on the card: "+cardText);
+assert(!/\d+\/\d+/.test(cardText),"no fraction on the card: "+cardText);
+assert.equal(holdCard.children[2].children[0].style.width,"50%","bar follows cluster percent");
+assert.equal(holdCard.children[3].children[3].textContent,"50%","footer percent");
+assert.equal(holdCard.children[3].children[0].textContent,"Dừng","running cluster offers Dừng");
+assert.equal(holdBody.children.length,3,"card has no per-session reason line");
+// Chip priority follows what the cluster as a whole is doing.
+const chipClusters=[
+ {id:21,link:"https://t.me/kenh/12",phase:"running",running:true,sending:0,holding:1,paused:0,
+  done:0,pending:10,skipped:0,total:10,percent:0,count:1,sessions:[{id:41,slot:1,hold:"flood",running:true}]},
+ {id:22,link:"https://t.me/kenh/12",phase:"paused",running:false,sending:0,holding:0,paused:1,
+  done:5,pending:5,skipped:0,total:10,percent:50,count:1,sessions:[{id:42,slot:1,phase:"paused"}]},
+ {id:23,link:"https://t.me/kenh/12",phase:"ready",running:false,sending:0,holding:0,paused:0,
+  done:10,pending:0,skipped:0,total:10,percent:100,count:1,sessions:[{id:43,slot:1,phase:"ready"}]},
+ {id:24,link:"https://t.me/kenh/12",phase:"ready",running:false,sending:0,holding:0,paused:0,
+  done:0,pending:10,skipped:0,total:10,percent:0,count:1,sessions:[{id:44,slot:1,phase:"ready"}]}];
+ctx.drawForwardClusters(chipClusters);
+const chipAt=n=>$("forwardClusterList").children[n].children[0].children[1];
+assert.equal(chipAt(0).textContent,"chờ Telegram","only holding reads as waiting");
+assert.equal(chipAt(1).textContent,"tạm dừng","paused cluster reads paused");
+assert.equal(chipAt(2).textContent,"xong vòng","done cluster reads finished");
+assert.equal(chipAt(3).textContent,"sẵn sàng","fresh cluster reads ready");
+// Detail dialog: one row per account, each with its own state, countdown and
+// reason; picking an account shows that account's own group rows.
+runInContext("data={forward:{clusters:"+JSON.stringify([seededCluster])+"}};",ctx);
+ctx.openForwardView(10);
+assert.equal($("forwardViewDialog").open,true,"detail opens from the card");
+assert($("forwardViewMeta").textContent.includes("Đã gửi 3 · Bỏ qua 1"),
+ "detail meta totals: "+$("forwardViewMeta").textContent);
+assert($("forwardViewMeta").textContent.includes("1 phiên đang gửi · 1 chờ Telegram"),
+ "detail meta summary: "+$("forwardViewMeta").textContent);
+let sessionRows=$("forwardViewSessionList").children;
+assert.equal(sessionRows.length,2,"one row per account");
+assert(sessionRows[0].children[0].children[0].textContent.includes("#1"),"first account named");
+assert.equal(sessionRows[0].children[0].children[1].textContent,"đang gửi","first account chip");
+assert(sessionRows[1].children[0].children[0].textContent.includes("#2"),"second account named");
+assert.equal(sessionRows[1].children[0].children[1].textContent,"chờ Telegram","held account chip");
+assert(sessionRows[1].children[1].textContent.includes("0/1 nhóm"),
+ "held account keeps its own counts: "+sessionRows[1].children[1].textContent);
+assert(sessionRows[1].children[1].textContent.includes("chờ 8:33:58"),
+ "held account countdown: "+sessionRows[1].children[1].textContent);
+const heldWhy=sessionRows[1].children[2];
+assert(heldWhy.className.includes("fw-why"),"session reason is a clamped line");
+assert.equal(heldWhy.title,holdText,"session reason tooltip keeps the full text");
+assert(heldWhy.textContent.includes("tự chạy tiếp"),"session reason text is the server's");
+assert.equal(sessionRows[1].children[sessionRows[1].children.length-1].children[0].textContent,
+ "Dừng","held account can be stopped");
+assert.equal(sessionRows[0].children[sessionRows[0].children.length-1].children[0].textContent,
+ "Dừng","sending account can be stopped");
+// The dialog opens on the first account: its 5 rows.
+assert.equal($("forwardViewList").children.length,5,"detail lists the picked account's groups");
+// Selecting the second account switches the group rows to its own list only.
+sessionRows[1].onclick();
+sessionRows=$("forwardViewSessionList").children;
+assert(sessionRows[1].className.includes("picked"),"picked account is marked");
+assert(sessionRows[1].getAttribute("aria-pressed")==="true","picked account is pressed");
+assert.equal($("forwardViewList").children.length,1,"second account has its own row set");
+assert($("forwardViewList").children[0].children[2].textContent.includes("Mất kết nối"),
+ "second account's row note follows the account");
+// Back to the first account and its filters.
+sessionRows[0].onclick();
+assert.equal($("forwardViewList").children.length,5,"first account rows return");
+$("forwardViewFilter").value="sent";$("forwardViewFilter").onchange();
+assert.equal($("forwardViewList").children.length,3,"sent filter keeps sent rows");
+assert($("forwardViewList").children.every(r=>r.className.includes("sent")),"only sent rows");
+$("forwardViewFilter").value="skipped";$("forwardViewFilter").onchange();
+assert.equal($("forwardViewList").children.length,1,"skipped filter keeps skipped rows");
+const skippedRow=$("forwardViewList").children[0];
+assert(skippedRow.children[2].className.includes("fw-why"),"row reason is a clamped line");
+assert.equal(skippedRow.children[2].title,"Nhóm riêng tư, tài khoản không tự vào được.",
+ "row reason tooltip keeps the full note");
+$("forwardViewFilter").value="pending";$("forwardViewFilter").onchange();
+assert.equal($("forwardViewList").children.length,1,"pending filter keeps pending rows");
+assert($("forwardViewList").children[0].className.includes("pending"),"only pending rows");
+$("forwardViewFilter").value="";$("forwardViewFilter").onchange();
+assert.equal($("forwardViewList").children.length,5,"empty filter shows every row");
+assert.equal($("forwardViewStop").hidden,false,"running cluster offers Dừng in the dialog");
+assert("forwardViewEdit" in ids,"edit button stays");
+assert("forwardViewCloseFoot" in ids,"close button stays");
+$("forwardViewClose").onclick();
+assert.equal($("forwardViewDialog").open,false,"close leaves the detail");
+// A paused, stopped cluster has no Dừng button in its dialog.
+runInContext("data={forward:{clusters:"+JSON.stringify([chipClusters[1]])+"}};",ctx);
+ctx.openForwardView(22);
+assert.equal($("forwardViewStop").hidden,true,"stopped cluster hides Dừng");
+assert.equal($("forwardViewFilter").value,"","filter resets on open");
+$("forwardViewCloseFoot").onclick();
 const fresh=Object.fromEntries(Object.keys(ids).map(id=>[id,new Element()]));
 const next={...ctx,location:{hash:"",pathname:"/desktop/panel"},document:{...ctx.document,getElementById:id=>fresh[id]},setInterval(){}};
 runInNewContext(source,next);

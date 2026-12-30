@@ -347,9 +347,9 @@ html[data-view=forward] #forwardPage{display:grid;gap:10px;padding:10px 12px;ali
 .fw-card-body small{color:var(--sub);font-size:11.5px;overflow-wrap:anywhere}
 .fw-card-body small.pause{color:var(--warn)}
 .fw-card-body small.fail{color:var(--error)}
-/* A card is a summary: a long reason is cut at two lines and its full text
-   lives in "Chi tiết cụm", which is one click away on the same card. */
-.fw-card-why{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
+/* A card is a summary: sessions, totals, a bar. Per-account reasons and
+   countdowns live in "Chi tiết cụm", one click away on the same card. */
+.fw-card-totals{font-variant-numeric:tabular-nums}
 .fw-card-bar{height:4px;border-radius:2px;background:var(--control);overflow:hidden}
 .fw-card-bar span{display:block;height:100%;background:var(--ok)}
 .fw-card-foot{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
@@ -373,6 +373,11 @@ html[data-view=forward] #forwardPage{display:grid;gap:10px;padding:10px 12px;ali
 .cluster-chip{font:600 10.5px var(--mono);padding:2px 6px;border-radius:2px;background:var(--tint);color:var(--tone);white-space:nowrap}
 .cluster-chip.run{background:color-mix(in srgb,var(--ok) 18%,transparent);color:var(--ok)}
 .cluster-chip.wait{background:var(--tint);color:var(--sub)}
+.cluster-chip.pause{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn)}
+.fw-why{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fw-view-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:2px 0}
+.fw-view-tools label{font:10px var(--mono);letter-spacing:.4px;text-transform:uppercase;color:var(--sub)}
+.fw-view-tools select{font:12px var(--mono);background:var(--card);color:var(--fg);border:1px solid var(--line-strong);border-radius:2px;padding:4px 6px;min-height:28px}
 #forwardInvalidBox summary{padding:3px 0;font:11.5px var(--mono);color:var(--sub)}
 #forwardInvalid{margin:4px 0 0;padding:0;list-style:none;display:grid;gap:3px;max-height:150px;overflow:auto}
 #forwardInvalid li{display:flex;justify-content:space-between;gap:8px;padding:4px 7px;border:1px solid var(--line);border-radius:2px;background:var(--card);font-size:11.5px}
@@ -630,10 +635,18 @@ html[data-standalone] .top{max-width:1090px;margin:auto;padding:2px 26px}
 </div>
 <div class="body">
 <p class="sub" id="forwardViewMeta"></p>
-<p class="fw-reason" id="forwardViewReason" role="alert"></p>
 <div class="fw-sessions" id="forwardViewSessions" hidden>
-<div class="fw-row fw-row-head"><span>Tài khoản</span><span>Trạng thái</span><span>Nhóm</span></div>
+<div class="fw-row fw-row-head"><span>Tài khoản</span><span>Trạng thái</span><span>Tiến độ</span></div>
 <ul id="forwardViewSessionList"></ul>
+</div>
+<div class="fw-view-tools">
+<label for="forwardViewFilter">Lọc nhóm</label>
+<select id="forwardViewFilter" aria-label="Lọc nhóm theo trạng thái">
+<option value="">Tất cả</option>
+<option value="sent">Đã gửi</option>
+<option value="skipped">Bỏ qua</option>
+<option value="pending">Chờ gửi</option>
+</select>
 </div>
 <div class="fw-rows" id="forwardViewRows" hidden>
 <div class="fw-row fw-row-head"><span>Nhóm</span><span>Trạng thái</span><span>Lý do</span></div>
@@ -1902,7 +1915,7 @@ modal.oncancel=e=>{e.preventDefault();cancel()};
 // The backend owns each cluster's queue, round and countdown. This page lists
 // the clusters, lets one be added or picked for editing, and sends every
 // action with the cluster id it belongs to.
-const forwardState={touched:false,dirty:false,savedSig:"",rowsSig:"",groupSig:"",checkNote:null,invalid:[],error:"",cid:0,listSig:"",editing:0,view:0};
+const forwardState={touched:false,dirty:false,savedSig:"",rowsSig:"",groupSig:"",checkNote:null,invalid:[],error:"",cid:0,listSig:"",editing:0,view:0,focus:0,filter:""};
 // One click ticks every free account; there is no cap on the count, the same
 // way nothing else in DEXTER truncates a selection at a fixed number.
 function forwardSlotLabel(a){
@@ -1921,9 +1934,19 @@ function forwardClock(seconds){
  return h?h+":"+String(m).padStart(2,"0")+":"+String(s).padStart(2,"0")
   :m+":"+String(s).padStart(2,"0");
 }
+// The chip speaks for the whole cluster from its aggregate counts: one held
+// account does not turn a cluster that is still sending into a wait, and a
+// held-only cluster says it is waiting.
 function forwardChipLabel(c){
- return c.hold?"chờ Telegram":c.running?"đang gửi":c.phase==="paused"?"tạm dừng":
-  (c.pending||0)===0&&(c.total||0)>0?"xong vòng":"sẵn sàng";
+ if((c.sending||0)>0||(c.running&&!(c.holding>0)))return "đang gửi";
+ if((c.holding||0)>0)return "chờ Telegram";
+ if((c.paused||0)>0||c.phase==="paused")return "tạm dừng";
+ return (c.pending||0)===0&&(c.total||0)>0?"xong vòng":"sẵn sàng";
+}
+function forwardClusterChipClass(c){
+ const label=forwardChipLabel(c);
+ return "cluster-chip"+(label==="đang gửi"?" run":
+  (label==="chờ Telegram"||label==="xong vòng")?" wait":label==="tạm dừng"?" pause":"");
 }
 // A cluster is many independent sessions; the card names how they are doing
 // so one account's wait or pause never reads as the whole job stopping.
@@ -1938,16 +1961,24 @@ function forwardSessionChip(s){
  return s.hold?"chờ Telegram":s.running?"đang gửi":s.phase==="paused"?"tạm dừng":
   (s.pending||0)===0&&(s.total||0)>0?"xong vòng":"sẵn sàng";
 }
-// One row per account: its own progress, its own countdown, its own Dừng.
+// One row per account: its own progress, its own countdown, its own reason and
+// its own Dừng. Clicking a row picks that account's group list.
 function drawForwardSessions(c){
  const sessions=c.sessions||[];
  const box=$("forwardViewSessions"),list=$("forwardViewSessionList");
  if(!box||!list)return;
  box.hidden=!sessions.length;
  list.replaceChildren();
+ if(!sessions.some(s=>s.id===forwardState.focus))
+  forwardState.focus=sessions.length?sessions[0].id:0;
  for(const s of sessions){
-  const li=add("li","","fw-session");
+  const picked=s.id===forwardState.focus;
+  const li=add("li","","fw-session"+(picked?" picked":""));
   li.dataset.sid=String(s.id);
+  li.tabIndex=0;
+  li.setAttribute("aria-pressed",picked?"true":"false");
+  li.onclick=()=>{forwardState.focus=s.id;drawForwardView()};
+  li.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();forwardState.focus=s.id;drawForwardView()}};
   const head=add("div","","fw-session-top");
   head.append(add("b","#"+s.slot),add("span",forwardSessionChip(s),"cluster-chip"+
    (s.running&&!s.hold?" run":"")+((s.hold||(!s.running&&(s.pending||0)===0&&(s.total||0)>0))?" wait":"")));
@@ -1960,16 +1991,39 @@ function drawForwardSessions(c){
   else if(!s.running&&s.phase==="paused")small.classList.add("pause");
   li.append(small);
   if(s.reason){
-   const why=add("small",s.reason,"fail fw-card-why");
+   const why=add("small",s.reason,"fail fw-why");
+   why.title=s.reason;
    li.append(why);
   }
   const foot=add("div","","fw-card-foot");
   const btn=add("button",s.running?"Dừng":"Bắt đầu","ghost");
   btn.type="button";
   btn.disabled=busy;
-  btn.onclick=()=>forwardSend({do:s.running?"stop":"start",id:c.id,session:s.id});
+  btn.onclick=e=>{if(e&&e.stopPropagation)e.stopPropagation();
+   return forwardSend({do:s.running?"stop":"start",id:c.id,session:s.id})};
   foot.append(btn);
   li.append(foot);
+  list.append(li);
+ }
+}
+// The group rows of the account picked in the detail dialog, narrowed by the
+// filter box. Each row keeps the full note in its tooltip while the screen
+// shows one clamped line.
+function drawForwardViewRows(c){
+ const sessions=c.sessions||[];
+ const s=sessions.find(x=>x.id===forwardState.focus)||sessions[0]||null;
+ const items=(s&&s.items)||[];
+ const words={pending:"Chờ gửi",sent:"Đã gửi",skipped:"Bỏ qua"};
+ const filter=forwardState.filter||"";
+ const rows=filter?items.filter(r=>(r.state||"pending")===filter):items;
+ const list=$("forwardViewList");list.replaceChildren();
+ $("forwardViewRows").hidden=!items.length;
+ $("forwardViewEmpty").hidden=!!items.length;
+ for(const r of rows){
+  const li=add("li","","fw-row "+(r.state||"pending"));
+  const why=add("small",r.note||"","fw-why");
+  why.title=r.note||"";
+  li.append(add("b",r.link||r.key),add("span",words[r.state]||r.state||"","fw-state"),why);
   list.append(li);
  }
 }
@@ -1996,7 +2050,8 @@ function forwardCurrent(){
 function forwardChanged(f){
  if(!f)return !!forwardState.dirty;
  const form=forwardForm();
- const sameSlot=form.slots.length===1&&form.slots[0]===(f.slot||0);
+ const first=(f.sessions||[])[0]||{};
+ const sameSlot=form.slots.length===1&&form.slots[0]===Number(first.slot||0);
  return forwardState.dirty||!sameSlot||form.link!==(f.link||"");
 }
 function forwardResetGroupPick(){
@@ -2012,11 +2067,13 @@ function forwardClearForm(){
 }
 function forwardLoadForm(f){
  if(!f)return;
- for(const o of $("forwardSlot").children||[])o.selected=Number(o.value)===Number(f.slot||0);
+ const first=(f.sessions||[])[0]||{};
+ const slot=Number(first.slot||0);
+ for(const o of $("forwardSlot").children||[])o.selected=Number(o.value)===slot;
  $("forwardPost").value=f.link||"";
  // Every session of a cluster walks the same list, so the form shows one
  // session's rows instead of all of them concatenated.
- const rows=f.session&&Array.isArray(f.session)?f.session:(f.sessions||[])[0]?.items||f.items||[];
+ const rows=first.items||[];
  $("forwardList").value=rows.map(r=>r.link||r.key).join("\n");
  forwardState.editing=f.id||0;forwardState.dirty=false;forwardState.invalid=[];
  forwardState.checkNote=null;forwardState.error="";forwardState.touched=true;
@@ -2024,7 +2081,8 @@ function forwardLoadForm(f){
 }
 function drawForwardClusters(clusters){
  const cid=forwardState.editing;
- const sig=JSON.stringify(clusters.map(c=>[c.id,c.slot,c.link,c.round,c.phase,c.done,c.pending,c.skipped,c.next_in,c.running,c.hold,c.reason]));
+ const sig=JSON.stringify(clusters.map(c=>[c.id,c.link,c.count,c.phase,c.running,c.sending,
+  c.holding,c.paused,c.done,c.pending,c.skipped,c.total,c.percent]));
  if(sig===forwardState.listSig)return;
  forwardState.listSig=sig;
  const ul=$("forwardClusterList");ul.replaceChildren();
@@ -2044,37 +2102,24 @@ function drawForwardClusters(clusters){
   li.onclick=e=>{if(!e.target.closest("button"))open()};
   li.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();open()}};
   const top=add("div","","fw-card-top");
-  const count=(c.sessions||[]).length;
+  const count=c.count||(c.sessions||[]).length;
   top.append(add("b","Cụm #"+c.id+(count?" · "+count+" tài khoản":"")));
-  const chip=add("span",forwardChipLabel(c),
-   "cluster-chip"+(c.running&&!c.hold?" run":"")+
-   ((c.hold||(!c.running&&(c.pending||0)===0&&(c.total||0)>0))?" wait":""));
-  top.append(chip);
+  top.append(add("span",forwardChipLabel(c),forwardClusterChipClass(c)));
   li.append(top);
   const body=add("div","","fw-card-body");
   let line=c.link?c.link.replace("https://t.me/","t.me/"):"Chưa có bài viết";
   body.append(add("b",line));
-  let meta=(c.done||0)+"/"+(c.total||0)+" nhóm";
-  if(c.skipped)meta+=" · "+c.skipped+" bỏ qua";
   const parts=forwardSessionSummary(c);
-  if(parts)meta+=" · "+parts;
-  if(c.running&&c.next_in>0){
-   const left=Number(c.next_in);
-   meta+=c.hold?" · chờ Telegram "+forwardClock(left):" · kế tiếp "+forwardClock(left);
+  if(parts){
+   const st=add("small",parts);
+   if(!c.running&&(c.paused||0)>0)st.classList.add("pause");
+   body.append(st);
   }
-  const small=add("small",meta);
-  if(c.reason)small.classList.add("fail");
-  else if(!c.running&&c.phase==="paused")small.classList.add("pause");
-  body.append(small);
+  body.append(add("small","Đã gửi "+(c.done||0)+" · Bỏ qua "+(c.skipped||0),"fw-card-totals"));
   li.append(body);
-  if(c.reason){
-   const why=add("small",c.reason);
-   why.classList.add("fail","fw-card-why");
-   body.append(why);
-  }
   const bar=add("div","","fw-card-bar");
   const fill=add("span");
-  const pct=c.total?Math.round(((c.done||0)+(c.skipped||0))*100/c.total):0;
+  const pct=Number(c.percent)||0;
   fill.style.width=pct+"%";
   bar.append(fill);
   li.append(bar);
@@ -2116,42 +2161,40 @@ function closeForwardForm(){
  forwardState.invalid=[];forwardState.error="";forwardState.checkNote=null;
  forwardResetGroupPick();drawForward();
 }
-function openForwardView(cid){
- const c=forwardCluster(cid);
+function drawForwardView(){
+ const c=forwardCluster(forwardState.view);
  if(!c)return;
- forwardState.view=cid;
- const count=(c.sessions||[]).length;
- $("forwardViewTitle").textContent="Cụm #"+c.id+(count?" · "+count+" tài khoản":"");
+ const sessions=c.sessions||[];
+ if(!sessions.some(s=>s.id===forwardState.focus))
+  forwardState.focus=sessions.length?sessions[0].id:0;
+ $("forwardViewTitle").textContent="Cụm #"+c.id+(sessions.length?" · "+sessions.length+" tài khoản":"");
  $("forwardViewChip").textContent=forwardChipLabel(c);
- let meta=(c.done||0)+"/"+(c.total||0)+" nhóm";
- if(c.skipped)meta+=" · "+c.skipped+" bỏ qua";
+ let meta="Đã gửi "+(c.done||0)+" · Bỏ qua "+(c.skipped||0)+" · tổng "+(c.total||0)+" nhóm";
  const parts=forwardSessionSummary(c);
  if(parts)meta+=" · "+parts;
  if(c.link)meta+=" · "+c.link;
  $("forwardViewMeta").textContent=meta;
  drawForwardSessions(c);
- $("forwardViewReason").textContent=c.reason||"";
- const words={pending:"Chờ gửi",sent:"Đã gửi",skipped:"Bỏ qua"};
- const items=c.items||[];
- const list=$("forwardViewList");list.replaceChildren();
- $("forwardViewRows").hidden=!items.length;
- $("forwardViewEmpty").hidden=!!items.length;
- for(const r of items){
-  const li=add("li","","fw-row "+(r.state||"pending"));
-  li.append(add("b",r.link||r.key),add("span",words[r.state]||r.state||"","fw-state"),
-   add("small",r.note||""));
-  list.append(li);
- }
+ drawForwardViewRows(c);
  $("forwardViewStop").hidden=!c.running;
  $("forwardViewStop").onclick=()=>forwardSend({do:"stop",id:c.id});
  $("forwardViewEdit").onclick=()=>{closeForwardView();openForwardForm(c)};
+}
+function openForwardView(cid){
+ const c=forwardCluster(cid);
+ if(!c)return;
+ forwardState.view=cid;
+ forwardState.focus=(c.sessions||[])[0]?.id||0;
+ forwardState.filter="";
+ if($("forwardViewFilter"))$("forwardViewFilter").value="";
  const dlg=$("forwardViewDialog");
  if(!dlg.open)dlg.showModal();
+ drawForwardView();
 }
 function closeForwardView(){
  const dlg=$("forwardViewDialog");
  if(dlg.open)dlg.close();
- forwardState.view=0;
+ forwardState.view=0;forwardState.focus=0;forwardState.filter="";
 }
 function drawForward(){
  if(!data||!data.forward)return;
@@ -2164,9 +2207,10 @@ function drawForward(){
  // The form edits one cluster. With none picked it starts a new one.
  const f=forwardCurrent();
  const running=!!(f&&f.running);
- const items=(f&&f.items)||[];
+ const first=((f&&f.sessions)||[])[0]||null;
+ const items=(first&&first.items)||[];
  const total=f?f.total||0:0,pending=f?f.pending||0:0,done=f?f.done||0:0;
- const skipped=items.filter(r=>r.state==="skipped").length;
+ const skipped=f?f.skipped||0:0;
  // Account picker: rebuilt only when the server's list changes, keeping the
  // selection. Accounts already owned by another cluster are marked and locked,
  // except the one this cluster is editing.
@@ -2241,23 +2285,16 @@ function drawForward(){
  $("forwardClear").textContent=f?"Bỏ chọn cụm":"Xoá danh sách";
  $("forwardCheck").disabled=running||busy||!saved.length;
  let chip=clusters.length?clusters.length+" cụm":"Chưa có cụm";
- const holding=!!(f&&f.hold);
+ const holding=!!(f&&(f.holding||0)>0);
  if(running)chip=holding?"Chờ Telegram":"Đang gửi";
  $("forwardChip").textContent=chip;
  $("forwardProgress").textContent=f?(done+"/"+total+(skipped?" · "+skipped+" bỏ qua":"")):"0/0";
  let statusText;
- if(running&&holding){
-  statusText="Cụm #"+f.id+" đang đợi Telegram "+
-   (f.next_in>0?forwardClock(f.next_in):"…")+": đã gửi "+done+"/"+total;
-  if(skipped)statusText+=" · "+skipped+" bỏ qua";
-  statusText+=" · sẽ tự chạy tiếp khi hết đợi.";
- }else if(running){
-  statusText="Cụm #"+f.id+" đang gửi "+done+"/"+total;
-  if(skipped)statusText+=" · "+skipped+" bỏ qua";
-  if(f.next_in>0){
-   const left=Number(f.next_in);
-   statusText+=" · nhóm kế tiếp sau "+forwardClock(left);
-  }else statusText+=" · đang chuẩn bị nhóm kế tiếp…";
+ if(running){
+  statusText="Cụm #"+f.id+" đang gửi: "+done+" đã gửi, "+skipped+" bỏ qua, "+pending+" nhóm chờ";
+  const parts=forwardSessionSummary(f);
+  if(parts)statusText+=" · "+parts;
+  statusText+=".";
  }else if(!f)statusText=clusters.length
   ?("Đang có "+clusters.length+" cụm. Chọn một cụm ở danh sách bên trên hoặc điền form để thêm cụm mới.")
   :"Chưa có cụm nào. Chọn tài khoản, dán link bài và danh sách nhóm để tạo cụm đầu tiên.";
@@ -2265,18 +2302,22 @@ function drawForward(){
  else if(f.phase==="paused"&&pending>0)statusText="Cụm #"+f.id+" đã dừng: "+done+"/"+total+" đã gửi, còn "+pending+" nhóm chờ. Bấm Bắt đầu để chạy lại từ đầu.";
  else statusText="Cụm #"+f.id+" sẵn sàng: "+pending+" nhóm chờ gửi.";
  $("forwardStatus").textContent=statusText;
- $("forwardReason").textContent=forwardState.error||(f?f.reason:"")||"";
- const rowsSig=JSON.stringify([f?f.id:0,f?f.round:0,items.map(r=>[r.key,r.link,r.title,r.state,r.note])]);
+ $("forwardReason").textContent=forwardState.error||"";
+ const rowsSig=JSON.stringify([f?f.id:0,first?first.round:0,items.map(r=>[r.key,r.link,r.title,r.state,r.note])]);
  if(rowsSig!==forwardState.rowsSig){
   forwardState.rowsSig=rowsSig;
   const list=$("forwardRowsList");list.replaceChildren();
   $("forwardRows").hidden=!items.length;
   for(const r of items){
    const li=add("li","","fw-row "+(r.state||"pending"));
-   li.append(add("b",r.link||r.key),add("span",words[r.state]||r.state||"","fw-state"),
-    add("small",r.note||""));
+   const why=add("small",r.note||"","fw-why");
+   why.title=r.note||"";
+   li.append(add("b",r.link||r.key),add("span",words[r.state]||r.state||"","fw-state"),why);
    list.append(li);
   }
+ }
+ if(forwardState.view){
+  if(forwardCluster(forwardState.view))drawForwardView();else closeForwardView();
  }
 }
 async function forwardSend(body){
@@ -2415,6 +2456,10 @@ for(const [id,fn] of [["forwardNew",()=>openForwardForm(null)],
 }
 $("forwardDialog").oncancel=e=>{e.preventDefault();closeForwardForm()};
 $("forwardViewDialog").oncancel=e=>{e.preventDefault();closeForwardView()};
+if($("forwardViewFilter"))$("forwardViewFilter").onchange=()=>{
+ forwardState.filter=$("forwardViewFilter").value||"";
+ drawForwardView();
+};
 let connecting=false,pollTimer=0;
 async function connect(){
  if(connecting)return;

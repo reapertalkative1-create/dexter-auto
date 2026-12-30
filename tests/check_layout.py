@@ -153,20 +153,54 @@ try {
  assert.ok(editScroll.scrollable && editScroll.scrolled,
   "edit form group list cannot scroll: " + JSON.stringify(editScroll));
  await form.locator("#forwardDialogClose").click();
- // A cluster parked by a Telegram FloodWait keeps its counters and shows the
- // wait chip, countdown and reason; Dừng stays available to cancel the wait.
+ // A cluster with one held account and one sending account reads as sending:
+ // the card is a cluster summary, not one account's wait. Countdown and reason
+ // belong to the account rows in the detail dialog.
  const holdCard=panel.locator(".fw-card").nth(1);
- assert.equal((await holdCard.locator(".cluster-chip").textContent()).trim(),"chờ Telegram",
-  "held cluster shows the wait chip");
- const holdMeta=await holdCard.locator(".fw-card-body small").first().textContent();
- assert.ok(holdMeta.includes("chờ Telegram 8:33:58"),"hold countdown on card: "+holdMeta);
- assert.ok(holdMeta.includes("0/60 nhóm"),"hold keeps its counters: "+holdMeta);
- assert.ok(holdMeta.includes("1 phiên đang gửi"),"a held sibling is not counted as sending: "+holdMeta);
- assert.ok(holdMeta.includes("1 chờ Telegram"),"the hold is named once per session: "+holdMeta);
- const holdWhy=await holdCard.locator(".fw-card-why").textContent();
- assert.ok(holdWhy.includes("tự chạy tiếp"),"hold reason on card: "+holdWhy);
+ assert.equal((await holdCard.locator(".cluster-chip").textContent()).trim(),"đang gửi",
+  "a cluster with a sending account reads as sending");
+ const holdBody=await holdCard.locator(".fw-card-body").innerText();
+ assert.ok(holdBody.includes("1 phiên đang gửi"),"sending count on card: "+holdBody);
+ assert.ok(holdBody.includes("1 chờ Telegram"),"hold counted once per account: "+holdBody);
+ assert.ok(holdBody.includes("Đã gửi 0 · Bỏ qua 1"),"aggregate totals on card: "+holdBody);
+ assert.ok(!/chờ Telegram \d/.test(holdBody),"no session countdown on the card: "+holdBody);
+ assert.ok(!/\d+\/\d+/.test(holdBody),"no fraction on the card: "+holdBody);
+ assert.equal(await holdCard.locator(".fw-card-why").count(),0,
+  "no per-session reason on the card");
  assert.equal((await holdCard.locator(".fw-card-foot button").first().textContent()).trim(),"Dừng",
-  "held cluster can still be stopped");
+  "running cluster can still be stopped");
+ // The detail dialog lists one row per account; the held account carries the
+ // live countdown, the server's reason and its own group rows.
+ await holdCard.locator(".fw-card-top").click();
+ await view.waitFor({state:"visible",timeout:8000});
+ const sessionRows=view.locator("#forwardViewSessionList .fw-session");
+ assert.equal(await sessionRows.count(),2,"one row per account");
+ const heldRow=sessionRows.nth(0);
+ const heldText=await heldRow.innerText();
+ assert.ok(heldText.includes("#3"),"held account named: "+heldText);
+ assert.ok(heldText.includes("chờ 8:33:58"),"live FloodWait countdown: "+heldText);
+ assert.ok(heldText.includes("tự chạy tiếp"),"server FloodWait reason on the held account: "+heldText);
+ assert.equal(await heldRow.locator(".fw-why").getAttribute("title"),
+  "Telegram yêu cầu đợi 8 giờ 33 phút. Cụm tự chạy tiếp khi hết đợi.",
+  "full FloodWait reason in the tooltip");
+ await view.locator("#forwardViewFilter").selectOption("skipped");
+ assert.equal(await view.locator("#forwardViewList .fw-row").count(),0,
+  "held account has no skipped rows yet");
+ await sessionRows.nth(1).locator("b").first().click();
+ await view.locator("#forwardViewFilter").selectOption("skipped");
+ assert.equal(await view.locator("#forwardViewList .fw-row").count(),1,
+  "skipped filter keeps only skipped rows");
+ const skipRow=view.locator("#forwardViewList .fw-row").first();
+ assert.ok((await skipRow.innerText()).includes("Nhóm riêng tư"),"skipped reason shown");
+ assert.equal(await skipRow.locator(".fw-why").getAttribute("title"),
+  "Nhóm riêng tư, tài khoản không tự vào được.","full skipped note in the tooltip");
+ await view.locator("#forwardViewFilter").selectOption("pending");
+ assert.equal(await view.locator("#forwardViewList .fw-row").count(),29,
+  "pending filter keeps pending rows");
+ await view.locator("#forwardViewFilter").selectOption("");
+ assert.equal(await view.locator("#forwardViewList .fw-row").count(),30,
+  "empty filter shows every row again");
+ await view.locator("#forwardViewCloseFoot").click();
  console.log("PASS layout: " + n + " rows, status x=" + stateX[0] + ", buttons x=" + actionsX[0]
    + ", frame " + Math.round(frame.width) + "/" + viewport.width
    + ", panel " + Math.round(list.width) + ", pages " + JSON.stringify(pageWidths));
@@ -218,21 +252,28 @@ def seed(c):
             [(f"username:nhom{i}", f"https://t.me/baobanthantai7979yoko{i}", "",
               "sent" if i <= 2 else "pending")
              for i in range(1, 41)])
-    # A second cluster whose first session is parked by a Telegram FloodWait:
-    # the card has to show the wait chip, countdown and reason while the other
-    # session keeps sending and the queue stays untouched.
+    # A second cluster whose first session is parked by a Telegram FloodWait
+    # while the sibling keeps sending: the card speaks for the cluster (one
+    # sending, one waiting) and the account detail carries the countdown and
+    # the server's reason. One skipped group gives the filter something to keep.
     with b.db:
         b.db.execute("INSERT INTO forward_clusters(link,created) VALUES('https://t.me/kenh/99',0)")
         b.db.execute("INSERT INTO forward_sessions(cluster,slot,round,phase,reason)"
                      " VALUES(2,3,3,'running','')")
         b.db.execute("INSERT INTO forward_sessions(cluster,slot,round,phase,reason)"
                      " VALUES(2,4,4,'running','')")
-        for round_no in (3, 4):
-            b.db.executemany(
-                "INSERT INTO forward_group(round,key,link,title,state,note,at)"
-                " VALUES(?,?,?,?,?,'',0)",
-                [(round_no, f"username:nhomc{i}", f"https://t.me/nhomc{i}", "", "pending")
-                 for i in range(1, 31)])
+        b.db.executemany(
+            "INSERT INTO forward_group(round,key,link,title,state,note,at)"
+            " VALUES(3,?,?,?,'pending','',0)",
+            [(f"username:nhomc{i}", f"https://t.me/nhomc{i}", "")
+             for i in range(1, 31)])
+        b.db.executemany(
+            "INSERT INTO forward_group(round,key,link,title,state,note,at)"
+            " VALUES(4,?,?,?,?,?,0)",
+            [(f"username:nhomc{i}", f"https://t.me/nhomc{i}", "",
+              "skipped" if i == 1 else "pending",
+              "Nhóm riêng tư, tài khoản không tự vào được." if i == 1 else "")
+             for i in range(1, 31)])
     b.forward_runs[3]={"id":3,"cluster":2,"session":3,"phase":"running","round":3,
                        "running":True,"hold":"flood","next_in":30838,
                        "reason":"Telegram yêu cầu đợi 8 giờ 33 phút. Cụm tự chạy tiếp khi hết đợi.",
