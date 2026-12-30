@@ -290,12 +290,16 @@ class Controller:
             from urllib.parse import parse_qs, urlparse
             q=parse_qs(urlparse(path).query)
             def one(k,d=""):return (q.get(k) or [d])[0]
+            compact=one("compact")=="1"
             try:
                 offset=int(one("offset","0"));limit=int(one("limit",str(PAGE_SIZE)))
                 group=int(one("group","0"))
+                session=int(one("session","0")) if compact else 0
             except ValueError:raise ValueError()
-            return 200,{**self.backend.snapshot(one("q"),one("state"),one("label"),offset,limit,
-                                                 one("view"),group),"web":self.monitor.snapshot()},""
+            page=self.backend.snapshot(one("q"),one("state"),one("label"),offset,limit,
+                                       one("view"),group,compact=compact,session=session,
+                                       picker=one("picker")=="1")
+            return 200,{**page,"web":self.monitor.snapshot()},""
         if verb!="POST" or h.get("origin")!=self.origin or h.get("content-type","").split(";")[0]!="application/json":
             return 403,{},""
         data=json.loads(body)

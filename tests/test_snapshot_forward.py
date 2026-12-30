@@ -79,6 +79,70 @@ class SnapshotForward(unittest.TestCase):
             self.assertEqual(plain[key], forward[key])
         self.assertEqual(plain["accounts"], forward["accounts"])
 
+    def test_compact_manager_skips_queues_and_picker_is_opt_in(self):
+        self.b.forward_add([1], "https://t.me/kenh/12", self.b.forward_links("@nhoma"))
+        calls = self.spy()
+        reads = []
+        self.b.db.set_trace_callback(reads.append)
+        manager = self.b.snapshot(compact=True)
+        self.b.db.set_trace_callback(None)
+        self.assertIsNone(manager["forward"])
+        self.assertFalse(any("forward_group" in sql for sql in reads))
+        cards = self.b.snapshot(view="forward", compact=True)["forward"]
+        self.assertEqual(cards["saved"], [])
+        self.assertEqual(calls, [])
+        picker = self.b.snapshot(view="forward", compact=True, picker=True)["forward"]
+        self.assertEqual(picker["slots"], [1, 2])
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn("items", picker["clusters"][0]["sessions"][0])
+
+    def test_compact_totals_follow_marks_rounds_edits_and_reused_ids(self):
+        def totals():
+            card = self.b.snapshot(view="forward", compact=True)["forward"]["clusters"][0]
+            return card["total"], card["done"], card["skipped"], card["pending"]
+
+        groups = self.b.forward_links("@nhoma\n@nhomb")
+        cid = self.b.forward_add([1, 2], "https://t.me/kenh/12", groups)
+        self.assertEqual(totals(), (4, 0, 0, 4))
+        self.b.forward_mark(1, "username:nhoma", "sent")
+        self.b.forward_mark(2, "username:nhomb", "skipped", "Không truy cập được.")
+        self.assertEqual(totals(), (4, 1, 1, 2))
+        self.b.forward_cycle(1)
+        self.assertEqual(totals(), (4, 0, 1, 3))
+        self.b.forward_replace(cid, "https://t.me/other/12", groups[:1])
+        self.assertEqual(totals(), (2, 0, 0, 2))
+        self.b.forward_remove(cid)
+        self.b.forward_add([1], "https://t.me/kenh/12", groups[:1])
+        self.assertEqual(totals(), (1, 0, 0, 1))
+        self.b.forward_clear()
+        self.assertEqual(self.b.snapshot(view="forward", compact=True)["forward"]["clusters"], [])
+
+    def test_repeated_compact_reads_only_recount_the_changed_round(self):
+        self.b.forward_add([1, 2], "https://t.me/kenh/12", self.b.forward_links("@nhoma\n@nhomb"))
+        def count_reads():
+            reads = []
+            self.b.db.set_trace_callback(reads.append)
+            self.b.snapshot(view="forward", compact=True)
+            self.b.db.set_trace_callback(None)
+            return [sql for sql in reads if "FROM forward_group" in sql]
+        count_reads()
+        self.assertEqual(count_reads(), [])
+        self.b.forward_mark(2, "username:nhoma", "sent")
+        self.assertLessEqual(len(count_reads()), 1)
+        self.assertEqual(count_reads(), [])
+
+    def test_rebuilding_rounds_does_not_load_details_or_keep_old_counters(self):
+        self.b.forward_add([1], "https://t.me/kenh/12", self.b.forward_links("@nhoma\n@nhomb"))
+        reads = []
+        self.b.db.set_trace_callback(reads.append)
+        for _ in range(20):
+            self.assertEqual(self.b.forward_cycle(1), 2)
+        self.b.db.set_trace_callback(None)
+        self.assertFalse(any("SELECT key,link" in sql for sql in reads))
+        self.assertLessEqual(len(self.b._forward_totals), 1)
+        self.b.forward_clear()
+        self.assertEqual(len(self.b._forward_totals), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

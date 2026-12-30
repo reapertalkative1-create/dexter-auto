@@ -1724,6 +1724,56 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cleared["count"],0)
         self.assertEqual(self.b.forward_restore()["link"],"")
 
+    async def test_compact_panel_only_loads_one_requested_queue(self):
+        groups=self.b.forward_links("\n".join(f"@testgroup{i:03d}" for i in range(131)))
+        cid=self.b.forward_add([1,2,3],"https://t.me/kenh/12",groups)
+        sid=self.b.forward_sessions(cid)[1]["id"]
+        self.b.forward_mark(2,groups[0]["key"],"sent")
+        for query,expected in [("?compact=1",0),("?compact=1&view=forward",0),
+                               ("?compact=1&view=forward&session=9999",0),
+                               (f"?compact=1&view=forward&session={sid}",131),
+                               ("?view=forward",393)]:
+            with self.subTest(query=query):
+                code,result=await self.request("/accounts"+query)
+                self.assertEqual(code,200)
+                status=result.get("forward") or {}
+                queues=[s for c in status.get("clusters",[]) for s in c["sessions"]]
+                self.assertEqual(sum(len(s.get("items",[])) for s in queues),expected)
+                if "view=forward" in query:
+                    cluster=status["clusters"][0]
+                    self.assertEqual((cluster["total"],cluster["done"],cluster["pending"]),(393,1,392))
+                if expected==131:
+                    self.assertEqual([s["id"] for s in queues if "items" in s],[sid])
+                    self.assertEqual(queues[1]["items"][-1]["state"],"sent")
+        self.assertEqual((await self.request("/accounts?compact=1&session=bad"))[0],400)
+
+    async def test_compact_forward_actions_skip_the_redundant_snapshot(self):
+        await self.config()
+        self.b.factory=ForwardFake
+        ForwardFake.reset(self.b)
+        with self.b.db:
+            self.b.db.execute("INSERT INTO accounts(slot,name,state) VALUES(1,'QA','saved')")
+        (self.b.folder/"slot-1.session").write_bytes(b"authorized")
+        full=[]
+        original=self.b.forward_status
+        def status(*args,**kw):
+            full.append(True)
+            return original(*args,**kw)
+        self.b.forward_status=status
+        for action in [dict(do="check",slot=1,link="https://t.me/kenh/12",groups="@nhoma\n@nhomb"),
+                       dict(do="start",id=1),dict(do="stop",id=1),
+                       dict(do="remove",id=1),dict(do="clear")]:
+            code,result=await self.request("/forward",{**action,"compact":True})
+            self.assertEqual(code,202,result)
+            self.assertTrue(result["ok"])
+            if action["do"]=="check":
+                self.assertEqual(result["valid"],2)
+                self.assertEqual(result.get("session"),1)
+            self.assertNotIn("status",result)
+            self.assertNotIn("clusters",result)
+        self.assertEqual(full,[])
+        self.assertEqual(self.b.forward_clusters(),[])
+
     async def stop_forward_tasks(self):
         """Stop any cluster still cycling so a failed test cannot hang teardown."""
         for cid in list(self.b.forward_tasks):

@@ -1846,6 +1846,7 @@ class Backend:
         # forward_clusters plus its own queue rows and its own task here.
         self.forward_runs={}
         self.forward_tasks={}
+        self._forward_totals={}
         # A stopped or removed run can still be releasing its socket. Keep it
         # reachable until it finishes, even when its session id is reused.
         self._forward_jobs=set()
@@ -1964,13 +1965,21 @@ class Backend:
         return {"id": row[0], "cluster": row[1], "slot": row[2], "round": row[3],
                 "phase": row[4], "reason": row[5]}
 
-    def _forward_session_view(self, session):
+    def _forward_counts(self, round_no):
+        """Cache only counters for live rounds. A mark invalidates one round."""
+        if round_no not in self._forward_totals:
+            self._forward_totals[round_no] = self.db.execute(
+                "SELECT COUNT(*) AS total, COUNT(*) FILTER(WHERE state='sent') AS done,"
+                " COUNT(*) FILTER(WHERE state='pending') AS pending,"
+                " COUNT(*) FILTER(WHERE state='skipped') AS skipped,"
+                " COUNT(*) FILTER(WHERE note<>'') AS noted"
+                " FROM forward_group WHERE round=?", (round_no,)).fetchone()
+        return self._forward_totals[round_no]
+
+    def _forward_session_view(self, session, detail=None):
         """One session as the panel reads it: its own numbers, never shared."""
         state = self.forward_runs.get(session["id"]) or {}
-        rows = self.forward_rows(session["round"])
-        done = sum(1 for r in rows if r["state"] == "sent")
-        pending = sum(1 for r in rows if r["state"] == "pending")
-        skipped = sum(1 for r in rows if r["state"] == "skipped")
+        counts = self._forward_counts(session["round"])
         hold = state.get("hold", "")
         next_in = int(state.get("next_in", 0) or 0)
         if "deadline" in state:
@@ -1983,20 +1992,25 @@ class Backend:
             reason = _forward_flood_reason(next_in)
         else:
             reason = state.get("reason") or session["reason"] or ""
-        return {"id": session["id"], "cluster": session["cluster"],
+        view = {"id": session["id"], "cluster": session["cluster"],
                 "slot": session["slot"], "round": session["round"],
                 "phase": state.get("phase") or session["phase"] or "ready",
                 "running": bool(state.get("running")),
                 "hold": hold, "reason": reason, "next_in": next_in,
-                "done": done, "pending": pending, "skipped": skipped,
-                "total": len(rows), "items": rows}
+                "done": counts["done"], "pending": counts["pending"],
+                "skipped": counts["skipped"], "total": counts["total"]}
+        # Missing items means the queue has not been fetched; [] is a real
+        # empty queue. None keeps the full response for existing callers.
+        if detail is None or detail == session["id"]:
+            view["items"] = self.forward_rows(session["round"])
+        return view
 
-    def forward_cluster(self, cid):
+    def forward_cluster(self, cid, detail=None):
         row = self.db.execute("SELECT id,link,created FROM forward_clusters"
                               " WHERE id=?", (cid,)).fetchone()
         if not row:
             raise Problem("Cụm chuyển tiếp không còn tồn tại.")
-        sessions = [self._forward_session_view(s) for s in self.forward_sessions(cid)]
+        sessions = [self._forward_session_view(s, detail) for s in self.forward_sessions(cid)]
         done = sum(s["done"] for s in sessions)
         pending = sum(s["pending"] for s in sessions)
         skipped = sum(s["skipped"] for s in sessions)
@@ -2033,6 +2047,7 @@ class Backend:
                 self.db.execute("SELECT slot,cluster FROM forward_sessions")}
 
     def _forward_seed(self, round_no, items):
+        self._forward_totals.pop(round_no, None)
         self.db.executemany(
             "INSERT OR REPLACE INTO forward_group(round,key,link,title,state,note,at)"
             " VALUES(?,?,?,?,?,?,?)",
@@ -2099,6 +2114,7 @@ class Backend:
                 self.db.execute("DELETE FROM forward_sessions WHERE id=?", (s["id"],))
             self.db.execute("DELETE FROM forward_clusters WHERE id=?", (cid,))
             for s in sessions:
+                self._forward_totals.pop(s["round"], None)
                 self.forward_runs.pop(s["id"], None)
                 self.forward_tasks.pop(s["id"], None)
         self.log_event("forward", f"Đã xoá cụm #{cid}.")
@@ -2110,6 +2126,7 @@ class Backend:
             self.forward_remove(cid)
         with self.db:
             self.db.execute("DELETE FROM forward_group")
+            self._forward_totals.clear()
             self.db.execute("DELETE FROM settings WHERE key IN"
                             " ('forward_slot','forward_link','forward_round')")
         self.log_event("forward", "Đã xoá mọi cụm chuyển tiếp.")
@@ -2182,9 +2199,10 @@ class Backend:
             self.db.execute("UPDATE forward_group SET state=?, note=?, at=?"
                             " WHERE round=? AND key=?",
                             (state, note[:120], int(time.time()), round_no, key))
+        self._forward_totals.pop(round_no, None)
 
     def snapshot(self, query="", state="", label="", offset=0, limit=PAGE_SIZE,
-                 view="", group=0):
+                 view="", group=0, *, compact=False, session=0, picker=False):
         # `view` is the tab the panel is showing. Only the forward tab needs the
         # account picker, and building it walks every account and session file;
         # the account list and the settings must not pay that on every poll.
@@ -2222,6 +2240,10 @@ class Backend:
         for row in rows:
             row["groups"] = names.get(row["slot"], [])
         counts = self.registry.counts()
+        forward = None
+        if forward_tab or not compact:
+            forward = self.forward_status(saved=forward_tab and (not compact or picker),
+                                          detail=session if compact else None)
         return {"accounts": rows, "note": self.notice, "note_tab": self.notice_tab,
                 "configured": bool(self.config),
                 "autostart": autostart_registered(), "autostart_path": str(DEXTER_EXE),
@@ -2237,8 +2259,7 @@ class Backend:
                 "import_close": self.import_close,
                 "import_close_set": self.import_close_set,
                 "bulk": self.bulk_status(),
-                "forward": self.forward_status(
-                    saved=self.forward_saved() if forward_tab else []),
+                "forward": forward,
                 "proxy": self.proxy_snapshot(),
                 "login": self.job and {**self.job, "prompt": self.prompt}}
 
@@ -3210,7 +3231,8 @@ class Backend:
         else:
             self.forward_replace(cid, link, valid)
         bad = len(items) - len(valid)
-        made = len(self.forward_sessions(cid))
+        sessions = self.forward_sessions(cid)
+        made = len(sessions)
         self.log_event("forward", f"Đã lưu cụm #{cid} · {len(valid)} nhóm · {made} tài khoản.")
         self.notice_tab="forward"
         self.notice = (f"{len(valid)} nhóm hợp lệ, {bad} dòng bỏ qua."
@@ -3218,9 +3240,13 @@ class Backend:
         if cid is not None and made > 1:
             self.notice_tab="forward"
             self.notice += f" Cụm #{cid} gồm {made} tài khoản."
-        return {"items": items, "valid": len(valid), "invalid": bad, "id": cid,
-                "ids": [cid], "created": 1, "slots": slots,
-                "link": link, "status": self.forward_status()}
+        result = {"items": items, "valid": len(valid), "invalid": bad, "id": cid,
+                  "ids": [cid], "created": 1, "slots": slots, "link": link}
+        if data.get("compact") is True:
+            result["session"] = sessions[0]["id"]
+        else:
+            result["status"] = self.forward_status()
+        return result
 
     def forward_replace(self, cid, link, items):
         """Point an existing cluster at a new list: every session gets a new round.
@@ -3241,10 +3267,11 @@ class Backend:
                                 " reason='' WHERE id=?", (round_no, session["id"]))
                 self._forward_seed(round_no, items)
         for session in sessions:
+            self._forward_totals.pop(session["round"], None)
             self.forward_runs.pop(session["id"], None)
         return cid
 
-    def forward_status(self, saved=True):
+    def forward_status(self, saved=True, detail=None):
         """The cluster list, plus the picker list when asked.
 
         There is no first-cluster copy at the top level any more: a cluster is
@@ -3254,7 +3281,7 @@ class Backend:
         # A boolean means "build it if true", which keeps old callers working.
         saved = saved if isinstance(saved, list) else (self.forward_saved() if saved else [])
         ids = self.forward_clusters()
-        clusters = [self.forward_cluster(cid) for cid in ids]
+        clusters = [self.forward_cluster(cid, detail) for cid in ids]
         running = any(c["running"] for c in clusters)
         if running:
             phase = "running"
@@ -3333,8 +3360,9 @@ class Backend:
 
     def forward_start(self, data):
         op = data.get("do")
+        compact = data.get("compact") is True
         if op == "status":
-            return self.forward_status()
+            return self.forward_status(saved=False, detail=0) if compact else self.forward_status()
         if op == "group":
             gid = data.get("group")
             if type(gid) is not int:
@@ -3352,21 +3380,21 @@ class Backend:
             cid = data.get("id")
             if type(cid) is not int or cid not in self.forward_clusters():
                 raise Problem("Cụm chuyển tiếp không còn tồn tại.")
-            self.forward_stop(cid)
+            self.forward_stop(cid, compact=True)
             self.forward_remove(cid)
             self.notice_tab="forward"
             self.notice = "Đã xoá cụm chuyển tiếp."
-            return self.forward_status()
+            return {} if compact else self.forward_status()
         if op == "clear":
             for cid in self.forward_clusters():
-                self.forward_stop(cid)
+                self.forward_stop(cid, compact=True)
             self.forward_clear()
             self.notice_tab="forward"
             self.notice = "Đã xoá mọi cụm chuyển tiếp."
-            return self.forward_status()
+            return {} if compact else self.forward_status()
         if op == "stop":
             cid, sid = self._forward_pick(data)
-            return self.forward_stop(cid, sid)
+            return self.forward_stop(cid, sid, compact=compact)
         if op != "start":
             raise Problem("Thao tác chuyển tiếp không hợp lệ.")
         cid, sid = self._forward_pick(data)
@@ -3374,28 +3402,26 @@ class Backend:
                                (cid,)).fetchone()[0]
         if data.get("groups"):
             # A new list (or the edited one): validate it like "check".
-            self.forward_check({**data, "id": cid})
+            self.forward_check({**data, "id": cid, "compact": True})
         else:
             if not link:
                 raise Problem("Hãy kiểm tra danh sách trước khi bắt đầu.")
             sessions = [s for s in self.forward_sessions(cid) if sid in (None, s["id"])]
             if not sessions:
                 raise Problem("Cụm chưa có tài khoản nào để gửi.")
+            reset = []
             for session in sessions:
                 if (self.forward_runs.get(session["id"]) or {}).get("running"):
                     raise Problem("Tài khoản này đang gửi. Hãy dừng trước khi chạy lượt mới.")
-                rows = self.forward_rows(session["round"])
-                if not rows:
+                counts = self._forward_counts(session["round"])
+                if not counts["total"]:
                     raise Problem("Chưa có danh sách nào để bắt đầu.")
-            for session in sessions:
-                rows = self.forward_rows(session["round"])
-                if any(r["state"] != "pending" or r["note"] for r in rows):
-                    # Any earlier progress is wiped: Bắt đầu sends the whole
-                    # saved list again from the top as a fresh round, never a
-                    # resume. Each session gets its own fresh round.
-                    self._forward_reseed(session["id"],
-                                         [{"key": r["key"], "link": r["link"]} for r in rows])
-        return self._forward_begin(cid, data.get("gap"), data.get("retry_wait"), sid)
+                if counts["pending"] != counts["total"] or counts["noted"]:
+                    reset.append(session)
+            for session in reset:
+                self._forward_reseed(session, restart=True)
+        return self._forward_begin(cid, data.get("gap"), data.get("retry_wait"), sid,
+                                   compact=compact)
 
     def _forward_pick(self, data):
         """(cluster, session) this action is about.
@@ -3419,18 +3445,28 @@ class Backend:
             raise Problem("Phiên chuyển tiếp không còn tồn tại.")
         return cid, sid
 
-    def _forward_reseed(self, sid, items):
-        """Give one session a fresh round of the given list."""
-        session = self.forward_session(sid)
+    def _forward_reseed(self, session, *, restart=False):
+        """Move the saved list to a fresh round entirely inside SQLite."""
+        sid, old = session["id"], session["round"]
         round_no = self._forward_round()
         with self.db:
-            self.db.execute("DELETE FROM forward_group WHERE round=?", (session["round"],))
-            self.db.execute("UPDATE forward_sessions SET round=?, phase='ready', reason=''"
-                            " WHERE id=?", (round_no, sid))
-            self._forward_seed(round_no, items)
-        return round_no
+            total = self.db.execute(
+                "UPDATE forward_group SET round=?, state='pending', note='', at=0,"
+                " title=CASE WHEN ? THEN '' ELSE title END WHERE round=?",
+                (round_no, restart, old)).rowcount
+            if not total:
+                return 0
+            if restart:
+                self.db.execute("UPDATE forward_sessions SET round=?, phase='ready', reason=''"
+                                " WHERE id=?", (round_no, sid))
+            else:
+                self.db.execute("UPDATE forward_sessions SET round=? WHERE id=?", (round_no, sid))
+        self._forward_totals.pop(old, None)
+        if sid in self.forward_runs:
+            self.forward_runs[sid]["round"] = round_no
+        return total
 
-    def _forward_begin(self, cid, gap=None, retry_wait=None, sid=None):
+    def _forward_begin(self, cid, gap=None, retry_wait=None, sid=None, *, compact=False):
         """Start the run task of one session, or of every session in a cluster.
 
         "gap" and "retry_wait" exist only so tests can skip the long pauses;
@@ -3445,6 +3481,7 @@ class Backend:
         if not sessions:
             raise Problem("Cụm chưa có tài khoản nào để gửi.")
         started = []
+        total = 0
         for session in sessions:
             if (self.forward_runs.get(session["id"]) or {}).get("running"):
                 continue
@@ -3466,12 +3503,10 @@ class Backend:
             self._forward_jobs.add(task)
             task.add_done_callback(lambda t, sid=session["id"]: self._forward_done(sid, t))
             started.append(session)
-            waiting = sum(1 for r in self.forward_rows(session["round"])
-                          if r["state"] == "pending")
+            waiting = self._forward_counts(session["round"])["pending"]
+            total += waiting
             self.log_event("forward", f"Bắt đầu cụm #{cid} · tài khoản #{slot}"
                                       f" · {waiting} nhóm chờ.")
-        total = sum(1 for s in started
-                    for r in self.forward_rows(s["round"]) if r["state"] == "pending")
         self.notice_tab="forward"
         if len(started) > 1:
             self.notice = (f"Đang chuyển tiếp bằng {len(started)} tài khoản vào "
@@ -3479,10 +3514,12 @@ class Backend:
         else:
             self.notice = (f"Đang chuyển tiếp vào {total} nhóm còn lại, "
                            "mỗi lần cách nhau 150–180 giây.")
-        return {"running": True, "total": total, "id": cid,
-                "round": started[0]["round"] if started else 0,
-                "sessions": [s["id"] for s in started],
-                "status": self.forward_status()}
+        result = {"running": True, "total": total, "id": cid,
+                  "round": started[0]["round"] if started else 0,
+                  "sessions": [s["id"] for s in started]}
+        if not compact:
+            result["status"] = self.forward_status()
+        return result
 
     def _forward_done(self, sid, task):
         # A task cancelled before its first step never enters its finally.
@@ -3503,7 +3540,7 @@ class Backend:
         state.pop("deadline", None)
         state.update(running=False, phase="paused", next_in=0, hold="", reason="")
 
-    def forward_stop(self, cid=None, sid=None):
+    def forward_stop(self, cid=None, sid=None, *, compact=False):
         """Stop one session, one cluster's sessions, or everything.
 
         Stopping a session must not touch its siblings: that is the whole point
@@ -3526,7 +3563,10 @@ class Backend:
                                           f" (cụm #{session['cluster']}).")
         self.notice_tab="forward"
         self.notice = "Đã dừng chuyển tiếp. Tiến độ được giữ nguyên; bấm Bắt đầu để chạy lại từ đầu."
-        return {"running": False, "id": (sid or cid or 0), "status": self.forward_status()}
+        result = {"running": False, "id": (sid or cid or 0)}
+        if not compact:
+            result["status"] = self.forward_status()
+        return result
 
     async def _forward_connect(self, client):
         """Make sure the session still has a live connection, reconnecting if not.
@@ -3561,9 +3601,8 @@ class Backend:
         The rows are read before `forward_cycle` clears them, and the message
         carries counts only: a skip is never named in the log.
         """
-        rows = self.forward_rows(state["round"])
-        sent = sum(1 for r in rows if r["state"] == "sent")
-        skipped = sum(1 for r in rows if r["state"] == "skipped")
+        counts = self._forward_counts(state["round"])
+        sent, skipped = counts["done"], counts["skipped"]
         self.log_event("forward",
                        f"Tài khoản #{slot} xong vòng: {sent} đã gửi, {skipped} bỏ qua.")
 
@@ -3971,21 +4010,7 @@ class Backend:
             session = self.forward_session(sid)
         except Problem:
             return 0
-        rows = self.forward_rows(session["round"])
-        if not rows:
-            return 0
-        next_no = self._forward_round()
-        with self.db:
-            self.db.execute("DELETE FROM forward_group WHERE round=?", (session["round"],))
-            self.db.execute("UPDATE forward_sessions SET round=? WHERE id=?", (next_no, sid))
-            self.db.executemany(
-                "INSERT OR REPLACE INTO forward_group(round,key,link,title,state,note,at)"
-                " VALUES(?,?,?,?,?,?,?)",
-                [(next_no, r["key"], r["link"], r["title"], "pending", "", 0) for r in rows])
-        state = self.forward_runs.get(sid)
-        if state is not None:
-            state["round"] = next_no
-        return len(rows)
+        return self._forward_reseed(session)
 
     async def _forward_wait(self, state, seconds):
         """Dừng cancels the sleep. Only a reader needs the live countdown."""

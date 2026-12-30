@@ -303,3 +303,16 @@ class RuntimeBudget(unittest.IsolatedAsyncioTestCase):
         details = [sql for sql in reads if sql.startswith("SELECT") and
                    "FROM forward_group" in sql and "link" in sql]
         self.assertEqual(details, [])
+
+    async def test_compact_restart_rebuilds_progress_without_loading_details(self):
+        self.b.factory = ForwardFake
+        self.b.forward_mark(1, "username:nhoma", "pending", "Lỗi mạng")
+        reads = []
+        self.b.db.set_trace_callback(reads.append)
+        self.b.forward_start({"do": "start", "compact": True})
+        self.addAsyncCleanup(self.finish, self.b.forward_tasks[self.sid])
+        self.b.db.set_trace_callback(None)
+        self.assertFalse(any("SELECT key,link" in sql for sql in reads))
+        current = self.b.forward_session(self.sid)
+        self.assertNotEqual(current["round"], 1)
+        self.assertEqual([r["note"] for r in self.b.forward_rows(current["round"])], ["", ""])
