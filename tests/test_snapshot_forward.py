@@ -52,9 +52,13 @@ class SnapshotForward(unittest.TestCase):
         view = self.b.snapshot()
         self.assertEqual(calls, [])
         self.assertEqual(view["forward"]["saved"], [])
-        # The queue and its counters still travel: only the picker list waits.
-        self.assertEqual(view["forward"]["total"], 0)
+        # The clean cluster list still travels (counters live inside each
+        # cluster); only the picker list waits. No mixed top-level counters.
+        self.assertEqual(view["forward"]["clusters"], [])
+        self.assertEqual(view["forward"]["count"], 0)
+        self.assertFalse(view["forward"]["running"])
         self.assertEqual(view["forward"]["phase"], "idle")
+        self.assertNotIn("total", view["forward"])
 
     def test_the_forward_tab_gets_the_picker_list(self):
         calls = self.spy()

@@ -172,8 +172,8 @@ ticks `next_in`; the text moves with it.
   - Strips URLs (`https?://`, `t.me/…`), collapses whitespace, truncates to 300
     chars; never called with tokens, phone numbers, session strings or group
     links. Group rows are referenced by count only, not by link or username.
-  - Failures of the log write itself must not break the caller (wrapped, logged
-    to stderr only).
+  - Failures of the log write itself must not break the caller (wrapped; a
+    failed write is swallowed and never raised).
 - `system_logs(limit=300, area="")` returns newest-first `{id, at, level,
   area, message}` (`at` as epoch seconds); `clear_logs()` deletes all rows and
   writes one `system` event "Đã xoá nhật ký hệ thống." so the clear is auditable.
@@ -201,8 +201,8 @@ New tokenless CORS routes, only for `Origin == WEB_ORIGIN` (same gate as
 - `GET /desktop/logs?area=<area>&limit=<n>` → `200 {"events":[...],
   "areas":["forward","account","proxy","system"]}`.
 - `POST /desktop/logs/clear` with JSON content type and origin `WEB_ORIGIN` →
-  `200 {"ok": true, "events": [...]}` (empty list; a fresh `system` clear line
-  appears on the next read).
+  `200 {"ok": true, "events": [...]}` where `events` already holds the fresh
+  `system` clear audit line (the page reloads the list after clearing).
 - `OPTIONS` on both → `204` with `Access-Control-Allow-Origin: <WEB_ORIGIN>`,
   `Vary: Origin`, `Access-Control-Allow-Methods: GET, POST, OPTIONS`,
   `Access-Control-Allow-Headers: Content-Type`,
