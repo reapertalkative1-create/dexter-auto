@@ -13,6 +13,39 @@ from telethon import events, functions, types
 from telethon._updates.session import SessionState
 
 
+class SilentWire:
+    """Transport that connects and accepts packets but never replies."""
+
+    def __init__(self):
+        self.reading = asyncio.Event()
+        self.written = asyncio.Event()
+        self.connecting = asyncio.Event()
+        self.allowed = asyncio.Event()
+        self.allowed.set()
+
+    async def connect(self, timeout=None):
+        self.connecting.set()
+        await self.allowed.wait()
+        self._connected = True
+
+    async def disconnect(self):
+        self._connected = False
+
+    async def send(self, packet):
+        self.written.set()
+
+    async def recv(self):
+        self.reading.set()
+        await asyncio.Future()
+
+    async def drop(self, client):
+        self.reading.clear()
+        self.written.clear()
+        client._sender._start_reconnect(ConnectionError("offline"))
+        await asyncio.wait_for(self.reading.wait(), 1)
+        await asyncio.sleep(0)
+
+
 class RuntimeBudget(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -194,6 +227,79 @@ class RuntimeBudget(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(done, 1)
         self.assertEqual(calls, ["closed"])
         self.assertFalse(c.is_connected())
+
+    async def open_silent_wire(self, login=False):
+        c = self.b.factory(None, 12345, "a" * 32, receive_updates=login)
+        wire = SilentWire()
+        c._sender.auth_key.key = b"x" * 256
+        await c._sender.connect(wire)
+        self.addAsyncCleanup(backend._close_client, c)
+        await asyncio.wait_for(wire.reading.wait(), 1)
+        return c, wire
+
+    async def test_reconnect_does_not_stack_update_subscriptions_in_rpc_mode(self):
+        c, wire = await self.open_silent_wire()
+        for _ in range(10):
+            await wire.drop(c)
+        self.assertTrue(c.is_connected())
+        self.assertFalse(wire.written.is_set(), "an idle reconnect must not subscribe to updates")
+        self.assertEqual(len(c._sender._pending_state), 0)
+
+    async def test_login_resubscribes_on_reconnect_only_until_qr_is_done(self):
+        c, wire = await self.open_silent_wire(login=True)
+        await wire.drop(c)
+        await asyncio.wait_for(wire.written.wait(), 1)
+        state, = c._sender._pending_state.values()
+        self.assertIsInstance(state.request, functions.users.GetUsersRequest)
+        state.future.set_result([types.User(5, is_self=True, access_hash=12)])
+        c._sender._pending_state.clear()
+        await asyncio.sleep(0)
+        await c.set_receive_updates(False)
+        await wire.drop(c)
+        self.assertFalse(wire.written.is_set())
+
+    async def test_repeated_drops_during_login_keep_one_subscription_request(self):
+        c, wire = await self.open_silent_wire(login=True)
+        for _ in range(4):
+            await wire.drop(c)
+        self.assertEqual(len(c._sender._pending_state), 1)
+        await c.set_receive_updates(False)
+        self.assertEqual(len(c._sender._pending_state), 0)
+
+    async def test_timed_out_request_is_retired_while_transport_stays_open(self):
+        c, wire = await self.open_silent_wire()
+        request = asyncio.create_task(c(functions.updates.GetStateRequest()))
+        await asyncio.wait_for(wire.written.wait(), 1)
+        await self.finish(request)
+        self.assertTrue(request.cancelled())
+        self.assertFalse(c._sender._pending_state)
+
+    async def test_reconnect_replays_only_outstanding_requests(self):
+        c, wire = await self.open_silent_wire()
+        sender = c._sender
+        active = sender.send(functions.updates.GetStateRequest())
+        expired = sender.send(functions.updates.GetStateRequest())
+        await asyncio.wait_for(wire.written.wait(), 1)
+        expired.cancel()
+        await wire.drop(c)
+        await asyncio.wait_for(wire.written.wait(), 1)
+        self.assertEqual([s.future for s in sender._pending_state.values()], [active])
+        self.assertFalse(active.done())
+
+    async def test_requests_cancelled_while_dialing_never_go_on_the_wire(self):
+        c, wire = await self.open_silent_wire()
+        wire.allowed.clear()
+        wire.connecting.clear()
+        recovery = asyncio.create_task(wire.drop(c))
+        try:
+            await asyncio.wait_for(wire.connecting.wait(), 1)
+            expired = c._sender.send(functions.updates.GetStateRequest())
+            expired.cancel()
+        finally:
+            wire.allowed.set()
+            await recovery
+        self.assertFalse(wire.written.is_set())
+        self.assertFalse(c._sender._pending_state)
 
     async def test_sender_keeps_real_rpc_result_but_never_queues_a_duplicate(self):
         c = self.b.factory(None, 12345, "a" * 32, receive_updates=False)

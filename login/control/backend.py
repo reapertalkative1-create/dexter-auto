@@ -1791,6 +1791,7 @@ class _DesktopClient(TelegramClient):
         # task. Keep ownership local to this client; a late dial must not
         # reopen the old session after its replacement has started.
         self._redial = None
+        self._subscription = None
         self._closing = False
         self._sender._start_reconnect = self._start_reconnect
         self._dial = self._sender._connect
@@ -1809,10 +1810,51 @@ class _DesktopClient(TelegramClient):
         if self._closing:
             raise asyncio.CancelledError
         await self._dial()
+        # 1.42 will now requeue everything still pending. No new sender loop
+        # can run until we yield, including for a request abandoned mid-dial.
+        self._discard_cancelled(self._sender)
+
+    @staticmethod
+    def _discard_cancelled(sender):
+        # A cancelled RPC future otherwise stays in the sender until a reply
+        # arrives, and is sent again on every reconnect (even after timeout).
+        for msg_id, state in tuple(sender._pending_state.items()):
+            if state.future.cancelled():
+                del sender._pending_state[msg_id]
+        queued = sender._send_queue._deque
+        for _ in range(len(queued)):
+            state = queued.popleft()
+            if not state.future.cancelled():
+                queued.append(state)
+
+    async def _call(self, sender, *args, **kwargs):
+        try:
+            return await super()._call(sender, *args, **kwargs)
+        except asyncio.CancelledError:
+            self._discard_cancelled(sender)
+            raise
+
+    async def _handle_auto_reconnect(self):
+        # Telethon uses get_me() to resume receiving updates. During QR login
+        # the sender already retries an unanswered request on the next dial.
+        if self._no_updates or self._closing or self._subscription or not self.is_connected():
+            return
+        self._subscription = asyncio.current_task()
+        try:
+            await super()._handle_auto_reconnect()
+        finally:
+            self._subscription = None
+
+    async def _stop_subscription(self):
+        task = self._subscription
+        if task and task is not asyncio.current_task():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
     async def _disconnect(self):
         self._closing = True
         try:
+            await self._stop_subscription()
             task = self._redial
             if task and not task.done():
                 # _reconnecting is true while Telethon closes the old writer.
@@ -1842,6 +1884,8 @@ class _DesktopClient(TelegramClient):
         if changed:
             self._set_event_queue(receive_updates)
         await super().set_receive_updates(receive_updates)
+        if not receive_updates:
+            await self._stop_subscription()
         task = self._updates_handle
         if changed and task and self.is_connected():
             task.cancel()
