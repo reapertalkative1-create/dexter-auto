@@ -759,7 +759,7 @@ import os
 import secrets
 import tempfile
 from pathlib import Path
-from telethon import TelegramClient, errors, functions
+from telethon import TelegramClient, errors, functions, types
 from telethon.network import ConnectionTcpFull
 import qrcode
 
@@ -4120,10 +4120,8 @@ class Backend:
         account that has not joined. An account already in the group answers
         "already a participant", which is a normal reply, not a failure.
 
-        An invite link can only be joined once: the account is already in the
-        group from an earlier round, so a "already a participant" answer is fed
-        back into the join request and the chat is taken from whatever entity
-        Telegram returned.
+        Private links use an invite hash. A preview alone does not confirm
+        membership or permission to forward.
         """
         kind, _, value = key.partition(":")
         if kind == "username":
@@ -4138,27 +4136,43 @@ class Backend:
                 if getattr(entity, "id", None) == target:
                     return entity
             raise ForwardSkip("Không tìm thấy nhóm trong danh sách đã tham gia.")
-        from telethon.tl.functions.messages import CheckChatInviteRequest
-        from telethon.tl.functions.channels import JoinChannelRequest
-        invite = f"https://t.me/+{value}"
+        if kind != "invite" or not value:
+            raise ForwardSkip("Link nhóm không hợp lệ.")
+        return await self._forward_invite(client, value)
+
+    async def _forward_invite(self, client, value):
+        """Resolve a supplied private link without treating a peek as a join."""
         try:
-            preview = await client(CheckChatInviteRequest(value))
+            preview = await client(functions.messages.CheckChatInviteRequest(value))
+            if isinstance(preview, types.ChatInviteAlready):
+                return preview.chat
+            peek = getattr(preview, "chat", None)
+            if getattr(preview, "request_needed", False) or getattr(peek, "join_request", False):
+                raise ForwardSkip("Nhóm riêng tư cần quản trị viên phê duyệt.")
+            if getattr(preview, "subscription_pricing", None):
+                raise ForwardSkip("Nhóm yêu cầu đăng ký trả phí.")
+            try:
+                result = await client(functions.messages.ImportChatInviteRequest(value))
+            except errors.UserAlreadyParticipantError:
+                # Membership changed between the preview and the join.
+                pass
+            else:
+                chats = getattr(result, "chats", None) or []
+                if (len(chats) == 1 and isinstance(chats[0], (types.Chat, types.Channel))
+                        and not chats[0].left and (peek is None or peek.id == chats[0].id)):
+                    return chats[0]
+            # Updates can contain no chat or several chats. Only use the
+            # membership confirmed for this same hash in that case.
+            confirmed = await client(functions.messages.CheckChatInviteRequest(value))
+            if isinstance(confirmed, types.ChatInviteAlready):
+                return confirmed.chat
+            raise ForwardSkip("Chưa xác nhận được tài khoản đã tham gia nhóm.")
         except errors.InviteHashExpiredError:
             raise ForwardSkip("Link mời đã hết hạn.")
-        except errors.InviteHashInvalidError:
+        except (errors.InviteHashInvalidError, errors.InviteHashEmptyError):
             raise ForwardSkip("Link mời không hợp lệ.")
-        chat = getattr(preview, "chat", None)
-        if chat is not None:
-            return chat
-        try:
-            return await client(JoinChannelRequest(invite))
-        except (errors.UserAlreadyParticipantError, errors.ChannelsTooMuchError):
-            # Already joined: the invite preview carries the chat in that case
-            # on newer layers, otherwise read it from the ID telegram gave back.
-            chat = getattr(preview, "chat", None)
-            if chat is not None:
-                return chat
-            raise ForwardSkip("Đã tham gia nhóm nhưng không lấy được nhóm.")
+        except (errors.ChannelsTooMuchError, errors.UserChannelsTooMuchError):
+            raise ForwardSkip("Tài khoản đã chạm giới hạn nhóm, không vào được nhóm này.")
         except errors.InviteRequestSentError:
             raise ForwardSkip("Đã gửi yêu cầu tham gia, chưa được duyệt.")
 

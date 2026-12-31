@@ -10,7 +10,7 @@ from server import Controller,WEB_ORIGIN,dashboard_url
 from backend import atomic,read_config,Problem,errors
 import backend as backend_module
 backend_module.SPAMBOT_PAUSE=0  # do not sleep between fake @SpamBot asks in tests
-from telethon import TelegramClient
+from telethon import TelegramClient, types
 
 class Fake:
     opened=[]
@@ -182,7 +182,8 @@ class ForwardFake(Fake):
         try:
             answer=ForwardFake.invites.get(name)
             if isinstance(answer,Exception):raise answer
-            return SimpleNamespace(chat=answer)
+            return types.ChatInviteAlready(answer) if answer is not None else types.ChatInvite(
+                "QA", types.PhotoEmpty(1), 10, 0)
         finally:
             ForwardFake._strike()
 
