@@ -760,6 +760,7 @@ import secrets
 import tempfile
 from pathlib import Path
 from telethon import TelegramClient, errors, functions
+from telethon.network import ConnectionTcpFull
 import qrcode
 
 class Problem(Exception):
@@ -1781,6 +1782,51 @@ class _IgnoredUpdates(asyncio.Queue):
         return None
 
 
+class _DesktopConnection(ConnectionTcpFull):
+    """Run TCP-full I/O directly in Telethon's sender and receiver tasks.
+
+    In 1.42 the two extra transport tasks can race a redial on EOF. Their
+    queues also survive reconnect, including already packed, expired RPCs.
+    Keep the library's proxy setup and packet codec, with only the sender's
+    request queue so cancellations still work while drain() is blocked.
+    """
+
+    async def connect(self, timeout=None, ssl=None):
+        try:
+            await self._connect(timeout=timeout, ssl=ssl)
+        except BaseException:
+            # _connect creates the writer before its first drain.
+            await self.disconnect()
+            raise
+        self._connected = True
+
+    async def send(self, data):
+        if not self._connected:
+            raise ConnectionError("Not connected")
+        self._send(data)
+        await self._writer.drain()
+
+    async def recv(self):
+        while self._connected:
+            data = await self._recv()
+            if data:
+                return data
+        raise ConnectionError("Not connected")
+
+    async def disconnect(self):
+        self._connected = False
+        writer = self._writer
+        if writer is None:
+            return
+        try:
+            writer.close()
+            await asyncio.wait_for(writer.wait_closed(), timeout=10)
+        except (TimeoutError, OSError):
+            writer.transport.abort()
+        finally:
+            self._reader = self._writer = self._codec = None
+
+
 class _DesktopClient(TelegramClient):
     """Keep QR events during login, then use just RPC replies and keepalives.
 
@@ -1791,6 +1837,7 @@ class _DesktopClient(TelegramClient):
     consumer or a missing listener cannot create a backlog.
     """
     def __init__(self, *args, **kwargs):
+        kwargs.setdefault("connection", _DesktopConnection)
         super().__init__(*args, **kwargs)
         # The 1.42 sender normally launches _reconnect without retaining the
         # task. Keep ownership local to this client; a late dial must not
@@ -1871,6 +1918,12 @@ class _DesktopClient(TelegramClient):
                 await asyncio.gather(task, return_exceptions=True)
             self._redial = None
             await super()._disconnect()
+            # Telethon cancels requests in flight, but leaves the packer's
+            # unsent requests and the ping marker for the next connection.
+            queued = self._sender._send_queue._deque
+            while queued:
+                queued.popleft().future.cancel()
+            self._sender._ping = None
         finally:
             self._closing = False
 
