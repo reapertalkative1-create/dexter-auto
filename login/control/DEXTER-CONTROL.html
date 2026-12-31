@@ -158,9 +158,10 @@ dialog .acts{display:flex;justify-content:flex-end;gap:10px;margin-top:16px}
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
-// The launcher puts the controller key in the fragment; it never reaches the
-// disk or another origin. From it the window trades for the panel token.
+// The launcher passes a one-use grant. Older launchers passed a controller
+// key, which must be traded for a grant before the page can claim the token.
 const key = (location.hash || "").slice(1);
+if (key) history.replaceState(null, "", location.pathname);
 let token = "";
 
 function say(el, text, tone) {
@@ -197,12 +198,15 @@ async function unlock() {
     const saved = localStorage.getItem("dexter-control");
     if (/^[a-f0-9]{64}$/.test(saved || "")) token = saved;
   } catch (e) {}
-  if (!/^[a-f0-9]{64}$/.test(token) && key) {
+  if (key) {
     try {
-      const t = await fetch("/desktop/ticket", {cache: "no-store",
-        headers: {"x-dexter-key": key}, signal: AbortSignal.timeout(8000)});
-      if (t.ok) {
-        const grant = (await t.json()).grant;
+      let grant = key;
+      if (/^[a-f0-9]{64}$/.test(key)) {
+        const t = await fetch("/desktop/ticket", {cache: "no-store",
+          headers: {"x-dexter-key": key}, signal: AbortSignal.timeout(8000)});
+        grant = t.ok ? (await t.json()).grant : "";
+      }
+      if (/^\d{10}\.[a-f0-9]{32}\.[a-f0-9]{64}$/.test(grant)) {
         const c = await fetch("/claim", {method: "POST", cache: "no-store",
           headers: {"X-Dexter-Grant": grant}, signal: AbortSignal.timeout(8000)});
         if (c.ok) token = (await c.json()).token;

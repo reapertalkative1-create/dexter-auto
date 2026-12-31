@@ -124,6 +124,13 @@ class DesktopWindow:
         # pywebview cancels the close when a closing handler answers False.
         if self.quitting or not self.hide_on_close:
             return True
+        # Hiding a normal WinForms window alone can leave document.hidden
+        # false in WebView2. Minimize first so the page pauses its timer.
+        # show() restores the normal state when the tray is clicked.
+        try:
+            self.ui.minimize()
+        except Exception:
+            pass
         try:
             self.ui.hide()
         except Exception:

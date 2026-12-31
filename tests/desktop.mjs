@@ -23,10 +23,15 @@ try{
   };
  });
  page.on("pageerror",e=>{failures.push(e.message);console.log("Page error:",e.message.slice(0,160))});
- await page.goto(control+"#"+process.env.TEST_AUTH);
+ await page.goto(process.env.TEST_CONTROL);
  // The window comes up on the backend control surface, already unlocked by
- // the key in the fragment - no browser tab, no account manager.
- await page.getByText("Backend đang chạy").waitFor({timeout:15000});
+ // the launch grant in the fragment, even on a clean WebView2 profile.
+ await page.locator("#statusDot.on, #statusDot.off").waitFor({timeout:15000});
+ assert.equal(await page.locator("#status").textContent(),"Backend đang chạy","cold launch from control_url");
+ assert.equal(await page.evaluate(async grant=>(await fetch("/claim",{
+  method:"POST",headers:{"X-Dexter-Grant":grant}
+ })).status,new URL(process.env.TEST_CONTROL).hash.slice(1)),403,"the window already redeemed its one-use grant");
+ assert.ok(!new URL(page.url()).hash,"the grant does not stay in the location bar");
  assert.equal(await page.locator("#statusDot").getAttribute("class"),"dot on");
  // It is not the panel: none of the account-manager furniture is here.
  assert.equal(await page.locator("#accountsPage").count(),0);

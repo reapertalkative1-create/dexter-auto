@@ -292,6 +292,9 @@ class FakeUI:
     def restore(self):
         self.calls.append(("restore",))
 
+    def minimize(self):
+        self.calls.append(("minimize",))
+
     def hide(self):
         self.calls.append(("hide",))
 
@@ -380,7 +383,9 @@ class WindowWrapper(unittest.TestCase):
         ui = self.window.create()
         # The X button: the window hides and the close is cancelled.
         self.assertTrue(ui.request_close())
-        self.assertIn(("hide",), ui.calls)
+        # Directly hiding a normal WinForms window left WebView2 visible
+        # to the document. Only a minimize before hiding stopped its timer.
+        self.assertEqual([("minimize",), ("hide",)], ui.calls)
         self.assertFalse(self.window.quitting)
         # From the tray the window comes back.
         ui.calls.clear()
@@ -410,6 +415,14 @@ class WindowWrapper(unittest.TestCase):
         self.assertFalse(self.window.show())
         self.assertTrue(ui.request_close())   # hiding failed, close still cancelled
         self.window.close()                    # destroy errors are swallowed
+
+    def test_tray_still_hides_if_minimize_is_unavailable(self):
+        ui = self.window.create()
+        def fail():
+            raise RuntimeError("no minimize")
+        ui.minimize = fail
+        self.assertTrue(ui.request_close())
+        self.assertIn(("hide",), ui.calls)
 
 
 class FakeWinreg:
