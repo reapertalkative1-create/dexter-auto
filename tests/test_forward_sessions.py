@@ -230,13 +230,10 @@ class TwoSessions(unittest.TestCase):
 
     def tearDown(self):
         try:
-            self.b.db.close()
-        except Exception:
-            pass
-        try:
+            self.loop.run_until_complete(self.b.close())
+            self.assertFalse(asyncio.all_tasks(self.loop))
+        finally:
             self.tmp.cleanup()
-        except OSError:
-            pass
 
     def account(self, slot):
         with self.b.db:

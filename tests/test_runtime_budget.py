@@ -129,6 +129,72 @@ class RuntimeBudget(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(c._updates_queue.qsize(), 0)
         self.assertEqual(c._sender._updates_queue.qsize(), 0)
 
+    async def test_disconnect_retires_a_dial_started_by_telethon(self):
+        # A transport error starts an independent retry task. If the old
+        # dial returns after disconnect(), its receive loop can live forever.
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        class Wire:
+            connected = True
+
+            async def disconnect(self):
+                self.connected = False
+
+            async def connect(self, timeout=None):
+                self.dial = asyncio.current_task()
+                entered.set()
+                await release.wait()
+                self.connected = True
+
+        c = self.b.factory(None, 12345, "a" * 32, receive_updates=False)
+        wire = Wire()
+        c._sender._connection = wire
+        c._sender._user_connected = True
+        c._sender._start_reconnect(ConnectionError("offline"))
+        await asyncio.wait_for(entered.wait(), 1)
+        try:
+            await asyncio.wait_for(c.disconnect(), 1)
+            self.assertTrue(wire.dial.done(), "an old dial can still open after stop")
+            self.assertFalse(wire.connected)
+        finally:
+            await self.finish(wire.dial)
+            release.set()
+
+    async def test_stop_while_old_transport_is_closing_finishes_without_redial(self):
+        entered, release = asyncio.Event(), asyncio.Event()
+        calls = []
+
+        class Wire:
+            closing = False
+
+            async def disconnect(self):
+                if self.closing:
+                    return
+                self.closing = True
+                entered.set()
+                await release.wait()
+                calls.append("closed")
+
+            async def connect(self, timeout=None):
+                calls.append("redial")
+                raise ConnectionError("offline")
+
+        c = self.b.factory(None, 12345, "a" * 32, receive_updates=False, retry_delay=0)
+        c._sender._connection = Wire()
+        c._sender._user_connected = True
+        c._sender._start_reconnect(ConnectionError("offline"))
+        await asyncio.wait_for(entered.wait(), 1)
+        done = c.disconnect()
+        try:
+            for _ in range(5):
+                await asyncio.sleep(0)
+            self.assertFalse(done.done(), "the old transport still owns its writer")
+        finally:
+            release.set()
+            await asyncio.wait_for(done, 1)
+        self.assertEqual(calls, ["closed"])
+        self.assertFalse(c.is_connected())
+
     async def test_sender_keeps_real_rpc_result_but_never_queues_a_duplicate(self):
         c = self.b.factory(None, 12345, "a" * 32, receive_updates=False)
         now = datetime.now(timezone.utc)
@@ -279,6 +345,33 @@ class RuntimeBudget(unittest.IsolatedAsyncioTestCase):
             self.b._wipe(client.path)
             if client.path.parent.exists():
                 client.path.parent.rmdir()
+
+    async def test_reconnect_cancellation_waits_for_shielded_session_close(self):
+        entered, release, closed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        class Dropped(ForwardFake):
+            def disconnect(self):
+                async def close():
+                    entered.set()
+                    await release.wait()
+                    closed.set()
+                # Telethon 1.42 protects disconnect from cancellation by a caller.
+                return asyncio.shield(asyncio.create_task(close()))
+
+        client = Dropped(self.path)
+        retry = asyncio.create_task(self.b._forward_connect(client))
+        await asyncio.wait_for(entered.wait(), 1)
+        try:
+            retry.cancel()
+            for _ in range(4):
+                await asyncio.sleep(0)
+            self.assertFalse(retry.done(), "cannot release the slot while SQLite is still open")
+        finally:
+            release.set()
+            await asyncio.gather(retry, return_exceptions=True)
+            await asyncio.wait_for(closed.wait(), 1)
+        self.assertTrue(retry.cancelled())
+        self.assertFalse(client.is_connected())
 
     async def test_next_connection_waits_for_previous_disconnect_on_same_slot(self):
         released = asyncio.Event()

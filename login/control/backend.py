@@ -1787,8 +1787,45 @@ class _DesktopClient(TelegramClient):
     """
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        # The 1.42 sender normally launches _reconnect without retaining the
+        # task. Keep ownership local to this client; a late dial must not
+        # reopen the old session after its replacement has started.
+        self._redial = None
+        self._closing = False
+        self._sender._start_reconnect = self._start_reconnect
+        self._dial = self._sender._connect
+        self._sender._connect = self._connect_sender
         if self._no_updates:
             self._set_event_queue(False)
+
+    def _start_reconnect(self, error):
+        sender = self._sender
+        if self._closing or not sender.is_connected() or (self._redial and not self._redial.done()):
+            return
+        sender._reconnecting = True
+        self._redial = self.loop.create_task(sender._reconnect(error))
+
+    async def _connect_sender(self):
+        if self._closing:
+            raise asyncio.CancelledError
+        await self._dial()
+
+    async def _disconnect(self):
+        self._closing = True
+        try:
+            task = self._redial
+            if task and not task.done():
+                # _reconnecting is true while Telethon closes the old writer.
+                # Let that finish: _connect_sender blocks the subsequent dial.
+                # Once dialing, stop it immediately. A failed retry can also be
+                # finishing its own disconnect, with is_connected() false.
+                if not self._sender._reconnecting and self.is_connected():
+                    task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            self._redial = None
+            await super()._disconnect()
+        finally:
+            self._closing = False
 
     def _set_event_queue(self, enabled):
         # Telethon 1.42 passes the same queue to the sender on construction.
@@ -1811,6 +1848,18 @@ class _DesktopClient(TelegramClient):
             await asyncio.gather(task, return_exceptions=True)
             if self.is_connected() and self._updates_handle is task:
                 self._updates_handle = self.loop.create_task(self._update_loop())
+
+
+async def _close_client(client):
+    # Telethon shields its close task and allows a writer up to 10 seconds.
+    # An 8-second wait_for (or a stop mid-retry) would release the slot and
+    # remove its SQLite file while that task was still using it.
+    closing = asyncio.ensure_future(client.disconnect())
+    try:
+        await asyncio.shield(closing)
+    except asyncio.CancelledError:
+        await asyncio.gather(closing, return_exceptions=True)
+        raise
 
 
 class Backend:
@@ -2976,7 +3025,7 @@ class Backend:
             # A borrowed client belongs to the caller, who closes it.
             if c is not None and owned:
                 with suppress(Exception):
-                    await asyncio.wait_for(c.disconnect(), 8)
+                    await _close_client(c)
             self._wipe(copy)
             with suppress(OSError):
                 scratch.rmdir()
@@ -3607,7 +3656,7 @@ class Backend:
         # Reconnecting is routine and belongs to the session detail; writing a
         # top-of-tab notice here would overwrite the round's own message.
         with suppress(Exception):
-            await asyncio.wait_for(client.disconnect(), 8)
+            await _close_client(client)
         try:
             await asyncio.wait_for(client.connect(), FORWARD_TIMEOUT * 2)
         except Exception:
@@ -3746,7 +3795,7 @@ class Backend:
             state["running"] = False
             if client is not None:
                 with suppress(Exception):
-                    await asyncio.wait_for(client.disconnect(), 8)
+                    await _close_client(client)
             if scratch is not None:
                 self._wipe(copy)
                 with suppress(OSError):
@@ -4066,7 +4115,7 @@ class Backend:
             c = self.clients.pop(n, None)
             if c:
                 with suppress(Exception):
-                    await asyncio.wait_for(c.disconnect(), 8)
+                    await _close_client(c)
             task = self.tasks.pop(n, None)
             if task:
                 task.cancel()
@@ -4590,7 +4639,7 @@ class Backend:
         c=self.clients.pop(n,None)
         if c:
             with suppress(Exception):
-                await asyncio.wait_for(c.disconnect(),8)
+                await _close_client(c)
         self.registry.state(n,"saved")
 
     async def run(self,op,n,method,new):
@@ -4715,7 +4764,7 @@ class Backend:
                     # until a forward run asks for it.
                     verdict=await self.probe(n,client=c)
                     with suppress(Exception):
-                        await asyncio.wait_for(c.disconnect(),8)
+                        await _close_client(c)
                     note=self.registry.health_note(n)
                     if verdict in HEALTH_DEAD:
                         raise Problem(note or "Phiên không còn hiệu lực. Hãy đăng nhập lại.")
@@ -4781,7 +4830,7 @@ class Backend:
         finally:
             if c and not success:
                 with suppress(Exception):
-                    await asyncio.wait_for(c.disconnect(),8)
+                    await _close_client(c)
             if not success and c:
                 if new and path.is_file():
                     if authorized or uncertain:
