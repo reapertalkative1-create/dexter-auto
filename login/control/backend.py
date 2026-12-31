@@ -1767,24 +1767,43 @@ def judge_probe(error=None, wait=None, restricted=None, unregistered=None, banne
     return "ok", "", 0
 
 
+class _IgnoredUpdates(asyncio.Queue):
+    """An event queue that retains nothing, even before connect() returns."""
+
+    def put_nowait(self, item):
+        # The sender resolves RPC futures separately. This is only the copy
+        # for event handlers, including any unsolicited channel traffic.
+        return None
+
+
 class _DesktopClient(TelegramClient):
     """Keep QR events during login, then use just RPC replies and keepalives.
 
     In Telethon 1.42 receive_updates=False suppresses pushes from Telegram,
     but the default update loop still asks for history after 900 s of silence.
-    The sender also queues a second copy of our own RPC updates. Drain those
-    copies without scheduling history requests or dispatching chat events.
-    Telethon still owns the task, including its cancellation on disconnect.
+    The sender can receive large updates before the loop starts or during
+    reconnects. Discard event copies at the sender in RPC mode so a slow
+    consumer or a missing listener cannot create a backlog.
     """
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self._no_updates:
+            self._set_event_queue(False)
+
+    def _set_event_queue(self, enabled):
+        # Telethon 1.42 passes the same queue to the sender on construction.
+        # Swapping both references also releases any queued login events.
+        queue = asyncio.Queue() if enabled else _IgnoredUpdates()
+        self._updates_queue = self._sender._updates_queue = queue
+
     async def _update_loop(self):
         if not self._no_updates:
             return await super()._update_loop()
-        while self.is_connected():
-            await self._updates_queue.get()
-            self._updates_queue.task_done()
 
     async def set_receive_updates(self, receive_updates):
         changed = self._no_updates == receive_updates
+        if changed:
+            self._set_event_queue(receive_updates)
         await super().set_receive_updates(receive_updates)
         task = self._updates_handle
         if changed and task and self.is_connected():

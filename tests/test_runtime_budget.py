@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from test_local import Fake, ForwardFake, backend_module as backend
-from telethon import types
+from telethon import events, functions, types
 from telethon._updates.session import SessionState
 
 
@@ -115,6 +115,61 @@ class RuntimeBudget(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(c._updates_queue.empty())
                 finally:
                     await self.finish(c._updates_handle)
+
+    async def test_channel_bursts_never_queue_during_handshake_or_reconnect(self):
+        # Telethon starts its sender before it can start the update loop.
+        # It may also receive another burst while the transport reconnects.
+        c = self.b.factory(None, 12345, "a" * 32, receive_updates=False)
+        now = datetime.now(timezone.utc)
+        for i in range(128):
+            message = types.Message(i, types.PeerChannel(42), date=now, message="x" * 4096)
+            update = types.UpdateNewChannelMessage(message, i, 1)
+            batch = types.Updates([update], [], [], now, i)
+            await c._sender._handle_update(SimpleNamespace(obj=batch))
+        self.assertEqual(c._updates_queue.qsize(), 0)
+        self.assertEqual(c._sender._updates_queue.qsize(), 0)
+
+    async def test_sender_keeps_real_rpc_result_but_never_queues_a_duplicate(self):
+        c = self.b.factory(None, 12345, "a" * 32, receive_updates=False)
+        now = datetime.now(timezone.utc)
+        result = types.Updates([types.UpdateMessageID(id=27, random_id=1234)], [], [], now, 0)
+        request = functions.messages.ForwardMessagesRequest(
+            types.InputPeerSelf(), [12], types.InputPeerSelf(), random_id=[1234])
+        future = asyncio.get_running_loop().create_future()
+        c._sender._pending_state[99] = SimpleNamespace(request=request, future=future)
+        packet = SimpleNamespace(req_msg_id=99, body=bytes(result), error=None)
+        await c._sender._handle_rpc_result(SimpleNamespace(obj=packet))
+        reply = await asyncio.wait_for(future, 1)
+        self.assertEqual((reply.updates[0].id, reply.updates[0].random_id), (27, 1234))
+        self.assertEqual(c._updates_queue.qsize(), 0)
+
+    async def test_real_login_token_delivered_then_listener_and_backlog_retired(self):
+        class Offline(self.b.factory):
+            def is_connected(self):
+                return True
+
+        c = Offline(None, 12345, "a" * 32, receive_updates=True)
+        c._mb_entity_cache.set_self_user(1, False, 42)
+        now = datetime.now(timezone.utc)
+        approved = asyncio.Event()
+
+        async def on_token(update):
+            approved.set()
+
+        c.add_event_handler(on_token, events.Raw(types.UpdateLoginToken))
+        c._updates_handle = asyncio.create_task(c._update_loop())
+        self.addAsyncCleanup(self.finish, c._updates_handle)
+        token = types.UpdateShort(types.UpdateLoginToken(), now)
+        await c._sender._handle_update(SimpleNamespace(obj=token))
+        await asyncio.wait_for(approved.wait(), 2)
+        for _ in range(32):
+            await c._sender._handle_update(SimpleNamespace(obj=types.Updates([], [], [], now, 0)))
+        await c.set_receive_updates(False)
+        self.addAsyncCleanup(self.finish, c._updates_handle)
+        await c._sender._handle_update(SimpleNamespace(obj=token))
+        self.assertEqual(c._updates_queue.qsize(), 0)
+        await asyncio.sleep(0)
+        self.assertTrue(c._updates_handle.done(), "RPC clients need no idle update listener")
 
     async def test_long_wait_sleeps_until_due_and_reads_remaining_time_on_demand(self):
         state = dict(running=True, hold="flood", next_in=180)
