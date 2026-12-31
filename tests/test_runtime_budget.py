@@ -294,6 +294,86 @@ class RuntimeBudget(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(wire.reading.wait(), 1)
         return c, wire
 
+    def handshake_client(self):
+        c = self.b.factory(None, 12345, "a" * 32, receive_updates=False, flood_sleep_threshold=0)
+        wire = SilentWire()
+        c._sender.auth_key.key = b"x" * 256
+        c._connection = lambda *args, **kwargs: wire
+        self.addAsyncCleanup(backend._close_client, c)
+        return c, wire
+
+    async def test_cancelled_initial_request_releases_socket_and_pending_rpc(self):
+        c, wire = self.handshake_client()
+        opening = asyncio.create_task(c.connect())
+        await asyncio.wait_for(wire.written.wait(), 1)
+        await self.finish(opening)
+        self.assertTrue(opening.cancelled())
+        self.assertFalse(wire._connected, "the initial request outlived connect()")
+        self.assertFalse(c.is_connected())
+        self.assertFalse(c._sender._pending_state)
+
+    async def test_stop_during_failed_handshake_waits_for_socket_cleanup(self):
+        c, wire = self.handshake_client()
+        closing, release = asyncio.Event(), asyncio.Event()
+
+        async def slow_disconnect():
+            closing.set()
+            await release.wait()
+            wire._connected = False
+
+        wire.disconnect = slow_disconnect
+        opening = asyncio.create_task(c.connect())
+        try:
+            await asyncio.wait_for(wire.written.wait(), 1)
+            _, state = c._sender._pending_state.popitem()
+            state.future.set_exception(ConnectionError("offline"))
+            async with asyncio.timeout(1):
+                while not closing.is_set() and not opening.done():
+                    await asyncio.sleep(0)
+            self.assertTrue(closing.is_set(), "failed open abandoned its transport")
+            opening.cancel()
+            for _ in range(5):
+                await asyncio.sleep(0)
+            self.assertFalse(opening.done(), "stop interrupted an in-progress writer close")
+        finally:
+            release.set()
+            await asyncio.gather(opening, return_exceptions=True)
+        self.assertFalse(wire._connected)
+        self.assertTrue(opening.cancelled())
+
+    async def test_retry_after_interrupted_handshake_initializes_keepalive(self):
+        # Telethon marks the sender connected before GetConfig has succeeded.
+        # A retry on that same half-open socket skips the entire initialization.
+        for failure in (backend.errors.FloodWaitError(None, capture=905), ConnectionError("offline")):
+            with self.subTest(error=type(failure).__name__):
+                c, wire = self.handshake_client()
+                attempts = []
+
+                async def reply(packet):
+                    msg_id, state = next(iter(c._sender._pending_state.items()))
+                    del c._sender._pending_state[msg_id]
+                    if isinstance(state.request, functions.InvokeWithLayerRequest):
+                        attempts.append(state.request)
+                        if len(attempts) == 1:
+                            state.future.set_exception(failure)
+                            return
+                        state.future.set_result(True)
+                    else:
+                        # An unsigned session has no current user.
+                        state.future.set_exception(backend.errors.AuthKeyUnregisteredError(state.request))
+
+                wire.send = reply
+                if isinstance(failure, ConnectionError):
+                    self.assertFalse(await self.b._forward_connect(c))
+                else:
+                    with self.assertRaises(backend.errors.FloodWaitError) as caught:
+                        await self.b._forward_connect(c)
+                    self.assertEqual(caught.exception.seconds, 905)
+                self.assertTrue(await self.b._forward_connect(c))
+                self.assertEqual(len(attempts), 2)
+                self.assertIsNotNone(c._keepalive_handle)
+                self.assertFalse(c._keepalive_handle.done())
+
     async def test_reconnect_does_not_stack_update_subscriptions_in_rpc_mode(self):
         c, wire = await self.open_silent_wire()
         for _ in range(10):

@@ -1851,6 +1851,17 @@ class _DesktopClient(TelegramClient):
         if self._no_updates:
             self._set_event_queue(False)
 
+    async def connect(self):
+        try:
+            await super().connect()
+        except BaseException:
+            # The sender is already "connected" while GetConfig is in flight.
+            # If initialization fails, the next connect() would return early
+            # without a keepalive. Drain the transport, keeping the session for
+            # the caller's normal retry or final close.
+            await _finish_close(self._disconnect())
+            raise
+
     def _start_reconnect(self, error):
         sender = self._sender
         if self._closing or not sender.is_connected() or (self._redial and not self._redial.done()):
@@ -1953,10 +1964,14 @@ class _DesktopClient(TelegramClient):
 
 
 async def _close_client(client):
+    await _finish_close(client.disconnect())
+
+
+async def _finish_close(disconnect):
     # Telethon shields its close task and allows a writer up to 10 seconds.
     # An 8-second wait_for (or a stop mid-retry) would release the slot and
     # remove its SQLite file while that task was still using it.
-    closing = asyncio.ensure_future(client.disconnect())
+    closing = asyncio.ensure_future(disconnect)
     try:
         await asyncio.shield(closing)
     except asyncio.CancelledError:
