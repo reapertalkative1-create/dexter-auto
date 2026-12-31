@@ -13,6 +13,8 @@ class Element {
   constructor(){this.value="";this.dataset={};this.children=[];this.open=false;this.hidden=false;this.textContent="";this.style={};this.className="";this.classList=new Set();
   this.classList.toggle=(name,on)=>on?this.classList.add(name):this.classList.delete(name)}
  append(...nodes){this.children.push(...nodes)}
+ insertBefore(node,ref){this.children.splice(ref?this.children.indexOf(ref):this.children.length,0,node)}
+ removeChild(node){this.children.splice(this.children.indexOf(node),1)}
  replaceChildren(...nodes){this.children=nodes}
  setAttribute(key,value){this[key]=String(value)}
  getAttribute(key){return this[key]??null}

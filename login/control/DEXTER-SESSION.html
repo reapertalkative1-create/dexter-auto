@@ -947,18 +947,31 @@ function filterFor(key,health){
  return key==="unknown"?"h:unknown":"h:"+key;
 }
 function stateTile(key,count,tone,text,health,chosen){
- const b=add("button","","tile"+(tone?" "+tone:""));
- b.type="button";b.dataset.filter=filterFor(key,health);b.dataset.empty=String(!count);
- b.id=health?"tileH-"+key:(key?"tile-"+key:"tileTotal");
+ const id=health?"tileH-"+key:(key?"tile-"+key:"tileTotal");
+ let b=$(id);
+ if(!b){
+  b=add("button","","tile"+(tone?" "+tone:""));
+  b.type="button";b.dataset.filter=filterFor(key,health);b.id=id;
+  b.append(add("span",text),add("b",""));
+  b.onclick=()=>{
+   const filter=$("accountFilter");
+   filter.value=filter.value===b.dataset.filter?"":b.dataset.filter;
+   filter.onchange();
+  };
+ }
+ b.dataset.empty=String(!count);
  b.setAttribute("aria-pressed",String(chosen===b.dataset.filter));
  b.title=(count?count+" tài khoản":"Không có tài khoản")+" · "+text+". Bấm để chỉ xem nhóm này.";
- b.append(add("span",text),add("b",String(count)));
- b.onclick=()=>{
-  const filter=$("accountFilter");
-  filter.value=filter.value===b.dataset.filter?"":b.dataset.filter;
-  filter.onchange();
- };
+ if(b.children[1].textContent!==String(count))b.children[1].textContent=String(count);
  return b;
+}
+function syncTileGroup(box,tiles){
+ // Keep existing buttons attached across polls, including between a
+ // pointer press and release. Only add or remove changed categories.
+ for(const b of [...box.children])if(!tiles.includes(b))box.removeChild(b);
+ tiles.forEach((b,i)=>{
+  if(box.children[i]!==b)box.insertBefore(b,box.children[i]||null);
+ });
 }
 // Every tile is a shortcut into the filter box; the numbers are the same ones
 // the box would count, so the strip never promises rows that are not there.
@@ -968,21 +981,20 @@ function drawTiles(){
  const stored=data.stored??data.total??0;
  const conn={live:counts.live||0,reauth:counts.reauth||0,unknown:counts.unknown||0};
  conn.attention=conn.reauth+conn.unknown+ATTENTION_KEYS.reduce((n,k)=>n+(hc[k]||0),0);
- const box=$("dashGroups");
  const all=stateTile("",stored,"","Tất cả",false,chosen);
  all.title="Bỏ lọc trạng thái";
- box.replaceChildren(all);
+ const groups=[all],health=[];
  for(const key of STATE_KEYS){
   if(!conn[key])continue;
-  box.append(stateTile(key,conn[key],STATE_TONE[key],STATE_LABEL[key],false,chosen));
+  groups.push(stateTile(key,conn[key],STATE_TONE[key],STATE_LABEL[key],false,chosen));
  }
- const healthBox=$("dashHealths");
- healthBox.replaceChildren();
+ syncTileGroup($("dashGroups"),groups);
  for(const key of STATE_ORDER){
   if(!hc[key])continue;
   const [text,tone]=healths[key];
-  healthBox.append(stateTile(key,hc[key],tone,text,true,chosen));
+  health.push(stateTile(key,hc[key],tone,text,true,chosen));
  }
+ syncTileGroup($("dashHealths"),health);
 }
 function healthLine(r,now){
  const info=healths[r.health];
