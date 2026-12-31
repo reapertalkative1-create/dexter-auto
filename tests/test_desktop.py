@@ -209,12 +209,15 @@ class DesktopControl(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(data["version"], str)
 
     async def test_autostart_switch_from_the_window(self):
-        from unittest.mock import patch
+        # This HTTP test must leave the signed-in user's Run entry untouched.
+        # test_autostart exercises the real registry under a disposable name.
+        apply = self.enterContext(patch.object(backend_mod, "autostart_apply", return_value=True))
         code, body = await self.post("/autostart", {"enabled": True})
         self.assertEqual(202, code)
         self.assertEqual(True, json.loads(body)["autostart"])
         code, _ = await self.post("/autostart", {"enabled": "yes"})
         self.assertEqual(409, code)
+        apply.assert_called_once_with(True)
 
     async def test_pairing_code_from_the_window(self):
         # No real network: the invite client is replaced with one that answers
