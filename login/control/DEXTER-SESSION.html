@@ -2363,6 +2363,14 @@ function forwardSessionChip(s){
  return label[0].toLowerCase()+label.slice(1);
 }
 let sessionFilter="";
+// Assigning even the same text or attribute to every row forces Chrome to
+// lay out the whole dialog again. Most polls only change the clocks.
+function setIfChanged(node,key,value){
+ if(node[key]!==value)node[key]=value;
+}
+function setAttrIfChanged(node,key,value){
+ if(node.getAttribute(key)!==value)node.setAttribute(key,value);
+}
 function drawSessionFilters(sessions){
  const box=$("forwardViewStates"),counts={"":sessions.length};
  for(const s of sessions){
@@ -2383,9 +2391,9 @@ function drawSessionFilters(sessions){
  }
  for(const b of box.children){
   const key=b.dataset.state;
-  b.hidden=!!key&&!counts[key]&&sessionFilter!==key;
-  b.setAttribute("aria-pressed",String(key===sessionFilter));
-  b.children[0].textContent=String(counts[key]||0);
+  setIfChanged(b,"hidden",!!key&&!counts[key]&&sessionFilter!==key);
+  setAttrIfChanged(b,"aria-pressed",String(key===sessionFilter));
+  setIfChanged(b.children[0],"textContent",String(counts[key]||0));
  }
 }
 function makeSessionRow(sid){
@@ -2407,8 +2415,8 @@ function drawForwardSessions(c){
  const selected=visible.find(s=>s.id===forwardState.focus)||visible[0];
  forwardState.focus=selected?.id||0;
  const list=$("forwardViewSessionList");
- list.hidden=!visible.length;
- $("forwardViewNoSessions").hidden=!!visible.length;
+ setIfChanged(list,"hidden",!visible.length);
+ setIfChanged($("forwardViewNoSessions"),"hidden",!!visible.length);
  // Keep focus and scroll position when only the clocks or progress change.
  if(list.children.length!==visible.length||visible.some((s,i)=>list.children[i].dataset.sid!==String(s.id))){
   const top=list.scrollTop;
@@ -2418,15 +2426,16 @@ function drawForwardSessions(c){
  visible.forEach((s,i)=>{
   const picked=s.id===forwardState.focus;
   const li=list.children[i],[pick,btn]=li.children;
-  li.className="fw-session"+(picked?" picked":"");
-  li.dataset.state=sessionStatus(s);
-  pick.setAttribute("aria-pressed",String(picked));
+  setIfChanged(li,"className","fw-session"+(picked?" picked":""));
+  setIfChanged(li.dataset,"state",sessionStatus(s));
+  setAttrIfChanged(pick,"aria-pressed",String(picked));
   const values=["#"+s.slot,forwardSessionChip(s),(s.done||0)+"/"+(s.total||0),
    s.running&&s.next_in>0?forwardClock(s.next_in):"—"];
-  values.forEach((v,j)=>{if(pick.children[j].textContent!==v)pick.children[j].textContent=v});
-  btn.textContent=s.running?"Dừng":"Bắt đầu";
-  btn.setAttribute("aria-label",btn.textContent+" tài khoản #"+s.slot);
-  btn.disabled=busy;
+  values.forEach((v,j)=>setIfChanged(pick.children[j],"textContent",v));
+  const action=s.running?"Dừng":"Bắt đầu";
+  setIfChanged(btn,"textContent",action);
+  setAttrIfChanged(btn,"aria-label",action+" tài khoản #"+s.slot);
+  setIfChanged(btn,"disabled",busy);
   btn.onclick=()=>forwardSend({do:s.running?"stop":"start",id:c.id,revision:c.revision,session:s.id});
  });
  return selected;
@@ -2434,21 +2443,21 @@ function drawForwardSessions(c){
 function drawForwardViewRows(s){
  const items=s?.items||[];
  const loading=s&&!Array.isArray(s.items);
- $("forwardViewAccount").textContent=s?"Nhóm của #"+s.slot:"Nhóm";
+ setIfChanged($("forwardViewAccount"),"textContent",s?"Nhóm của #"+s.slot:"Nhóm");
  const message=$("forwardViewMessage");
  const reason=s?.reason||"";
- message.hidden=!reason;
- message.title=reason;
- message.className=s?.hold?"":"fail";
- message.textContent=s?.hold==="flood"?"Telegram yêu cầu chờ. Tài khoản sẽ tự chạy tiếp khi hết đợi.":
-  s?.hold==="source"?reason.replace(/ Tự thử lại sau .+$/,""):reason;
+ setIfChanged(message,"hidden",!reason);
+ setIfChanged(message,"title",reason);
+ setIfChanged(message,"className",s?.hold?"":"fail");
+ setIfChanged(message,"textContent",s?.hold==="flood"?"Telegram yêu cầu chờ. Tài khoản sẽ tự chạy tiếp khi hết đợi.":
+  s?.hold==="source"?reason.replace(/ Tự thử lại sau .+$/,""):reason);
  const words={pending:"Chờ gửi",sent:"Đã gửi",skipped:"Bỏ qua"};
  const filter=forwardState.filter||"";
  const select=$("forwardViewFilter");
- select.disabled=!items.length;
+ setIfChanged(select,"disabled",!items.length);
  for(const opt of select.options||[]){
   const count=opt.value?items.filter(r=>r.state===opt.value).length:items.length;
-  opt.textContent=(words[opt.value]||"Tất cả")+" ("+count+")";
+  setIfChanged(opt,"textContent",(words[opt.value]||"Tất cả")+" ("+count+")");
  }
  const rows=filter?items.filter(r=>(r.state||"pending")===filter):items;
  const list=$("forwardViewList");
@@ -2632,17 +2641,18 @@ function drawForwardView(sid){
  const previous=forwardState.focus;
  if(sid)forwardState.focus=sid;
  const sessions=c.sessions||[];
- $("forwardViewTitle").textContent="Cụm #"+c.id+(sessions.length?" · "+sessions.length+" tài khoản":"");
- $("forwardViewMeta").textContent="Đã gửi "+(c.done||0)+" · Bỏ qua "+(c.skipped||0)+
-  " · Tổng "+(c.total||0).toLocaleString("vi-VN")+" lượt";
+ setIfChanged($("forwardViewTitle"),"textContent","Cụm #"+c.id+(sessions.length?" · "+sessions.length+" tài khoản":""));
+ setIfChanged($("forwardViewMeta"),"textContent","Đã gửi "+(c.done||0)+" · Bỏ qua "+(c.skipped||0)+
+  " · Tổng "+(c.total||0).toLocaleString("vi-VN")+" lượt");
  const source=$("forwardViewSource");
- source.textContent=c.link?"Nguồn: "+c.link:"";source.title=c.link||"";
+ setIfChanged(source,"textContent",c.link?"Nguồn: "+c.link:"");
+ setIfChanged(source,"title",c.link||"");
  const selected=drawForwardSessions(c);
  drawForwardViewRows(selected);
  // A filter or a changed status can select a different account too.
  if(selected&&selected.id!==previous&&!Array.isArray(selected.items))refresh();
- $("forwardViewStop").hidden=!c.running;
- $("forwardViewStop").disabled=busy;
+ setIfChanged($("forwardViewStop"),"hidden",!c.running);
+ setIfChanged($("forwardViewStop"),"disabled",busy);
  $("forwardViewStop").onclick=()=>forwardSend({do:"stop",id:c.id,revision:c.revision});
  $("forwardViewEdit").onclick=()=>{closeForwardView();openForwardForm(c)};
 }

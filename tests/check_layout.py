@@ -181,9 +181,17 @@ try {
     const box=e=>e.getBoundingClientRect();
     const first=a.firstElementChild;
     a.scrollTop=560;b.scrollTop=480;
+    const observer=new MutationObserver(()=>{});
+    observer.observe(el,{attributes:true,childList:true,characterData:true,subtree:true});
+    drawForwardView();
+    const idleWrites=observer.takeRecords().length;
     c.sessions[0].next_in=90;
     drawForwardView();
+    const clock=first.querySelector(".fw-session-pick > :last-child");
+    const unrelated=observer.takeRecords().filter(r=>!clock.contains(r.target)).length;
+    observer.disconnect();
     return {rows:a.children.length,groups:b.children.length,scroll:[a.scrollTop,b.scrollTop],
+     idleWrites,unrelated,
      side:box(a).right<=box(b).left,stack:box(a).bottom<=box(b).top,
      fits:[el,a,b,message,el.querySelector(".body")].every(e=>e.scrollWidth<=e.clientWidth+1),
      height:box(a.firstElementChild).height,why:message.textContent,visible:message.scrollHeight<=message.clientHeight+1,
@@ -193,6 +201,8 @@ try {
    }finally{c.sessions=original;drawForwardView()}
   });
   assert.equal(m.rows,142);assert.equal(m.groups,131);
+  assert.equal(m.idleWrites,0,"an unchanged poll must leave the detail dialog alone");
+  assert.equal(m.unrelated,0,"ticking one clock must not redraw other fields");
   assert.deepEqual(m.scroll,[560,480]);
   assert.ok(m.fits&&m.action&&m.stable&&m.visible,JSON.stringify(m));
   assert.ok(m.listsVisible,"both lists must be visible without scrolling the whole dialog: "+JSON.stringify(m));
