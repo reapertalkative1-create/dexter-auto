@@ -88,6 +88,63 @@ class RuntimeBudget(unittest.IsolatedAsyncioTestCase):
         self.assertIs(client.opts.get("receive_updates", True), False)
         self.assertEqual(ForwardFake.forwards[0][1:], (12, "kenh"))
 
+    async def test_reconnect_wait_on_source_is_not_shortened_to_the_normal_gap(self):
+        state = dict(slot=1, cluster=self.cid, running=True, gap=(150, 180))
+        waits = []
+
+        class Limited(Fake):
+            async def get_entity(self, name):
+                raise ConnectionError("lost source")
+
+            async def connect(self):
+                raise backend.errors.FloodWaitError(None, capture=2703)
+
+        async def pause(current, seconds):
+            waits.append((current["hold"], seconds))
+            if len(waits) == 2:
+                current["running"] = False
+
+        self.b._forward_wait = pause
+        await self.b._forward_source(Limited(self.path), "https://t.me/kenh/12", state)
+        self.assertEqual(waits[0][0], "source")
+        self.assertIn(waits[0][1], range(150, 181))
+        self.assertEqual(waits[1], ("flood", 2703))
+        self.assertEqual(self.b.forward_cluster(self.cid)["pending"], 2)
+
+    async def test_reconnect_wait_before_destination_preserves_pending_group(self):
+        state = dict(slot=1, cluster=self.cid, running=True, sent=0, failed=0, hold="")
+        waits = []
+
+        class Limited(ForwardFake):
+            async def connect(self):
+                raise backend.errors.FloodWaitError(None, capture=915)
+
+        async def pause(current, seconds):
+            waits.append((current["hold"], seconds))
+            current["running"] = False
+
+        ForwardFake.reset(self.b)
+        self.b._forward_wait = pause
+        outcome = await self.b._forward_one(Limited(self.path), state, 1, "username:nhoma", ("kenh", 12))
+        self.assertEqual(waits, [("flood", 915)])
+        self.assertEqual(outcome, "halt")
+        self.assertFalse(ForwardFake.attempts)
+        self.assertEqual(self.b.forward_cluster(self.cid)["pending"], 2)
+
+    async def test_reconnect_failure_cannot_resolve_join_or_send_on_a_dead_connection(self):
+        state = dict(slot=1, cluster=self.cid, running=True, sent=0, failed=0, retry_wait=0)
+
+        class Offline(ForwardFake):
+            async def connect(self):
+                raise ConnectionError("unreachable")
+
+        ForwardFake.reset(self.b)
+        outcome = await self.b._forward_one(Offline(self.path), state, 1, "username:nhoma", ("kenh", 12))
+        self.assertEqual(outcome, "retry")
+        self.assertFalse(ForwardFake.joins)
+        self.assertFalse(ForwardFake.attempts)
+        self.assertEqual(self.b.forward_cluster(self.cid)["pending"], 2)
+
     async def test_login_releases_the_previous_held_socket(self):
         old = Fake(self.path)
         old._no_updates = True

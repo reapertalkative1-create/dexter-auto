@@ -3758,9 +3758,8 @@ class Backend:
         through the same proxy. Checking before each send turns that into one
         reconnect instead of a whole pass of skipped groups.
 
-        A failed reconnect is reported, never raised: one dead socket must not
-        stop the whole cluster. The caller retries, then lets the group wait for
-        the next round so the other groups still get their turn.
+        An unavailable connection follows the caller's network retry policy.
+        A FloodWait must reach the same account-wide hold as any other RPC.
         """
         alive = getattr(client, "is_connected", None)
         if alive is not None and alive():
@@ -3771,6 +3770,8 @@ class Backend:
             await _close_client(client)
         try:
             await asyncio.wait_for(client.connect(), FORWARD_TIMEOUT * 2)
+        except errors.FloodWaitError:
+            raise
         except Exception:
             return False
         return alive is None or alive()
@@ -3984,7 +3985,8 @@ class Backend:
             try:
                 # The socket may have died during the gap since the last send;
                 # reconnect first so this group is not lost to a dead connection.
-                await self._forward_connect(client)
+                if not await self._forward_connect(client):
+                    raise ConnectionError()
                 entity = await asyncio.wait_for(
                     self._forward_chat(client, state["slot"], key), FORWARD_TIMEOUT)
                 # A real forward, not a link: the group sees
