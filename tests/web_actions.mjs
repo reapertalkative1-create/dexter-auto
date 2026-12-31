@@ -40,7 +40,7 @@ $("bulkBar").hidden=true;
 $("bulkOps").hidden=true;
 const storage=new Map();
 const source=markup.split(/<script nonce="[^"]+">/)[1].split("</script>")[0];
-let tick=async()=>{},writes=0,listener;
+let tick=async()=>{},writes=0,listener,visibility;
 // The startup switch talks to Windows' Run key, which belongs to the machine
 // running the suite rather than to a throwaway backend, so the page's request
 // is answered here and the write is never forwarded to the real controller.
@@ -74,6 +74,9 @@ const ctx={window,parent,setTimeout,clearTimeout,Option,document:{getElementById
 }};
 // The page starts on the account tab; a message that belongs to one tab is
 // shown only while that tab is open, so the shim has to start there too.
+ctx.document.addEventListener=(event,fn)=>{if(event==="visibilitychange")visibility=fn};
+const accountCalls=()=>calls.filter(c=>c.path.startsWith("/accounts?"));
+const params=path=>new URL(path,origin).searchParams;
 ctx.document.documentElement.dataset.view="manager";
 runInNewContext(source,ctx);
 async function until(ok){
@@ -82,6 +85,16 @@ async function until(ok){
 }
 const submit=id=>$(id).onsubmit({preventDefault(){}});
 await until(()=>$("health").textContent==="Backend đang chạy");
+assert(accountCalls().length>=2);
+assert(accountCalls().every(c=>params(c.path).get("compact")==="1"),"the token check and manager skip all queues");
+const whenVisible=accountCalls().length;
+ctx.document.hidden=true;
+await visibility();
+await tick();await tick();
+assert.equal(accountCalls().length,whenVisible,"a hidden tab does not poll");
+ctx.document.hidden=false;
+await visibility();
+assert.equal(accountCalls().length,whenVisible+1,"show refreshes immediately");
 $("teleLogin").onclick();
 assert(!$("tgModal").open&&$("settings").open&&!$("apiForm").hidden);
 $("apiId").value="2345";$("apiId").oninput();
@@ -409,13 +422,17 @@ for(const id of ["forwardPicker","forwardPost","forwardList","forwardCheck","for
 assert(!("forwardRestart" in ids),"old restart button is gone");
 assert(!markup.includes("Chạy tiếp"),"continue label is gone");
 assert(/id="forwardList"[^>]*rows="8"/.test(markup),"group list box");
-await until(()=>runInContext("data.forward.saved.length===1",ctx));
+await until(()=>runInContext("!!data?.forward",ctx));
+assert.equal(runInContext("data.forward.saved.length",ctx),0,"cards do not need the picker");
+assert(!params(accountCalls().at(-1).path).has("picker"));
 // The card grid is the face of the tab; the form lives in a dialog that the
 // "+ Thêm cụm" buttons open.
 assert.equal($("forwardEmpty").hidden,false,"empty state first");
 assert.equal($("forwardDialog").open,false,"form starts closed");
 $("forwardNew").onclick();
 assert.equal($("forwardDialog").open,true,"add opens the form");
+await until(()=>runInContext("data?.forwardLoaded&&data.forward.saved.length===1",ctx));
+assert.equal(params(accountCalls().at(-1).path).get("picker"),"1");
 assert.equal($("forwardDialogTitle").textContent,"Thêm cụm");
 assert.equal($("forwardStart").disabled,true);
 assert.equal($("forwardProgressBlock").hidden,true);
@@ -441,6 +458,8 @@ $("forwardList").value="@GiaDinh\nhttps://t.me/ChoTot\nrac\n@GiaDinh";$("forward
 assert.equal($("forwardLineCount").textContent,"4 dòng");
 await $("forwardCheck").onclick();
 await until(()=>$("forwardProgress").textContent==="0/2");
+assert.equal(JSON.parse(calls.findLast(c=>c.path==="/forward").body).compact,true);
+assert.equal(params(accountCalls().at(-1).path).get("session"),"1","post-check fetches the saved list once");
 assert($("forwardCheckNote").textContent.includes("2 nhóm hợp lệ"),$("forwardCheckNote").textContent);
 assert($("forwardCheckNote").textContent.includes("1 dòng bỏ qua"),$("forwardCheckNote").textContent);
 assert.equal($("forwardInvalidBox").hidden,false);
@@ -487,15 +506,21 @@ assert.equal($("forwardRowsList").children.length,2);
 // Escape closes the form and leaves the tab on the card grid.
 $("forwardDialog").oncancel({preventDefault(){}});
 assert.equal($("forwardDialog").open,false,"escape closes the form");
+await ctx.refresh();
+assert(!params(accountCalls().at(-1).path).has("session"));
+assert(!params(accountCalls().at(-1).path).has("picker"));
 // Clicking the card opens the detail dialog, which lists the same groups.
 card.onclick({target:{closest:()=>null}});
 assert.equal($("forwardViewDialog").open,true,"card opens the detail");
+assert.equal(params(accountCalls().at(-1).path).get("session"),"1");
+await until(()=>$("forwardViewList").children.length===2);
 assert.equal($("forwardViewList").children.length,2,"detail lists both groups");
 $("forwardViewClose").onclick();
 assert.equal($("forwardViewDialog").open,false,"close leaves the detail");
 // Back in a new-cluster form, picking the group again leaves the member that
 // already owns a cluster locked and unticked, and says how many were skipped.
 $("forwardNew").onclick();
+await until(()=>runInContext("!!data?.forwardLoaded",ctx));
 assert($("forwardSlotNote").textContent.includes("cụm #1"),"all accounts taken: name their cluster");
 $("forwardChoose").onclick();
 assert.equal($("forwardPickFree").disabled,true);
@@ -512,6 +537,8 @@ $("forwardDialogClose").onclick();
 const editCard=$("forwardClusterList").children[0];
 editCard.children[3].children[1].onclick({stopPropagation(){}});
 assert.equal($("forwardDialog").open,true,"edit opens the form");
+await until(()=>$("forwardList").value.split("\n").length===2);
+assert.equal(params(accountCalls().at(-1).path).get("session"),"1");
 $("forwardChoose").onclick();
 assert.equal($("forwardGroup").disabled,true,"group pick waits for a new cluster");
 $("forwardPickDone").onclick();
@@ -692,7 +719,7 @@ assert.equal($("forwardViewSessionList").children.length,1);
 $("forwardViewClose").onclick();
 assert.equal($("forwardViewDialog").open,false,"close leaves the detail");
 // A paused, stopped cluster has no Dừng button in its dialog.
-runInContext("data={forward:{clusters:"+JSON.stringify([chipClusters[1]])+"}};",ctx);
+runInContext("data={forward:{clusters:"+JSON.stringify([{...chipClusters[1],sessions:[{...chipClusters[1].sessions[0],items:[]}]}])+"}};",ctx);
 ctx.openForwardView(22);
 assert.equal($("forwardViewStop").hidden,true,"stopped cluster hides Dừng");
 assert.equal($("forwardViewFilter").value,"","filter resets on open");
@@ -703,7 +730,7 @@ $("forwardViewClose").onclick();
 const catalog=Array.from({length:102},(_,i)=>({slot:i+1,cluster:0,username:"acct"+(i+1),
  name:"Tài khoản "+(i+1),alias:i===101?"Hải Đăng":"",proxy:"",groups:[]}));
 ctx.catalog=catalog;
-runInContext("data={groups:[],forward:{clusters:[],saved:catalog}}",ctx);
+runInContext("data={groups:[],forwardLoaded:true,forward:{clusters:[],saved:catalog}}",ctx);
 ctx.openForwardForm(null);
 $("forwardChoose").onclick();
 assert.equal($("forwardPickRows").children.length,50);
@@ -943,6 +970,66 @@ await forgetOk;
 hook.fn=null;
 assert.equal(forgetBody.op,"forget");
 assert.deepEqual(JSON.parse(runInContext("JSON.stringify([...selection])",ctx)),[],"successful bulk delete clears the selection");
+// Real compact responses carry at most one queue. Deliver them out of order,
+// including across a transition into the editor, with a different first slot.
+const pendingDetail=[];
+const compactData=(sid,editing=false)=>{
+ const sessions=seededSessions.map(({items,...s})=>({...s,phase:"paused",running:false,hold:"",reason:"",
+  ...(s.id===sid?{items}:{})}));
+ return {...base,offset:0,accounts:[],total:0,forward:{saved:editing?catalog.slice(0,2):[],
+  clusters:[{...seededCluster,phase:"paused",running:false,sending:0,holding:0,paused:2,sessions}]}};
+};
+hook.fn=async path=>{
+ if(!path.startsWith("/accounts?"))return null;
+ const q=params(path),sid=Number(q.get("session"));
+ assert.equal(q.get("compact"),"1");
+ return new Promise(resolve=>pendingDetail.push({sid,picker:q.get("picker"),
+  deliver:()=>resolve(Response.json(compactData(sid,q.has("picker"))))}));
+};
+const answer=async request=>{request.deliver();await new Promise(resolve=>setImmediate(resolve))};
+ctx.initialCards=compactData(0);
+runInContext("document.documentElement.dataset.view='forward';offset=0;data=initialCards;drawForward()",ctx);
+ctx.openForwardView(10);
+const firstLoad=pendingDetail.shift();
+assert.equal(firstLoad.sid,31);
+assert.equal(firstLoad.picker,null);
+const pickDetail=i=>$("forwardViewSessionList").children[i].children[0].onclick();
+pickDetail(1);
+assert.equal($("forwardViewList").children.length,0,"only rows of the selected account may be visible");
+const selectedLoad=pendingDetail.shift();
+assert.equal(selectedLoad.sid,32);
+await answer(selectedLoad);
+await answer(firstLoad);
+assert.equal($("forwardViewList").children.length,1);
+assert.equal(runInContext("forwardState.focus",ctx),32);
+assert.equal($("forwardViewList").children[0].children[2].textContent,"Mất kết nối tới Telegram.");
+searchView("#1");
+assert.equal($("forwardViewList").children.length,0,"clear stale rows during filter changes");
+const fromSearch=pendingDetail.shift();
+assert.equal(fromSearch.sid,31);
+searchView("");
+pickDetail(1);
+await answer(fromSearch);
+assert.equal(runInContext("forwardState.focus",ctx),32);
+assert.equal($("forwardViewList").children.length,1,"return to an already loaded account cancels the slow switch");
+const oldPoll=ctx.refresh(),oldDetail=pendingDetail.shift();
+assert.equal(oldDetail.sid,32);
+$("forwardViewEdit").onclick();
+const editLoad=pendingDetail.shift();
+assert.equal(editLoad.sid,31,"edit always uses the first member");
+assert.equal(editLoad.picker,"1");
+assert($("forwardStart").disabled&&$("forwardCheck").disabled);
+await answer(editLoad);
+assert.equal($("forwardList").value.split("\n").length,5);
+$("forwardList").value="@nhomnhap";$("forwardList").oninput();
+await answer(oldDetail);await oldPoll;
+const nextEdit=ctx.refresh();
+await answer(pendingDetail.shift());await nextEdit;
+assert.equal($("forwardList").value,"@nhomnhap","a late response and later polls keep the user draft");
+assert.equal($("forwardRowsList").children.length,5);
+$("forwardDialogClose").onclick();
+assert.equal(pendingDetail.length,0,"drawing a loaded queue does not cause another fetch");
+hook.fn=null;
 const fresh=Object.fromEntries(Object.keys(ids).map(id=>[id,new Element()]));
 const next={...ctx,location:{hash:"",pathname:"/desktop/panel"},document:{...ctx.document,getElementById:id=>fresh[id]},setInterval(){}};
 runInNewContext(source,next);

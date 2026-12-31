@@ -319,8 +319,10 @@ $("pairCode").onkeydown = e => { if (e.key === "Enter") savePair(); };
 
 (async () => {
   await unlock();
-  await refresh();
-  setInterval(refresh, 5000);
+  const poll = () => { if (!document.hidden) return refresh(); };
+  document.addEventListener("visibilitychange", poll);
+  await poll();
+  setInterval(poll, 5000);
 })();
 </script>
 </body>

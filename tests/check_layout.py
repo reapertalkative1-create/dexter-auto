@@ -112,6 +112,10 @@ try {
  const cardButton = panel.locator(".fw-card .fw-card-foot button").first();
  assert.equal((await cardButton.textContent()).trim(), "Bắt đầu",
   "paused cluster offers Bắt đầu, not continue");
+ const loadedSessions = target => target.evaluate(()=>data.forward.clusters.flatMap(c=>c.sessions)
+  .filter(s=>Array.isArray(s.items)).map(s=>s.id));
+ assert.deepEqual(await loadedSessions(forward),[],"cards have no group lists");
+ assert.equal(await forward.evaluate(()=>data.forward.saved.length),0,"cards skip account catalog");
  await panel.locator("#forwardNew").click();
  const form = panel.locator("#forwardDialog");
  await form.waitFor({state: "visible", timeout: 8000});
@@ -158,6 +162,8 @@ try {
  await panel.locator(".fw-card .fw-card-top").first().click();
  const view = panel.locator("#forwardViewDialog");
  await view.waitFor({state: "visible", timeout: 8000});
+ await view.locator("#forwardViewList .fw-row").nth(39).waitFor();
+ assert.deepEqual(await loadedSessions(view),[1]);
  const detailSize = await view.evaluate(el=>({width:el.clientWidth,frame:innerWidth}));
  assert.ok(detailSize.width>=detailSize.frame*.9,"detail too narrow: "+JSON.stringify(detailSize));
  const stressDetail = async (dialog,wide) => {
@@ -206,8 +212,19 @@ try {
  assert.ok(viewScroll.scrollable && viewScroll.scrolled,
   "detail group list cannot scroll: " + JSON.stringify(viewScroll));
  assert.ok(viewScroll.inside, "detail group list clipped by its dialog: " + JSON.stringify(viewScroll));
+ const scroll=await view.locator("#forwardViewList").evaluate(async el=>{
+  const before=el.scrollTop,first=el.firstElementChild;
+  await refresh();
+  return {before,after:el.scrollTop,reused:first===el.firstElementChild};
+ });
+ assert.ok(scroll.before>0 && scroll.after===scroll.before && scroll.reused,JSON.stringify(scroll));
+ await view.locator("#forwardViewSessionList .fw-session-pick").nth(1).click();
+ await view.locator("#forwardViewList .fw-row.sent").nth(1).waitFor();
+ assert.deepEqual(await loadedSessions(view),[2]);
  await view.locator("#forwardViewEdit").click();
  await form.waitFor({state: "visible", timeout: 8000});
+ await form.locator("#forwardRowsList .fw-row").nth(39).waitFor();
+ assert.deepEqual(await loadedSessions(form),[1]);
  // Editing a stopped cluster shows the whole saved list, including groups
  // already sent, because Bắt đầu resets the round and sends them again.
  assert.equal((await form.locator("#forwardStart").textContent()).trim(), "Bắt đầu",
@@ -267,6 +284,7 @@ try {
   "held account has no skipped rows yet");
  await sessionRows.nth(1).locator("b").first().click();
  await view.locator("#forwardViewFilter").selectOption("skipped");
+ await view.locator("#forwardViewList .fw-row.skipped").first().waitFor();
  assert.equal(await view.locator("#forwardViewList .fw-row").count(),1,
   "skipped filter keeps only skipped rows");
  const skipRow=view.locator("#forwardViewList .fw-row").first();
@@ -285,6 +303,16 @@ try {
  assert.equal(await sessionRows.count(),0);
  assert.equal(await view.locator("#forwardViewList .fw-row").count(),0);
  await view.locator("#forwardViewClose").click();
+ // CSS can hide the enclosing dashboard page without a visibilitychange on
+ // the child document. It must not continue asking for large snapshots.
+ const reads=[];
+ page.on("request", r=>{if(new URL(r.url()).pathname==="/accounts")reads.push(r.url())});
+ await page.evaluate(()=>{location.hash="#overview"});
+ await page.locator("#desktopPanel").waitFor({state:"hidden"});
+ await page.waitForTimeout(350);
+ const hiddenReads=reads.length;
+ await page.waitForTimeout(1800);
+ assert.equal(reads.length,hiddenReads,"inactive dashboard iframe must stop polling");
  // --- Task 2: create a forward cluster from Quản lý Session ----------------
  const forwardPosts = [];
  page.on("request", r => {
@@ -295,6 +323,8 @@ try {
  await page.evaluate(() => { location.hash = "#manager"; });
  const accountsPage = panel.locator("#accountsPage");
  await accountsPage.waitFor({state: "visible", timeout: 10000});
+ await accountsPage.evaluate(()=>refresh());
+ assert.equal(await accountsPage.evaluate(()=>data.forward),null);
  assert.equal(await panel.locator("#bulkForward").count(), 1, "missing #bulkForward");
  assert.equal((await panel.locator("#bulkForward").textContent()).trim(), "Tạo cụm chuyển tiếp");
  await panel.locator("#accounts .row").nth(6).waitFor({timeout: 10000});
@@ -415,6 +445,7 @@ try {
  await nForward.locator(".fw-card .fw-card-top").first().click();
  const nView=nPanel.locator("#forwardViewDialog");
  await nView.waitFor({state:"visible"});
+ await nView.locator("#forwardViewList .fw-row").nth(39).waitFor();
  await stressDetail(nView,false);
  await nView.locator("#forwardViewClose").click();
  await nPanel.locator("#forwardNew").click();

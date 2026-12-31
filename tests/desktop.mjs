@@ -13,6 +13,15 @@ try{
  await attachLocal(context,{origin:"https://dexter-auto.finnhr.workers.dev",port:Number(process.env.TEST_PORT),dest:"document"});
  const page=await context.newPage();
  page.setDefaultTimeout(10000);
+ await page.clock.install();
+ await page.addInitScript(()=>{
+  window.statReads=0;
+  const request=window.fetch;
+  window.fetch=(url,...args)=>{
+   if(url==="/desktop/stats")window.statReads++;
+   return request(url,...args);
+  };
+ });
  page.on("pageerror",e=>{failures.push(e.message);console.log("Page error:",e.message.slice(0,160))});
  await page.goto(control+"#"+process.env.TEST_AUTH);
  // The window comes up on the backend control surface, already unlocked by
@@ -27,6 +36,16 @@ try{
  assert.equal(await page.locator("#statProxies").textContent(),"0/0");
  assert.equal(await page.locator("#statPaired").textContent(),"Chưa");
  assert.match(await page.locator("#version").textContent(),/^Phiên bản \d+\.\d+\.\d+$/);
+ const visible=hidden=>page.evaluate(value=>{
+  Object.defineProperty(document,"hidden",{configurable:true,value});
+  document.dispatchEvent(new Event("visibilitychange"));
+  return window.statReads;
+ },hidden);
+ const initial=await visible(true);
+ assert.ok(initial>0);
+ await page.clock.fastForward(11000);
+ assert.equal(await page.evaluate(()=>window.statReads),initial,"hidden desktop must not poll");
+ assert.equal(await visible(false),initial+1,"restoring the desktop refreshes immediately");
  // The startup switch round-trips and reports what Windows now holds.
  assert.equal(await page.locator("#autostart").isChecked(),false);
  await page.locator(".switch").click();
