@@ -2427,10 +2427,13 @@ class Local(unittest.IsolatedAsyncioTestCase):
                                   "chotot":[errors.ChatForwardsRestrictedError(None)]}
         code,body=await self.request("/forward",{"do":"start","gap":[1,1],"retry_wait":0})
         self.assertEqual(code,202,body)
+        # Wait for both rows to reach a terminal state. Filtering the pending
+        # rows out made the condition `all([])`, which is vacuously true on an
+        # untouched queue: the loop then exited before the run did any work,
+        # and CI (slower scheduling) failed on the pending rows every time.
         for _ in range(300):
-            if not ForwardFake.sends and all(
-                    r["state"]=="skipped" for r in self.forward_states(round_no).values()
-                    if r["state"]!="pending"):
+            rows=self.forward_states(round_no)
+            if not ForwardFake.sends and all(r["state"]=="skipped" for r in rows.values()):
                 break
             await asyncio.sleep(0.01)
         rows=self.forward_states(round_no)
