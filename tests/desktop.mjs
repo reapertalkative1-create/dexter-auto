@@ -75,8 +75,11 @@ try{
  await page.locator("#swapKey").click();
  await page.locator("#pairNote").filter({hasText:"Đã ngắt ghép nối"}).waitFor({timeout:8000});
  // The account manager opens in the system browser, outside this window.
+ const handoff=page.waitForResponse(r=>r.url()===APP+"/desktop/open-panel"&&r.request().method()==="POST");
  await page.locator("#openPanel").click();
- assert.equal(await page.locator("#openPanel").isEnabled(),true);
+ assert.equal((await handoff).status(),202);
+ // The button stays disabled until the response body has been read.
+ await page.locator("#openPanel:enabled").waitFor();
  assert.equal(await page.locator("#status").textContent(),"Backend đang chạy");
  // Uninstall asks first and can be called off.
  await page.locator("#uninstall").click();
