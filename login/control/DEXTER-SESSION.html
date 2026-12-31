@@ -2427,7 +2427,7 @@ function drawForwardSessions(c){
   btn.textContent=s.running?"Dừng":"Bắt đầu";
   btn.setAttribute("aria-label",btn.textContent+" tài khoản #"+s.slot);
   btn.disabled=busy;
-  btn.onclick=()=>forwardSend({do:s.running?"stop":"start",id:c.id,session:s.id});
+  btn.onclick=()=>forwardSend({do:s.running?"stop":"start",id:c.id,revision:c.revision,session:s.id});
  });
  return selected;
 }
@@ -2495,7 +2495,8 @@ function forwardCluster(cid){
 // The card being edited is the one whose id was picked, or the form's own
 // cluster while a new one is being typed.
 function forwardCurrent(){
- return forwardState.editing?forwardCluster(forwardState.editing):null;
+ const c=forwardState.editing?forwardCluster(forwardState.editing):null;
+ return c&&c.revision===forwardState.editRevision?c:null;
 }
 function forwardChanged(f){
  return forwardState.dirty||$("forwardPost").value.trim()!==(f.link||"");
@@ -2518,13 +2519,14 @@ function forwardLoadForm(f){
  const rows=first.items||[];
  $("forwardList").value=rows.map(r=>r.link||r.key).join("\n");
  forwardState.editSession=first.id||0;
+ forwardState.editRevision=f.revision;
  forwardState.loadGroups=!!first.id&&!Array.isArray(first.items);
  forwardState.editing=f.id||0;forwardState.dirty=false;forwardState.invalid=[];
  forwardState.checkNote=null;forwardState.error="";
  forwardResetGroupPick();
 }
 function drawForwardClusters(clusters){
- const sig=busy+JSON.stringify(clusters.map(c=>[c.id,c.link,c.count,c.phase,c.running,c.sending,
+ const sig=busy+JSON.stringify(clusters.map(c=>[c.id,c.revision,c.link,c.count,c.phase,c.running,c.sending,
   c.holding,forwardSourceWaits(c),c.paused,c.done,c.pending,c.skipped,c.total,c.percent]));
  if(sig===forwardState.listSig)return;
  forwardState.listSig=sig;
@@ -2575,18 +2577,25 @@ function drawForwardClusters(clusters){
   cont.disabled=busy||(!c.running&&!(c.total||0));
   cont.onclick=async e=>{
    e.stopPropagation();
-   return forwardSend({do:c.running?"stop":"start",id:c.id});
+   return forwardSend({do:c.running?"stop":"start",id:c.id,revision:c.revision});
   };
   const edit=add("button","Sửa","ghost");
   edit.type="button";
-  edit.onclick=e=>{e.stopPropagation();openForwardForm(forwardCluster(c.id))};
+  edit.onclick=e=>{
+   e.stopPropagation();
+   const current=forwardCluster(c.id);
+   if(current&&current.revision===c.revision)openForwardForm(current);
+  };
   const del=add("button","Xoá","ghost danger");
   del.type="button";
   del.onclick=async e=>{
    e.stopPropagation();
    if(!await confirmAction("Xoá cụm này? Danh sách nhóm và tiến độ của cụm sẽ mất."))return;
-   const res=await forwardSend({do:"remove",id:c.id});
-   if(res&&forwardState.editing===c.id)forwardClearForm();
+   if(forwardCluster(c.id)?.revision!==c.revision){
+    showError("Cụm đã thay đổi. Hãy kiểm tra lại trước khi xoá.");return;
+   }
+   const res=await forwardSend({do:"remove",id:c.id,revision:c.revision});
+   if(res&&forwardState.editing===c.id&&forwardState.editRevision===c.revision)forwardClearForm();
   };
   foot.append(cont,edit,del,add("span",pct+"%","sub"));
   li.append(foot);
@@ -2619,7 +2628,7 @@ function closeForwardForm(){
 }
 function drawForwardView(sid){
  const c=forwardCluster(forwardState.view);
- if(!c)return;
+ if(!c||c.revision!==forwardState.viewRevision){closeForwardView();return}
  const previous=forwardState.focus;
  if(sid)forwardState.focus=sid;
  const sessions=c.sessions||[];
@@ -2634,13 +2643,14 @@ function drawForwardView(sid){
  if(selected&&selected.id!==previous&&!Array.isArray(selected.items))refresh();
  $("forwardViewStop").hidden=!c.running;
  $("forwardViewStop").disabled=busy;
- $("forwardViewStop").onclick=()=>forwardSend({do:"stop",id:c.id});
+ $("forwardViewStop").onclick=()=>forwardSend({do:"stop",id:c.id,revision:c.revision});
  $("forwardViewEdit").onclick=()=>{closeForwardView();openForwardForm(c)};
 }
 function openForwardView(cid){
  const c=forwardCluster(cid);
  if(!c)return;
  forwardState.view=cid;
+ forwardState.viewRevision=c.revision;
  forwardState.focus=0;
  forwardState.filter="";
  sessionFilter="";
@@ -2656,6 +2666,7 @@ function closeForwardView(){
  const dlg=$("forwardViewDialog");
  if(dlg.open)dlg.close();
  forwardState.view=0;forwardState.focus=0;forwardState.filter="";
+ forwardState.viewRevision=undefined;
 }
 function drawForward(){
  if(!data)return;
@@ -2697,7 +2708,7 @@ function drawForward(){
   }
  }
  $("forwardCheckNote").textContent=forwardState.checkNote||"";
- $("forwardStart").textContent=f?"Bắt đầu":"Tạo và bắt đầu";
+ $("forwardStart").textContent=forwardState.editing?"Bắt đầu":"Tạo và bắt đầu";
  $("forwardStart").hidden=running;
  const ready=data.forwardLoaded&&!missing&&!forwardState.loadGroups&&(f?!!first:forwardState.slots.size>0)&&!!$("forwardPost").value.trim()&&lines>0;
  $("forwardCheck").disabled=$("forwardStart").disabled=running||busy||!ready;
@@ -2708,7 +2719,7 @@ function drawForward(){
  $("forwardClear").disabled=busy||running;
  $("forwardProgress").hidden=$("forwardProgressBlock").hidden=!f;
  $("forwardProgress").textContent=f?(done+"/"+total+(skipped?" · "+skipped+" bỏ qua":"")):"";
- $("forwardReason").textContent=missing?"Cụm này không còn tồn tại. Hãy đóng biểu mẫu và chọn lại.":
+ $("forwardReason").textContent=missing?"Cụm đã thay đổi hoặc đã bị xoá. Hãy đóng biểu mẫu và chọn lại.":
   forwardState.loadGroups?"Đang tải nhóm…":forwardState.error;
  if(!f)return;
  $("forwardRowsTitle").textContent=first?"Kết quả của tài khoản #"+first.slot:"";
@@ -2745,10 +2756,14 @@ async function forwardSend(body){
   const res=await api("/forward",{...body,compact:true});
   if(body.do==="check"&&res.id){
    forwardState.editing=res.id;
+   forwardState.editRevision=res.revision;
    forwardState.editSession=res.session||res.status?.clusters?.find(c=>c.id===res.id)?.sessions[0]?.id||0;
    forwardState.slots.clear();
    $("forwardSource").textContent="";
    if(res.status)data.forward=res.status;
+  }
+  if(body.do==="start"&&body.groups&&body.id===forwardState.editing&&body.revision===forwardState.editRevision){
+   forwardState.editRevision=res.revision;
   }
   await refresh();
   return res;
@@ -2766,8 +2781,10 @@ for(const id of ["forwardPost","forwardList"])$(id).oninput=()=>{
 };
 async function saveForward(){
  if(busy||!data?.forward||$("forwardCheck").disabled)return;
+ if(forwardState.editing&&!forwardCurrent())return;
  const form=forwardForm();
- const res=await forwardSend({do:"check",...(forwardState.editing?{id:forwardState.editing}:{}),...form});
+ const edit=forwardState.editing?{id:forwardState.editing,revision:forwardState.editRevision}:{};
+ const res=await forwardSend({do:"check",...edit,...form});
  if(!res)return;
  forwardState.dirty=false;
  forwardState.invalid=(res.items||[]).filter(it=>it.state==="invalid");
@@ -2784,17 +2801,18 @@ $("forwardStart").onclick=async()=>{
  const f=forwardCurrent();
  if(f&&f.running)return;
  if(!f){
+  if(forwardState.editing)return;
   const id=await saveForward();
-  if(id)await forwardSend({do:"start",id});
+  if(id&&id===forwardCurrent()?.id)await forwardSend({do:"start",id,revision:forwardState.editRevision});
   return;
  }
  const changes=!f.total||forwardChanged(f)?forwardForm():{};
- const res=await forwardSend({do:"start",id:f.id,...changes});
+ const res=await forwardSend({do:"start",id:f.id,revision:f.revision,...changes});
  if(res){forwardState.dirty=false;forwardState.checkNote=null;drawForward()}
 };
 $("forwardStop").onclick=()=>{
  const f=forwardCurrent();
- return forwardSend({do:"stop",id:f?f.id:undefined});
+ if(f)return forwardSend({do:"stop",id:f.id,revision:f.revision});
 };
 $("forwardClear").onclick=async()=>{
  if(busy||!data?.forward)return;
@@ -2873,7 +2891,13 @@ async function connect(){
    try{localStorage.setItem("dexter-control",token)}catch{}
   }
   if(!/^[a-f0-9]{64}$/.test(token)){report("locked");return}
-  await refresh();
+  // setView cannot schedule a replacement while the first snapshot is
+  // pending. A rejected response for the old tab says nothing about auth.
+  let requested;
+  do{
+   requested=forwardQuery();
+   await refresh();
+  }while(!data&&!stopped&&requested!==forwardQuery());
   if(!data){report("locked");return}
   report("ready");
   if(!pollTimer)pollTimer=setInterval(poll,1500);

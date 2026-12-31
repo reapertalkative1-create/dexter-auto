@@ -1965,6 +1965,7 @@ class Backend:
         self.forward_runs={}
         self.forward_tasks={}
         self._forward_totals={}
+        self._forward_revisions={}
         # A stopped or removed run can still be releasing its socket. Keep it
         # reachable until it finishes, even when its session id is reused.
         self._forward_jobs={}  # task -> slot, including replaced and draining runs
@@ -2123,6 +2124,17 @@ class Backend:
             view["items"] = self.forward_rows(session["round"])
         return view
 
+    def _forward_revision(self, cid):
+        """A panel's edit belongs to this exact roster and saved list.
+
+        SQLite may reuse both ids in the same second. Issue a new revision
+        after edits, membership changes or a process restart. Progress and
+        ordinary round changes leave an open editor valid.
+        """
+        if cid not in self._forward_revisions:
+            self._forward_revisions[cid] = secrets.token_hex(12)
+        return self._forward_revisions[cid]
+
     def forward_cluster(self, cid, detail=None):
         row = self.db.execute("SELECT id,link,created FROM forward_clusters"
                               " WHERE id=?", (cid,)).fetchone()
@@ -2144,7 +2156,7 @@ class Backend:
             phase = "idle"
         # Cluster facts only: no single session's hold, reason, countdown or
         # items leak onto the card. Details live in sessions[].
-        return {"id": row[0], "link": row[1], "created": row[2],
+        card = {"id": row[0], "link": row[1], "created": row[2],
                 "phase": phase, "running": running,
                 "done": done, "pending": pending, "skipped": skipped,
                 "total": total,
@@ -2155,6 +2167,9 @@ class Backend:
                 "holding": sum(1 for s in sessions if s["hold"]),
                 "paused": sum(1 for s in sessions
                               if not s["running"] and s["phase"] == "paused")}
+        if detail is not None:
+            card["revision"] = self._forward_revision(cid)
+        return card
 
     def _forward_round(self):
         return int(self.db.execute("SELECT COALESCE(MAX(round),0) FROM forward_group")
@@ -2227,7 +2242,9 @@ class Backend:
         if not items:
             raise Problem("Chưa có danh sách nào để thêm tài khoản.")
         with self.db:
-            return self._forward_session_make(cid, slot, items)
+            sid = self._forward_session_make(cid, slot, items)
+        self._forward_revisions.pop(cid, None)
+        return sid
 
     def forward_set(self, sid, phase, reason=""):
         with self.db:
@@ -2248,6 +2265,7 @@ class Backend:
                 self._forward_totals.pop(s["round"], None)
                 self.forward_runs.pop(s["id"], None)
                 self.forward_tasks.pop(s["id"], None)
+        self._forward_revisions.pop(cid, None)
         self.log_event("forward", f"Đã xoá cụm #{cid}.")
 
     def forward_clear(self):
@@ -3387,6 +3405,7 @@ class Backend:
                   "ids": [cid], "created": 1, "slots": slots, "link": link}
         if data.get("compact") is True:
             result["session"] = sessions[0]["id"]
+            result["revision"] = self._forward_revision(cid)
         else:
             result["status"] = self.forward_status()
         return result
@@ -3412,6 +3431,7 @@ class Backend:
         for session in sessions:
             self._forward_totals.pop(session["round"], None)
             self.forward_runs.pop(session["id"], None)
+        self._forward_revisions.pop(cid, None)
         return cid
 
     def forward_status(self, saved=True, detail=None):
@@ -3504,6 +3524,17 @@ class Backend:
     def forward_start(self, data):
         op = data.get("do")
         compact = data.get("compact") is True
+        # The compact panel pins every mutation to the snapshot that supplied
+        # the button or editor. Legacy full-response callers still use ids.
+        if compact or "revision" in data:
+            cid = data.get("id")
+            if op in ("start", "stop", "remove") or (op == "check" and cid is not None):
+                if (type(cid) is not int or cid not in self._forward_revisions
+                        or self._forward_revisions[cid] != data.get("revision")):
+                    raise Problem("Cụm đã thay đổi hoặc đã bị xoá. Hãy mở lại cụm.")
+            if op == "clear" and data.get("revisions", []) != [
+                    self._forward_revision(c) for c in self.forward_clusters()]:
+                raise Problem("Danh sách cụm đã thay đổi. Hãy kiểm tra lại.")
         if op == "status":
             return self.forward_status(saved=False, detail=0) if compact else self.forward_status()
         if op == "group":
@@ -3664,7 +3695,9 @@ class Backend:
         result = {"running": True, "total": total, "id": cid,
                   "round": started[0]["round"] if started else 0,
                   "sessions": [s["id"] for s in started]}
-        if not compact:
+        if compact:
+            result["revision"] = self._forward_revision(cid)
+        else:
             result["status"] = self.forward_status()
         return result
 
@@ -4238,6 +4271,7 @@ class Backend:
             self.db.execute("DELETE FROM paused WHERE slot=?", (n,))
             self.registry.remove_rows(n)
         if member:
+            self._forward_revisions.pop(cid, None)
             self._forward_totals.pop(round_no, None)
             self.forward_runs.pop(sid, None)
             self.forward_tasks.pop(sid, None)

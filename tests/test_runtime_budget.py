@@ -563,7 +563,9 @@ class RuntimeBudget(unittest.IsolatedAsyncioTestCase):
         self.b.forward_mark(1, "username:nhoma", "pending", "Lỗi mạng")
         reads = []
         self.b.db.set_trace_callback(reads.append)
-        self.b.forward_start({"do": "start", "compact": True})
+        card = self.b.forward_cluster(self.cid, detail=0)
+        self.b.forward_start({"do": "start", "compact": True, "id": self.cid,
+                              "revision": card["revision"]})
         self.addAsyncCleanup(self.finish, self.b.forward_tasks[self.sid])
         self.b.db.set_trace_callback(None)
         self.assertFalse(any("SELECT key,link" in sql for sql in reads))

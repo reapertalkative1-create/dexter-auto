@@ -979,7 +979,7 @@ const compactData=(sid,editing=false)=>{
  const sessions=seededSessions.map(({items,...s})=>({...s,phase:"paused",running:false,hold:"",reason:"",
   ...(s.id===sid?{items}:{})}));
  return {...base,offset:0,accounts:[],total:0,forward:{saved:editing?catalog.slice(0,2):[],
-  clusters:[{...seededCluster,phase:"paused",running:false,sending:0,holding:0,paused:2,sessions}]}};
+   clusters:[{...seededCluster,revision:"old-panel",phase:"paused",running:false,sending:0,holding:0,paused:2,sessions}]}};
 };
 hook.fn=async path=>{
  if(!path.startsWith("/accounts?"))return null;
@@ -1029,7 +1029,37 @@ const nextEdit=ctx.refresh();
 await answer(pendingDetail.shift());await nextEdit;
 assert.equal($("forwardList").value,"@nhomnhap","a late response and later polls keep the user draft");
 assert.equal($("forwardRowsList").children.length,5);
+// Another window removes #10 and creates a different #10. Both numeric ids
+// and all visible counters are identical, but the roster has changed.
+const replaced=compactData(31,true);
+replaced.forward.clusters[0].revision="replacement";
+replaced.forward.clusters[0].sessions[0].slot=75;
+const actions=[];
+hook.fn=async(path,opts)=>{
+ if(path.startsWith("/accounts?"))return Response.json(replaced);
+ if(path==="/forward"){
+  actions.push(JSON.parse(opts.body));
+  return Response.json({error:"Cụm đã thay đổi."},{status:409});
+ }
+ return null;
+};
+const deleteOld=$("forwardClusterList").children[0].children[3].children[2].onclick({stopPropagation(){}});
+await ctx.refresh();
+$("yes").onclick();await deleteOld;
+assert.equal($("forwardList").value,"@nhomnhap","the old draft remains visible");
+assert($("forwardStart").disabled&&$("forwardCheck").disabled,"a stale editor must not send to the replacement");
+assert.deepEqual([...ctx.forwardPicked()],[],"a stale editor cannot adopt the replacement roster");
+assert(!actions.length||actions[0].revision==="old-panel","a pending confirmation cannot delete the new cluster");
+await $("forwardStart").onclick();
+await $("forwardCheck").onclick();
+assert(!actions.some(a=>a.do!=="remove"));
 $("forwardDialogClose").onclick();
+ctx.openForwardView(10);
+await $("forwardViewSessionList").children[0].children[1].onclick();
+assert.equal(actions.at(-1).revision,"replacement","a fresh action uses the new revision");
+replaced.forward.clusters[0].revision="changed-again";
+await ctx.refresh();
+assert(!$("forwardViewDialog").open,"the old detail dialog cannot control a replacement");
 assert.equal(pendingDetail.length,0,"drawing a loaded queue does not cause another fetch");
 hook.fn=null;
 const fresh=Object.fromEntries(Object.keys(ids).map(id=>[id,new Element()]));
@@ -1039,4 +1069,36 @@ listener({source:parent,origin:"https://dexter-auto.finnhr.workers.dev",data:{ki
 await until(()=>fresh.configured.textContent.includes("Đã lưu"));
 assert(events.some(e=>e.state==="ready"));assert(fresh.settings.open&&fresh.apiForm.hidden&&!fresh.tgModal.open);
 assert.equal(writes,1);
+// An iframe can receive its first navigation message after the initial
+// snapshot has left the browser, before there is any data or polling timer.
+for(const [from,to] of [["manager","forward"],["forward","manager"]]){
+ const els=Object.fromEntries(Object.keys(ids).map(id=>[id,new Element()]));
+ const root=new Element();root.dataset.view=from;
+ const reads=[];
+ let finishFirst,ready,release,timerCount=0;
+ const firstRequested=new Promise(resolve=>finishFirst=resolve);
+ const state=new Promise(resolve=>ready=resolve);
+ const cold={...ctx,location:{hash:"",pathname:"/desktop/panel"},
+  document:{...ctx.document,documentElement:root,getElementById:id=>els[id]},
+  parent:{postMessage(event){ready(event.state)}},setInterval(){return ++timerCount},
+  fetch:async(path,opts)=>{
+   if(path.startsWith("/accounts?")&&params(path).get("limit")!=="1"){
+    reads.push(params(path).get("view")||"manager");
+    if(reads.length===1){
+     finishFirst();
+     await new Promise(resolve=>release=resolve);
+     if(from==="forward")throw Error("late failure for the previous view");
+    }
+   }
+   return ctx.fetch(path,opts);
+  }};
+ runInNewContext(source,cold);
+ await firstRequested;
+ cold.setView(to);
+ release();
+ assert.equal(await state,"ready","changing the initial view must not lock an authenticated panel");
+ assert.deepEqual(reads,[from,to]);
+ assert.equal(timerCount,1);
+ assert.equal(!!runInContext("data.forward",cold),to==="forward");
+}
 console.log("PASS: embedded web actions, account groups, session import dialog, one-time API autosave, edit cancellation, reuse, phone, OTP, 2FA, QR canvas, cancel, pause, resume. Simulated DOM + Telegram, real HTTP backend.");
