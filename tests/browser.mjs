@@ -103,6 +103,22 @@ try{
   await panel.locator("#tileTotal").click();
   assert.equal(await panel.locator("#accountFilter").inputValue(),"");
  }
+ // A refresh can return between press and release. The reset tile must
+ // remain clickable when the number of connected accounts changes.
+ await panel.locator("#accountFilter").selectOption("live");
+ const totalTile=panel.locator("#tileTotal");
+ await totalTile.hover();
+ await page.mouse.down();
+ await totalTile.evaluate(()=>{
+  const original=data;
+  try{
+   data={...data,stored:1,counts:{live:1}};
+   render();
+  }finally{data=original}
+ });
+ await page.mouse.up();
+ assert.equal(await panel.locator("#accountFilter").inputValue(),"","reset across a refresh");
+ await totalTile.evaluate(()=>render());
  assert.equal(await panel.locator("#prevPage").isDisabled(),true);
  assert.equal(await panel.locator("#nextPage").isDisabled(),true);
  assert.equal(await panel.locator("#selectAll").count(),1);

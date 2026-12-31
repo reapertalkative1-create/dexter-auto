@@ -1,5 +1,6 @@
 """Local-first Telegram controller. HTTP only on loopback. No desktop UI."""
 import asyncio
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -19,6 +20,24 @@ from agent import DEFAULT_URL, measure
 PORT=18769
 IMPORT_BODY = 16 * 1024 * 1024
 WEB_ORIGIN=DEFAULT_URL
+
+
+class _SystemPowerStatus(ctypes.Structure):
+    _fields_ = [("ACLineStatus", ctypes.c_ubyte), ("BatteryFlag", ctypes.c_ubyte),
+                ("BatteryLifePercent", ctypes.c_ubyte), ("SystemStatusFlag", ctypes.c_ubyte),
+                ("BatteryLifeTime", ctypes.c_uint32), ("BatteryFullLifeTime", ctypes.c_uint32)]
+
+
+def _report_forward_activity():
+    """On AC power, reset only the Windows system idle timer for this tick."""
+    with suppress(OSError, AttributeError):
+        api = ctypes.windll.kernel32
+        status = _SystemPowerStatus()
+        if api.GetSystemPowerStatus(ctypes.byref(status)) and status.ACLineStatus == 1:
+            # No ES_CONTINUOUS or display flag. Stopping, unplugging or exiting
+            # simply ends these pulses. Manual sleep still works.
+            api.SetThreadExecutionState(0x00000001)  # ES_SYSTEM_REQUIRED
+
 
 def control_proof(key):
     """A single-use, two-minute grant proof signed with the controller key."""
@@ -161,6 +180,8 @@ class Controller:
         while True:
             self.pulse.touch()
             self.used_grants={k:v for k,v in self.used_grants.items() if v>time.time()}
+            if os.name == "nt" and any(s.get("running") for s in self.backend.forward_runs.values()):
+                _report_forward_activity()
             await asyncio.sleep(5)
 
     def claim(self, proof):
@@ -290,12 +311,16 @@ class Controller:
             from urllib.parse import parse_qs, urlparse
             q=parse_qs(urlparse(path).query)
             def one(k,d=""):return (q.get(k) or [d])[0]
+            compact=one("compact")=="1"
             try:
                 offset=int(one("offset","0"));limit=int(one("limit",str(PAGE_SIZE)))
                 group=int(one("group","0"))
+                session=int(one("session","0")) if compact else 0
             except ValueError:raise ValueError()
-            return 200,{**self.backend.snapshot(one("q"),one("state"),one("label"),offset,limit,
-                                                 one("view"),group),"web":self.monitor.snapshot()},""
+            page=self.backend.snapshot(one("q"),one("state"),one("label"),offset,limit,
+                                       one("view"),group,compact=compact,session=session,
+                                       picker=one("picker")=="1")
+            return 200,{**page,"web":self.monitor.snapshot()},""
         if verb!="POST" or h.get("origin")!=self.origin or h.get("content-type","").split(";")[0]!="application/json":
             return 403,{},""
         data=json.loads(body)

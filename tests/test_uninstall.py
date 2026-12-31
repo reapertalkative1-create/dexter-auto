@@ -10,6 +10,7 @@ spawn and throwaway paths, never touching the installed copy or the live data
 folder (which holds the real accounts).
 """
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -26,6 +27,8 @@ from backend import Problem
 class UninstallPlan(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        self.enterContext(patch.object(tempfile, "tempdir", self.tmp.name))
+        self.enterContext(patch.object(backend, "autostart_apply", return_value=False))
         self.home = Path(self.tmp.name) / "DexterLogin"
         (self.home / "telegram").mkdir(parents=True)
         (self.home / "telegram" / "accounts.sqlite").write_bytes(b"db")
@@ -123,6 +126,7 @@ class DetachedLaunch(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        self.enterContext(patch.object(tempfile, "tempdir", self.tmp.name))
         self.home = Path(self.tmp.name) / "DexterLogin"
         (self.home / "telegram").mkdir(parents=True)
         (self.home / "telegram" / "accounts.sqlite").write_bytes(b"db")
@@ -135,7 +139,16 @@ class DetachedLaunch(unittest.TestCase):
     def test_script_deletes_itself_and_both_targets(self):
         # pid 0 never matches, so the wait gives up at once.
         script = backend.uninstall_script(self.home, self.exe, pid=0, wait=1)
-        backend._spawn_detached(script)
+        # Keep the real detached process alive in the test until it has exited.
+        launch = subprocess.Popen
+
+        def track(*args, **kwargs):
+            child = launch(*args, **kwargs)
+            self.addCleanup(child.wait, timeout=10)
+            return child
+
+        with patch.object(subprocess, "Popen", track):
+            backend._spawn_detached(script)
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             if not self.home.exists() and not self.exe.exists() and not script.exists():

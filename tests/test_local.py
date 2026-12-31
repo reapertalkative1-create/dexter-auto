@@ -10,7 +10,7 @@ from server import Controller,WEB_ORIGIN,dashboard_url
 from backend import atomic,read_config,Problem,errors
 import backend as backend_module
 backend_module.SPAMBOT_PAUSE=0  # do not sleep between fake @SpamBot asks in tests
-from telethon import TelegramClient
+from telethon import TelegramClient, types
 
 class Fake:
     opened=[]
@@ -182,7 +182,8 @@ class ForwardFake(Fake):
         try:
             answer=ForwardFake.invites.get(name)
             if isinstance(answer,Exception):raise answer
-            return SimpleNamespace(chat=answer)
+            return types.ChatInviteAlready(answer) if answer is not None else types.ChatInvite(
+                "QA", types.PhotoEmpty(1), 10, 0)
         finally:
             ForwardFake._strike()
 
@@ -1723,6 +1724,145 @@ class Local(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cleared["clusters"],[])
         self.assertEqual(cleared["count"],0)
         self.assertEqual(self.b.forward_restore()["link"],"")
+
+    async def test_compact_panel_only_loads_one_requested_queue(self):
+        groups=self.b.forward_links("\n".join(f"@testgroup{i:03d}" for i in range(131)))
+        cid=self.b.forward_add([1,2,3],"https://t.me/kenh/12",groups)
+        sid=self.b.forward_sessions(cid)[1]["id"]
+        self.b.forward_mark(2,groups[0]["key"],"sent")
+        for query,expected in [("?compact=1",0),("?compact=1&view=forward",0),
+                               ("?compact=1&view=forward&session=9999",0),
+                               (f"?compact=1&view=forward&session={sid}",131),
+                               ("?view=forward",393)]:
+            with self.subTest(query=query):
+                code,result=await self.request("/accounts"+query)
+                self.assertEqual(code,200)
+                status=result.get("forward") or {}
+                queues=[s for c in status.get("clusters",[]) for s in c["sessions"]]
+                self.assertEqual(sum(len(s.get("items",[])) for s in queues),expected)
+                if "view=forward" in query:
+                    cluster=status["clusters"][0]
+                    self.assertEqual((cluster["total"],cluster["done"],cluster["pending"]),(393,1,392))
+                if expected==131:
+                    self.assertEqual([s["id"] for s in queues if "items" in s],[sid])
+                    self.assertEqual(queues[1]["items"][-1]["state"],"sent")
+        self.assertEqual((await self.request("/accounts?compact=1&session=bad"))[0],400)
+
+    async def test_compact_forward_actions_skip_the_redundant_snapshot(self):
+        await self.config()
+        self.b.factory=ForwardFake
+        ForwardFake.reset(self.b)
+        with self.b.db:
+            self.b.db.execute("INSERT INTO accounts(slot,name,state) VALUES(1,'QA','saved')")
+        (self.b.folder/"slot-1.session").write_bytes(b"authorized")
+        full=[]
+        original=self.b.forward_status
+        def status(*args,**kw):
+            full.append(True)
+            return original(*args,**kw)
+        self.b.forward_status=status
+        revision=None
+        for action in [dict(do="check",slot=1,link="https://t.me/kenh/12",groups="@nhoma\n@nhomb"),
+                       dict(do="start",id=1),dict(do="stop",id=1),
+                       dict(do="remove",id=1),dict(do="clear")]:
+            if "id" in action:
+                action["revision"]=revision
+            code,result=await self.request("/forward",{**action,"compact":True})
+            self.assertEqual(code,202,result)
+            self.assertTrue(result["ok"])
+            if action["do"]=="check":
+                self.assertEqual(result["valid"],2)
+                self.assertEqual(result.get("session"),1)
+                revision=result.get("revision")
+                self.assertTrue(revision)
+            self.assertNotIn("status",result)
+            self.assertNotIn("clusters",result)
+        self.assertEqual(full,[])
+        self.assertEqual(self.b.forward_clusters(),[])
+
+    async def test_two_panels_cannot_apply_a_draft_to_recycled_cluster_and_session_ids(self):
+        await self.config()
+        self.b.factory=ForwardFake
+        ForwardFake.reset(self.b)
+        with self.b.db:
+            self.b.db.executemany("INSERT INTO accounts(slot,name,state) VALUES(?,'QA','saved')",
+                                  [(1,),(2,)])
+        for n in (1,2):
+            (self.b.folder/f"slot-{n}.session").write_bytes(b"authorized")
+        post=dict(do="check",link="https://t.me/kenh/12",groups="@nhoma",compact=True)
+        await self.post("/forward",{**post,"slot":1})
+        async def read():
+            code,page=await self.request("/accounts?compact=1&view=forward&picker=1&session=1")
+            self.assertEqual(code,200)
+            return page["forward"]["clusters"][0]
+        old=await read()
+        first=dict(id=old["id"],revision=old.get("revision"),compact=True)
+        await self.post("/forward",{**first,"do":"remove"})
+        await self.post("/forward",{**post,"slot":2})
+        replacement=await read()
+        self.assertEqual(replacement["id"],old["id"])
+        self.assertEqual(replacement["sessions"][0]["id"],old["sessions"][0]["id"])
+        for action in [dict(do="check",slot=2,link="https://t.me/other/10",groups="@other"),
+                       dict(do="start",session=1),dict(do="start"),dict(do="stop"),dict(do="remove")]:
+            with self.subTest(action=action):
+                code,body=await self.request("/forward",{**first,**action})
+                self.assertEqual(code,409,body)
+                self.assertEqual(await read(),replacement)
+        self.assertNotEqual(old.get("revision"),replacement.get("revision"))
+        self.assertFalse(ForwardFake.attempts)
+
+    async def test_compact_edits_reject_stale_or_absent_revision_but_progress_does_not_invalidate_it(self):
+        await self.config()
+        with self.b.db:
+            self.b.db.executemany("INSERT INTO accounts(slot,name,state) VALUES(?,'QA','saved')",
+                                  [(1,),(2,)])
+        for n in (1,2):
+            (self.b.folder/f"slot-{n}.session").write_bytes(b"authorized")
+        form=dict(do="check",link="https://t.me/kenh/12",groups="@nhoma",compact=True)
+        _,created=await self.request("/forward",{**form,"slots":[1,2]})
+        change={**form,"id":created["id"],"slot":1,"groups":"@nhomb"}
+        self.assertEqual((await self.request("/forward",change))[0],409)
+        self.b.forward_mark(1,"username:nhoma","sent")
+        self.b.forward_cycle(1)
+        valid={**change,"revision":created["revision"]}
+        code,saved=await self.request("/forward",valid)
+        self.assertEqual(code,202,saved)
+        self.assertNotEqual(saved["revision"],created["revision"])
+        self.assertEqual((await self.request("/forward",valid))[0],409)
+        # Losing the second account changes the roster but keeps the first id.
+        await self.post("/forget/2",{"confirm":True})
+        self.assertEqual((await self.request("/forward",{**change,"revision":saved["revision"]}))[0],409)
+        # Existing full-response callers can still operate by numeric id.
+        await self.post("/forward",{**change,"compact":False})
+        self.assertEqual(len(self.b.forward_sessions(created["id"])),1)
+
+    async def test_compact_clear_checks_the_exact_roster_seen_when_confirming(self):
+        self.b.forward_add([1],"https://t.me/kenh/12",self.b.forward_links("@nhoma"))
+        async def revisions():
+            _,data=await self.request("/accounts?compact=1&view=forward")
+            return [c.get("revision") for c in data["forward"]["clusters"]]
+        seen=await revisions()
+        self.b.forward_session_add(1,2)
+        command=dict(do="clear",compact=True,revisions=seen)
+        self.assertEqual((await self.request("/forward",command))[0],409)
+        self.assertEqual(len(self.b.forward_sessions(1)),2)
+        await self.post("/forward",{**command,"revisions":await revisions()})
+        self.assertFalse(self.b.forward_clusters())
+
+    async def test_compact_start_with_an_edit_returns_the_new_revision_for_stop(self):
+        await self.config()
+        self.b.factory=ForwardFake
+        ForwardFake.reset(self.b)
+        with self.b.db:
+            self.b.db.execute("INSERT INTO accounts(slot,name,state) VALUES(1,'QA','saved')")
+        (self.b.folder/"slot-1.session").write_bytes(b"authorized")
+        form=dict(do="check",slot=1,link="https://t.me/kenh/12",groups="@nhoma",compact=True)
+        _,created=await self.request("/forward",form)
+        code,started=await self.request("/forward",{**form,"do":"start","id":1,"groups":"@other",
+                                                    "revision":created.get("revision")})
+        self.assertEqual(code,202,started)
+        self.assertNotEqual(started.get("revision"),created.get("revision"))
+        await self.post("/forward",dict(do="stop",compact=True,id=1,revision=started["revision"]))
 
     async def stop_forward_tasks(self):
         """Stop any cluster still cycling so a failed test cannot hang teardown."""

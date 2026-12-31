@@ -9,6 +9,7 @@ manager a browser tab opens.
 import asyncio, os, tempfile, subprocess, shutil
 from pathlib import Path
 from test_local import Controller, Fake, dashboard_url
+from launcher import control_url
 import server as server_module
 import backend as backend_module
 
@@ -29,11 +30,10 @@ async def main():
         c.monitor.link.request=lambda *args, **kw: {"id": "a"*64, "agent_token": "b"*64}
         try:
             for name in PAGES:
-                # The window loads the controller key in its fragment; the
-                # panel loads the dashboard's single-use grant.
+                # Both pages must work with the exact grants the launcher issues.
                 env=dict(os.environ,PW_PATH=temp,TEST_PORT=str(c.port),
                          TEST_KEY=dashboard_url(c.authority).split("#attach/")[1],
-                         TEST_AUTH=c.authority)
+                         TEST_CONTROL=control_url(c))
                 child=await asyncio.create_subprocess_exec("node",str(Path(__file__).with_name(name)),env=env)
                 if await asyncio.wait_for(child.wait(),150):raise SystemExit(1)
             # "Mở trang quản lý" went to the system browser, not to the window.

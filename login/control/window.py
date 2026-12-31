@@ -79,11 +79,14 @@ class DesktopWindow:
     create() and run() belong to the main thread, as pywebview requires.
     """
 
-    def __init__(self, home, webview=None, icon=None):
+    def __init__(self, home, webview=None, icon=None, native=None):
         self.home = Path(home)
         self.ui = None
         self._webview = webview
         self._icon = icon
+        # Tests pass the WinForms form directly; in production it hangs off
+        # the created window as ui.native once WebView2 finishes initializing.
+        self._native_hint = native
         self.quitting = False
         # Closing the window hides it to the tray, unless the launcher saw the
         # tray fail: then no icon could bring a hidden window back, so closing
@@ -118,17 +121,87 @@ class DesktopWindow:
             min_size=(MIN_WIDTH, MIN_HEIGHT), hidden=True,
             background_color=BACKGROUND, text_select=True)
         self.ui.events.closing += self._on_closing
+        # A minimized window is hidden from the screen just like a tray window,
+        # so WebView2 may drop its memory there too; restoring reverses it.
+        for name, handler in (("minimized", self._on_minimized),
+                              ("restored", self._on_restored)):
+            try:
+                event = getattr(self.ui.events, name)
+                event += handler
+            except Exception:
+                pass
         return self.ui
 
     def _on_closing(self):
         # pywebview cancels the close when a closing handler answers False.
         if self.quitting or not self.hide_on_close:
             return True
+        # Hiding a normal WinForms window alone can leave document.hidden
+        # false in WebView2. Minimize first so the page pauses its timer.
+        # show() restores the normal state when the tray is clicked.
+        try:
+            self.ui.minimize()
+        except Exception:
+            pass
         try:
             self.ui.hide()
         except Exception:
             pass
+        self._memory_level("Low")
         return False
+
+    def _on_minimized(self):
+        self._memory_level("Low")
+
+    def _on_restored(self):
+        self._memory_level("Normal")
+
+    def _native(self):
+        native = getattr(self.ui, "native", None)
+        return native if native is not None else self._native_hint
+
+    def _memory_level(self, name):
+        """Ask WebView2 to shed memory while hidden, and to come back when shown.
+
+        Microsoft's recommendation for a hidden WebView2 is
+        MemoryUsageTargetLevel.Low (TrySuspend must not be mixed in). The
+        property must be set on the UI thread, the controller only exists once
+        WebView2 has initialized, and older runtimes lack the property: every
+        case falls back to leaving the level alone. Hiding a window is no
+        reason to fail, so nothing here raises.
+        """
+        native = self._native()
+        if native is None:
+            return False
+        try:
+            # pythonnet only exposes System once its runtime is loaded; in
+            # DEXTER that happens when pywebview builds the WinForms form.
+            import clr  # noqa: F401
+            from System import Action
+        except Exception:
+            return False
+        done = []
+
+        def on_ui():
+            try:
+                core = getattr(getattr(native, "webview", None), "CoreWebView2", None)
+                if core is None:
+                    return
+                # The enum type is only reachable through a current value, as
+                # pythonnet exposes no static access from the type name.
+                levels = type(core.MemoryUsageTargetLevel)
+                target = getattr(levels, name, None)
+                if target is not None:
+                    core.MemoryUsageTargetLevel = target
+                    done.append(True)
+            except Exception:
+                pass
+
+        try:
+            native.Invoke(Action(on_ui))
+        except Exception:
+            return False
+        return bool(done)
 
     def run(self, driver=None):
         """Block the calling (main) thread on the GUI loop.
@@ -168,6 +241,7 @@ class DesktopWindow:
             self._normal_state()
         except Exception:
             return False
+        self._memory_level("Normal")
         return True
 
     def _normal_state(self):
@@ -188,6 +262,8 @@ class DesktopWindow:
         ui = self.ui
         if ui is None:
             return
+        # Never leave the persistent WebView2 profile on the low target.
+        self._memory_level("Normal")
         try:
             ui.destroy()
         except Exception:

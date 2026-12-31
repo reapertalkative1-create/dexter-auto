@@ -209,12 +209,15 @@ class DesktopControl(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(data["version"], str)
 
     async def test_autostart_switch_from_the_window(self):
-        from unittest.mock import patch
+        # This HTTP test must leave the signed-in user's Run entry untouched.
+        # test_autostart exercises the real registry under a disposable name.
+        apply = self.enterContext(patch.object(backend_mod, "autostart_apply", return_value=True))
         code, body = await self.post("/autostart", {"enabled": True})
         self.assertEqual(202, code)
         self.assertEqual(True, json.loads(body)["autostart"])
         code, _ = await self.post("/autostart", {"enabled": "yes"})
         self.assertEqual(409, code)
+        apply.assert_called_once_with(True)
 
     async def test_pairing_code_from_the_window(self):
         # No real network: the invite client is replaced with one that answers
@@ -271,11 +274,60 @@ class DesktopControl(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(way)
 
 
+class FakeLevels:
+    """Mirrors a pythonnet enum: members hang off the enum type itself."""
+
+    def __init__(self, name="Normal"):
+        self.name = name
+
+    def __str__(self):
+        return self.name
+
+
+FakeLevels.Normal = FakeLevels("Normal")
+FakeLevels.Low = FakeLevels("Low")
+
+
+class FakeCore:
+    """The WebView2 controller bits window.py touches, on the fake UI thread."""
+
+    def __init__(self):
+        self.MemoryUsageTargetLevel = FakeLevels.Normal
+
+
+class FakeNative:
+    """Stands in for the WinForms form behind pywebview's window."""
+
+    def __init__(self, core=None):
+        self.webview = SimpleNamespace(CoreWebView2=core)
+        self.WindowState = 0
+
+    def Invoke(self, action):
+        action()
+
+
+class FakeEvent:
+    """A pywebview Event: handlers appended with += and fired on the GUI thread."""
+
+    def __init__(self):
+        self._items = []
+
+    def __iadd__(self, handler):
+        self._items.append(handler)
+        return self
+
+    def fire(self):
+        for handler in list(self._items):
+            handler()
+
+
 class FakeUI:
     """Just enough of a pywebview Window for the wrapper."""
 
-    def __init__(self):
-        self.events = SimpleNamespace(closing=self)
+    def __init__(self, native=None):
+        self.native = native
+        self.events = SimpleNamespace(
+            closing=self, minimized=FakeEvent(), restored=FakeEvent())
         self.handlers = []
         self.calls = []
 
@@ -292,11 +344,17 @@ class FakeUI:
     def restore(self):
         self.calls.append(("restore",))
 
+    def minimize(self):
+        self.calls.append(("minimize",))
+
     def hide(self):
         self.calls.append(("hide",))
 
     def destroy(self):
         self.calls.append(("destroy",))
+
+    def _fire(self, name):
+        getattr(self.events, name).fire()
 
     def request_close(self):
         """What pywebview asks the closing handlers: True cancels the close."""
@@ -380,7 +438,9 @@ class WindowWrapper(unittest.TestCase):
         ui = self.window.create()
         # The X button: the window hides and the close is cancelled.
         self.assertTrue(ui.request_close())
-        self.assertIn(("hide",), ui.calls)
+        # Directly hiding a normal WinForms window left WebView2 visible
+        # to the document. Only a minimize before hiding stopped its timer.
+        self.assertEqual([("minimize",), ("hide",)], ui.calls)
         self.assertFalse(self.window.quitting)
         # From the tray the window comes back.
         ui.calls.clear()
@@ -410,6 +470,59 @@ class WindowWrapper(unittest.TestCase):
         self.assertFalse(self.window.show())
         self.assertTrue(ui.request_close())   # hiding failed, close still cancelled
         self.window.close()                    # destroy errors are swallowed
+
+    def test_tray_still_hides_if_minimize_is_unavailable(self):
+        ui = self.window.create()
+        def fail():
+            raise RuntimeError("no minimize")
+        ui.minimize = fail
+        self.assertTrue(ui.request_close())
+        self.assertIn(("hide",), ui.calls)
+
+    def test_hidden_window_asks_webview2_for_low_memory_and_restores_normal(self):
+        core = FakeCore()
+        window = window_mod.DesktopWindow(
+            self.home, webview=self.fake, native=FakeNative(core))
+        ui = window.create()
+        self.assertEqual("Normal", str(core.MemoryUsageTargetLevel))
+        # The X button: minimized, hidden, then WebView2 is told to shed memory.
+        self.assertTrue(ui.request_close())
+        self.assertEqual("Low", str(core.MemoryUsageTargetLevel))
+        # Raised again from the tray it must not stay low.
+        ui.calls.clear()
+        self.assertTrue(window.show())
+        self.assertEqual("Normal", str(core.MemoryUsageTargetLevel))
+        # Minimizing from the taskbar button counts as hidden too.
+        ui._fire("minimized")
+        self.assertEqual("Low", str(core.MemoryUsageTargetLevel))
+        ui._fire("restored")
+        self.assertEqual("Normal", str(core.MemoryUsageTargetLevel))
+        # Quitting drops back to Normal so the next launch never inherits Low.
+        ui._fire("minimized")
+        window.close()
+        self.assertEqual("Normal", str(core.MemoryUsageTargetLevel))
+
+    def test_low_memory_waits_for_the_webview2_controller(self):
+        # CoreWebView2 is None until WebView2 finishes initializing: no crash,
+        # and a later hide still lowers memory once the controller exists.
+        core = FakeCore()
+        native = FakeNative(None)
+        window = window_mod.DesktopWindow(self.home, webview=self.fake, native=native)
+        ui = window.create()
+        self.assertTrue(ui.request_close())
+        native.webview.CoreWebView2 = core
+        self.assertTrue(window.show())
+        self.assertTrue(ui.request_close())
+        self.assertEqual("Low", str(core.MemoryUsageTargetLevel))
+
+    def test_low_memory_survives_a_runtime_without_the_api(self):
+        window = window_mod.DesktopWindow(
+            self.home, webview=self.fake, native=FakeNative("no controller"))
+        ui = window.create()
+        self.assertTrue(ui.request_close())
+        self.assertIn(("hide",), ui.calls)
+        self.assertTrue(window.show())
+        self.assertFalse(window.quitting)
 
 
 class FakeWinreg:

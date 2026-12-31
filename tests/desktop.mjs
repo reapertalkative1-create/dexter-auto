@@ -13,11 +13,25 @@ try{
  await attachLocal(context,{origin:"https://dexter-auto.finnhr.workers.dev",port:Number(process.env.TEST_PORT),dest:"document"});
  const page=await context.newPage();
  page.setDefaultTimeout(10000);
+ await page.clock.install();
+ await page.addInitScript(()=>{
+  window.statReads=0;
+  const request=window.fetch;
+  window.fetch=(url,...args)=>{
+   if(url==="/desktop/stats")window.statReads++;
+   return request(url,...args);
+  };
+ });
  page.on("pageerror",e=>{failures.push(e.message);console.log("Page error:",e.message.slice(0,160))});
- await page.goto(control+"#"+process.env.TEST_AUTH);
+ await page.goto(process.env.TEST_CONTROL);
  // The window comes up on the backend control surface, already unlocked by
- // the key in the fragment - no browser tab, no account manager.
- await page.getByText("Backend đang chạy").waitFor({timeout:15000});
+ // the launch grant in the fragment, even on a clean WebView2 profile.
+ await page.locator("#statusDot.on, #statusDot.off").waitFor({timeout:15000});
+ assert.equal(await page.locator("#status").textContent(),"Backend đang chạy","cold launch from control_url");
+ assert.equal(await page.evaluate(async grant=>(await fetch("/claim",{
+  method:"POST",headers:{"X-Dexter-Grant":grant}
+ })).status,new URL(process.env.TEST_CONTROL).hash.slice(1)),403,"the window already redeemed its one-use grant");
+ assert.ok(!new URL(page.url()).hash,"the grant does not stay in the location bar");
  assert.equal(await page.locator("#statusDot").getAttribute("class"),"dot on");
  // It is not the panel: none of the account-manager furniture is here.
  assert.equal(await page.locator("#accountsPage").count(),0);
@@ -27,6 +41,16 @@ try{
  assert.equal(await page.locator("#statProxies").textContent(),"0/0");
  assert.equal(await page.locator("#statPaired").textContent(),"Chưa");
  assert.match(await page.locator("#version").textContent(),/^Phiên bản \d+\.\d+\.\d+$/);
+ const visible=hidden=>page.evaluate(value=>{
+  Object.defineProperty(document,"hidden",{configurable:true,value});
+  document.dispatchEvent(new Event("visibilitychange"));
+  return window.statReads;
+ },hidden);
+ const initial=await visible(true);
+ assert.ok(initial>0);
+ await page.clock.fastForward(11000);
+ assert.equal(await page.evaluate(()=>window.statReads),initial,"hidden desktop must not poll");
+ assert.equal(await visible(false),initial+1,"restoring the desktop refreshes immediately");
  // The startup switch round-trips and reports what Windows now holds.
  assert.equal(await page.locator("#autostart").isChecked(),false);
  await page.locator(".switch").click();
@@ -51,8 +75,11 @@ try{
  await page.locator("#swapKey").click();
  await page.locator("#pairNote").filter({hasText:"Đã ngắt ghép nối"}).waitFor({timeout:8000});
  // The account manager opens in the system browser, outside this window.
+ const handoff=page.waitForResponse(r=>r.url()===APP+"/desktop/open-panel"&&r.request().method()==="POST");
  await page.locator("#openPanel").click();
- assert.equal(await page.locator("#openPanel").isEnabled(),true);
+ assert.equal((await handoff).status(),202);
+ // The button stays disabled until the response body has been read.
+ await page.locator("#openPanel:enabled").waitFor();
  assert.equal(await page.locator("#status").textContent(),"Backend đang chạy");
  // Uninstall asks first and can be called off.
  await page.locator("#uninstall").click();

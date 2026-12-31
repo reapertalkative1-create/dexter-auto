@@ -4,6 +4,7 @@ import base64
 import binascii
 import hashlib
 import json
+import math
 import random
 import re
 import socket
@@ -16,6 +17,7 @@ from collections import deque
 from contextlib import suppress
 from pathlib import Path
 from urllib.parse import quote
+from weakref import WeakValueDictionary
 
 # The version the window shows. It lives here so the EXE, the panel and the
 # tests read one string; the build does not stamp it separately.
@@ -552,8 +554,13 @@ class Registry:
 
     def remove(self, slot):
         with self.db:
-            self.db.execute("DELETE FROM group_members WHERE slot=?", (slot,))
-            self.db.execute("DELETE FROM accounts WHERE slot=?", (slot,))
+            self.remove_rows(slot)
+
+    def remove_rows(self, slot):
+        """Remove the account and its associations in the caller's transaction."""
+        self.db.execute("DELETE FROM group_members WHERE slot=?", (slot,))
+        self.db.execute("DELETE FROM bindings WHERE slot=?", (slot,))
+        self.db.execute("DELETE FROM accounts WHERE slot=?", (slot,))
 
     # --- proxy pool -------------------------------------------------------
     # The pool lives in the same database so one file copy (or a wipe) keeps
@@ -752,7 +759,8 @@ import os
 import secrets
 import tempfile
 from pathlib import Path
-from telethon import TelegramClient, errors, functions
+from telethon import TelegramClient, errors, functions, types
+from telethon.network import ConnectionTcpFull
 import qrcode
 
 class Problem(Exception):
@@ -1765,8 +1773,214 @@ def judge_probe(error=None, wait=None, restricted=None, unregistered=None, banne
     return "ok", "", 0
 
 
+class _IgnoredUpdates(asyncio.Queue):
+    """An event queue that retains nothing, even before connect() returns."""
+
+    def put_nowait(self, item):
+        # The sender resolves RPC futures separately. This is only the copy
+        # for event handlers, including any unsolicited channel traffic.
+        return None
+
+
+class _DesktopConnection(ConnectionTcpFull):
+    """Run TCP-full I/O directly in Telethon's sender and receiver tasks.
+
+    In 1.42 the two extra transport tasks can race a redial on EOF. Their
+    queues also survive reconnect, including already packed, expired RPCs.
+    Keep the library's proxy setup and packet codec, with only the sender's
+    request queue so cancellations still work while drain() is blocked.
+    """
+
+    async def connect(self, timeout=None, ssl=None):
+        try:
+            await self._connect(timeout=timeout, ssl=ssl)
+        except BaseException:
+            # _connect creates the writer before its first drain.
+            await self.disconnect()
+            raise
+        self._connected = True
+
+    async def send(self, data):
+        if not self._connected:
+            raise ConnectionError("Not connected")
+        self._send(data)
+        await self._writer.drain()
+
+    async def recv(self):
+        while self._connected:
+            data = await self._recv()
+            if data:
+                return data
+        raise ConnectionError("Not connected")
+
+    async def disconnect(self):
+        self._connected = False
+        writer = self._writer
+        if writer is None:
+            return
+        try:
+            writer.close()
+            await asyncio.wait_for(writer.wait_closed(), timeout=10)
+        except (TimeoutError, OSError):
+            writer.transport.abort()
+        finally:
+            self._reader = self._writer = self._codec = None
+
+
+class _DesktopClient(TelegramClient):
+    """Keep QR events during login, then use just RPC replies and keepalives.
+
+    In Telethon 1.42 receive_updates=False suppresses pushes from Telegram,
+    but the default update loop still asks for history after 900 s of silence.
+    The sender can receive large updates before the loop starts or during
+    reconnects. Discard event copies at the sender in RPC mode so a slow
+    consumer or a missing listener cannot create a backlog.
+    """
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("connection", _DesktopConnection)
+        super().__init__(*args, **kwargs)
+        # The 1.42 sender normally launches _reconnect without retaining the
+        # task. Keep ownership local to this client; a late dial must not
+        # reopen the old session after its replacement has started.
+        self._redial = None
+        self._subscription = None
+        self._closing = False
+        self._sender._start_reconnect = self._start_reconnect
+        self._dial = self._sender._connect
+        self._sender._connect = self._connect_sender
+        if self._no_updates:
+            self._set_event_queue(False)
+
+    async def connect(self):
+        try:
+            await super().connect()
+        except BaseException:
+            # The sender is already "connected" while GetConfig is in flight.
+            # If initialization fails, the next connect() would return early
+            # without a keepalive. Drain the transport, keeping the session for
+            # the caller's normal retry or final close.
+            await _finish_close(self._disconnect())
+            raise
+
+    def _start_reconnect(self, error):
+        sender = self._sender
+        if self._closing or not sender.is_connected() or (self._redial and not self._redial.done()):
+            return
+        sender._reconnecting = True
+        self._redial = self.loop.create_task(sender._reconnect(error))
+
+    async def _connect_sender(self):
+        if self._closing:
+            raise asyncio.CancelledError
+        await self._dial()
+        # 1.42 will now requeue everything still pending. No new sender loop
+        # can run until we yield, including for a request abandoned mid-dial.
+        self._discard_cancelled(self._sender)
+
+    @staticmethod
+    def _discard_cancelled(sender):
+        # A cancelled RPC future otherwise stays in the sender until a reply
+        # arrives, and is sent again on every reconnect (even after timeout).
+        for msg_id, state in tuple(sender._pending_state.items()):
+            if state.future.cancelled():
+                del sender._pending_state[msg_id]
+        queued = sender._send_queue._deque
+        for _ in range(len(queued)):
+            state = queued.popleft()
+            if not state.future.cancelled():
+                queued.append(state)
+
+    async def _call(self, sender, *args, **kwargs):
+        try:
+            return await super()._call(sender, *args, **kwargs)
+        except asyncio.CancelledError:
+            self._discard_cancelled(sender)
+            raise
+
+    async def _handle_auto_reconnect(self):
+        # Telethon uses get_me() to resume receiving updates. During QR login
+        # the sender already retries an unanswered request on the next dial.
+        if self._no_updates or self._closing or self._subscription or not self.is_connected():
+            return
+        self._subscription = asyncio.current_task()
+        try:
+            await super()._handle_auto_reconnect()
+        finally:
+            self._subscription = None
+
+    async def _stop_subscription(self):
+        task = self._subscription
+        if task and task is not asyncio.current_task():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def _disconnect(self):
+        self._closing = True
+        try:
+            await self._stop_subscription()
+            task = self._redial
+            if task and not task.done():
+                # _reconnecting is true while Telethon closes the old writer.
+                # Let that finish: _connect_sender blocks the subsequent dial.
+                # Once dialing, stop it immediately. A failed retry can also be
+                # finishing its own disconnect, with is_connected() false.
+                if not self._sender._reconnecting and self.is_connected():
+                    task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            self._redial = None
+            await super()._disconnect()
+            # Telethon cancels requests in flight, but leaves the packer's
+            # unsent requests and the ping marker for the next connection.
+            queued = self._sender._send_queue._deque
+            while queued:
+                queued.popleft().future.cancel()
+            self._sender._ping = None
+        finally:
+            self._closing = False
+
+    def _set_event_queue(self, enabled):
+        # Telethon 1.42 passes the same queue to the sender on construction.
+        # Swapping both references also releases any queued login events.
+        queue = asyncio.Queue() if enabled else _IgnoredUpdates()
+        self._updates_queue = self._sender._updates_queue = queue
+
+    async def _update_loop(self):
+        if not self._no_updates:
+            return await super()._update_loop()
+
+    async def set_receive_updates(self, receive_updates):
+        changed = self._no_updates == receive_updates
+        if changed:
+            self._set_event_queue(receive_updates)
+        await super().set_receive_updates(receive_updates)
+        if not receive_updates:
+            await self._stop_subscription()
+        task = self._updates_handle
+        if changed and task and self.is_connected():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            if self.is_connected() and self._updates_handle is task:
+                self._updates_handle = self.loop.create_task(self._update_loop())
+
+
+async def _close_client(client):
+    await _finish_close(client.disconnect())
+
+
+async def _finish_close(disconnect):
+    # Telethon shields its close task and allows a writer up to 10 seconds.
+    # An 8-second wait_for (or a stop mid-retry) would release the slot and
+    # remove its SQLite file while that task was still using it.
+    closing = asyncio.ensure_future(disconnect)
+    try:
+        await asyncio.shield(closing)
+    except asyncio.CancelledError:
+        await asyncio.gather(closing, return_exceptions=True)
+        raise
+
+
 class Backend:
-    def __init__(self, folder, factory=TelegramClient):
+    def __init__(self, folder, factory=_DesktopClient):
         self.registry=Registry(folder)
         self.folder=folder
         self.factory=factory
@@ -1781,9 +1995,10 @@ class Backend:
         # at once, so each file keeps its own tiny job record here.
         self.job=None
         self._jobs={}
-        # Slots picked by an import that has written its file but not yet
-        # created its task; next_free() must not hand the same slot twice.
+        # A file may be in the middle of an import or a confirmed deletion.
+        # Reserve the slot across awaits, even before an account task exists.
         self.reserved=set()
+        self._writing_keys=set()
         self.prompt=None
         self.answer=None
         self.bulk=None
@@ -1817,6 +2032,12 @@ class Backend:
         # forward_clusters plus its own queue rows and its own task here.
         self.forward_runs={}
         self.forward_tasks={}
+        self._forward_totals={}
+        self._forward_revisions={}
+        # A stopped or removed run can still be releasing its socket. Keep it
+        # reachable until it finishes, even when its session id is reused.
+        self._forward_jobs={}  # task -> slot, including replaced and draining runs
+        self._forward_locks=WeakValueDictionary()
         self.config=read_config(folder/"app.cfg")
         self.workers=resolve_workers(read_workers(folder/"app.cfg"))
         # How many @SpamBot asks may be in flight follows the measured worker
@@ -1931,15 +2152,25 @@ class Backend:
         return {"id": row[0], "cluster": row[1], "slot": row[2], "round": row[3],
                 "phase": row[4], "reason": row[5]}
 
-    def _forward_session_view(self, session):
+    def _forward_counts(self, round_no):
+        """Cache only counters for live rounds. A mark invalidates one round."""
+        if round_no not in self._forward_totals:
+            self._forward_totals[round_no] = self.db.execute(
+                "SELECT COUNT(*) AS total, COUNT(*) FILTER(WHERE state='sent') AS done,"
+                " COUNT(*) FILTER(WHERE state='pending') AS pending,"
+                " COUNT(*) FILTER(WHERE state='skipped') AS skipped,"
+                " COUNT(*) FILTER(WHERE note<>'') AS noted"
+                " FROM forward_group WHERE round=?", (round_no,)).fetchone()
+        return self._forward_totals[round_no]
+
+    def _forward_session_view(self, session, detail=None):
         """One session as the panel reads it: its own numbers, never shared."""
         state = self.forward_runs.get(session["id"]) or {}
-        rows = self.forward_rows(session["round"])
-        done = sum(1 for r in rows if r["state"] == "sent")
-        pending = sum(1 for r in rows if r["state"] == "pending")
-        skipped = sum(1 for r in rows if r["state"] == "skipped")
+        counts = self._forward_counts(session["round"])
         hold = state.get("hold", "")
         next_in = int(state.get("next_in", 0) or 0)
+        if "deadline" in state:
+            next_in = max(0, math.ceil(state["deadline"] - time.monotonic()))
         if hold == "source":
             reason = f"{state['reason']} Tự thử lại sau {_forward_span(next_in)}."
         elif hold:
@@ -1948,20 +2179,36 @@ class Backend:
             reason = _forward_flood_reason(next_in)
         else:
             reason = state.get("reason") or session["reason"] or ""
-        return {"id": session["id"], "cluster": session["cluster"],
+        view = {"id": session["id"], "cluster": session["cluster"],
                 "slot": session["slot"], "round": session["round"],
                 "phase": state.get("phase") or session["phase"] or "ready",
                 "running": bool(state.get("running")),
                 "hold": hold, "reason": reason, "next_in": next_in,
-                "done": done, "pending": pending, "skipped": skipped,
-                "total": len(rows), "items": rows}
+                "done": counts["done"], "pending": counts["pending"],
+                "skipped": counts["skipped"], "total": counts["total"]}
+        # Missing items means the queue has not been fetched; [] is a real
+        # empty queue. None keeps the full response for existing callers.
+        if detail is None or detail == session["id"]:
+            view["items"] = self.forward_rows(session["round"])
+        return view
 
-    def forward_cluster(self, cid):
+    def _forward_revision(self, cid):
+        """A panel's edit belongs to this exact roster and saved list.
+
+        SQLite may reuse both ids in the same second. Issue a new revision
+        after edits, membership changes or a process restart. Progress and
+        ordinary round changes leave an open editor valid.
+        """
+        if cid not in self._forward_revisions:
+            self._forward_revisions[cid] = secrets.token_hex(12)
+        return self._forward_revisions[cid]
+
+    def forward_cluster(self, cid, detail=None):
         row = self.db.execute("SELECT id,link,created FROM forward_clusters"
                               " WHERE id=?", (cid,)).fetchone()
         if not row:
             raise Problem("Cụm chuyển tiếp không còn tồn tại.")
-        sessions = [self._forward_session_view(s) for s in self.forward_sessions(cid)]
+        sessions = [self._forward_session_view(s, detail) for s in self.forward_sessions(cid)]
         done = sum(s["done"] for s in sessions)
         pending = sum(s["pending"] for s in sessions)
         skipped = sum(s["skipped"] for s in sessions)
@@ -1977,7 +2224,7 @@ class Backend:
             phase = "idle"
         # Cluster facts only: no single session's hold, reason, countdown or
         # items leak onto the card. Details live in sessions[].
-        return {"id": row[0], "link": row[1], "created": row[2],
+        card = {"id": row[0], "link": row[1], "created": row[2],
                 "phase": phase, "running": running,
                 "done": done, "pending": pending, "skipped": skipped,
                 "total": total,
@@ -1988,6 +2235,9 @@ class Backend:
                 "holding": sum(1 for s in sessions if s["hold"]),
                 "paused": sum(1 for s in sessions
                               if not s["running"] and s["phase"] == "paused")}
+        if detail is not None:
+            card["revision"] = self._forward_revision(cid)
+        return card
 
     def _forward_round(self):
         return int(self.db.execute("SELECT COALESCE(MAX(round),0) FROM forward_group")
@@ -1997,7 +2247,20 @@ class Backend:
         return {row[0]: row[1] for row in
                 self.db.execute("SELECT slot,cluster FROM forward_sessions")}
 
+    def _check_slot(self, slot, *, forward=False):
+        """Before yielding, claim the slot in tasks, reserved or _forward_jobs.
+
+        Forward runs alone can queue behind their own draining predecessor;
+        _forward_run serializes them until the old client and copy are gone.
+        """
+        if slot in self.tasks or slot in self.reserved:
+            raise Problem(f"Tài khoản #{slot} đang xử lý, vui lòng chờ.")
+        if not forward and slot in self._forward_jobs.values():
+            raise Problem(f"Tài khoản #{slot} đang chuyển tiếp hoặc đang đóng phiên. "
+                          "Hãy dừng chuyển tiếp và chờ phiên đóng xong.")
+
     def _forward_seed(self, round_no, items):
+        self._forward_totals.pop(round_no, None)
         self.db.executemany(
             "INSERT OR REPLACE INTO forward_group(round,key,link,title,state,note,at)"
             " VALUES(?,?,?,?,?,?,?)",
@@ -2025,6 +2288,7 @@ class Backend:
 
     def _forward_session_make(self, cid, slot, items):
         """Insert one session and its first round; the caller owns the txn."""
+        self._check_slot(slot, forward=True)
         round_no = self._forward_round()
         self.db.execute("INSERT INTO forward_sessions(cluster,slot,round,phase,reason)"
                         " VALUES(?,?,?,'ready','')", (cid, slot, round_no))
@@ -2046,7 +2310,9 @@ class Backend:
         if not items:
             raise Problem("Chưa có danh sách nào để thêm tài khoản.")
         with self.db:
-            return self._forward_session_make(cid, slot, items)
+            sid = self._forward_session_make(cid, slot, items)
+        self._forward_revisions.pop(cid, None)
+        return sid
 
     def forward_set(self, sid, phase, reason=""):
         with self.db:
@@ -2056,14 +2322,18 @@ class Backend:
     def forward_remove(self, cid):
         """Drop one cluster, its sessions and their rounds."""
         sessions = self.forward_sessions(cid)
+        for s in sessions:
+            self._forward_cancel(s["id"])
         with self.db:
             for s in sessions:
                 self.db.execute("DELETE FROM forward_group WHERE round=?", (s["round"],))
                 self.db.execute("DELETE FROM forward_sessions WHERE id=?", (s["id"],))
             self.db.execute("DELETE FROM forward_clusters WHERE id=?", (cid,))
             for s in sessions:
+                self._forward_totals.pop(s["round"], None)
                 self.forward_runs.pop(s["id"], None)
                 self.forward_tasks.pop(s["id"], None)
+        self._forward_revisions.pop(cid, None)
         self.log_event("forward", f"Đã xoá cụm #{cid}.")
 
     def forward_clear(self):
@@ -2073,6 +2343,7 @@ class Backend:
             self.forward_remove(cid)
         with self.db:
             self.db.execute("DELETE FROM forward_group")
+            self._forward_totals.clear()
             self.db.execute("DELETE FROM settings WHERE key IN"
                             " ('forward_slot','forward_link','forward_round')")
         self.log_event("forward", "Đã xoá mọi cụm chuyển tiếp.")
@@ -2145,9 +2416,10 @@ class Backend:
             self.db.execute("UPDATE forward_group SET state=?, note=?, at=?"
                             " WHERE round=? AND key=?",
                             (state, note[:120], int(time.time()), round_no, key))
+        self._forward_totals.pop(round_no, None)
 
     def snapshot(self, query="", state="", label="", offset=0, limit=PAGE_SIZE,
-                 view="", group=0):
+                 view="", group=0, *, compact=False, session=0, picker=False):
         # `view` is the tab the panel is showing. Only the forward tab needs the
         # account picker, and building it walks every account and session file;
         # the account list and the settings must not pay that on every poll.
@@ -2185,6 +2457,10 @@ class Backend:
         for row in rows:
             row["groups"] = names.get(row["slot"], [])
         counts = self.registry.counts()
+        forward = None
+        if forward_tab or not compact:
+            forward = self.forward_status(saved=forward_tab and (not compact or picker),
+                                          detail=session if compact else None)
         return {"accounts": rows, "note": self.notice, "note_tab": self.notice_tab,
                 "configured": bool(self.config),
                 "autostart": autostart_registered(), "autostart_path": str(DEXTER_EXE),
@@ -2200,8 +2476,7 @@ class Backend:
                 "import_close": self.import_close,
                 "import_close_set": self.import_close_set,
                 "bulk": self.bulk_status(),
-                "forward": self.forward_status(
-                    saved=self.forward_saved() if forward_tab else []),
+                "forward": forward,
                 "proxy": self.proxy_snapshot(),
                 "login": self.job and {**self.job, "prompt": self.prompt}}
 
@@ -2767,6 +3042,8 @@ class Backend:
         (right after an import). Reusing it means the check costs no second
         connection, which is what lets an import close at once.
         """
+        if n in self._forward_jobs.values():
+            raise Problem(f"Tài khoản #{n} đang chuyển tiếp hoặc đang đóng phiên.")
         def save(health, note, until, state=""):
             if sink is None:
                 self.registry.health(n, health, note, until)
@@ -2899,7 +3176,7 @@ class Backend:
             # A borrowed client belongs to the caller, who closes it.
             if c is not None and owned:
                 with suppress(Exception):
-                    await asyncio.wait_for(c.disconnect(), 8)
+                    await _close_client(c)
             self._wipe(copy)
             with suppress(OSError):
                 scratch.rmdir()
@@ -2987,6 +3264,12 @@ class Backend:
         if self.bulk and self.bulk["running"]:
             raise Problem("Đang chạy thao tác hàng loạt. Vui lòng chờ.")
         targets = self.targets(data)
+        for n in targets:
+            self._check_slot(n)
+        if op == "health":
+            # Health waves do not create entries in self.tasks. Reserve them
+            # through the last verdict write so slot reuse cannot redirect it.
+            self.reserved.update(targets)
         self.bulk = {"op": op, "slots": targets, "done": 0, "running": True,
                      "active": 0, "started": int(time.time())}
         self.bulk_task = asyncio.create_task(self._bulk_run(op, targets))
@@ -3015,6 +3298,8 @@ class Backend:
                 if c is not None and c.is_connected():
                     await self.probe(n, pending, client=c)
                 else:
+                    if c is not None:
+                        await self._release_held(n)
                     await self.probe(n, pending)
             except asyncio.CancelledError:
                 raise
@@ -3082,6 +3367,8 @@ class Backend:
             # Verdicts already reached are kept, even when the run is stopped.
             with suppress(Exception):
                 save()
+            if op == "health":
+                self.reserved.difference_update(slots)
             self.bulk_task = None
             if self.bulk:
                 self.bulk["running"] = False
@@ -3128,7 +3415,8 @@ class Backend:
         ones the run is walking, so editing them in place would change a run
         that is half done.
         """
-        if cid is not None and (self.forward_runs.get(cid) or {}).get("running"):
+        if cid is not None and any(s.get("running") and s["cluster"] == cid
+                                   for s in self.forward_runs.values()):
             raise Problem("Cụm này đang gửi. Hãy dừng cụm trước khi sửa.")
         slots = data.get("slots")
         if slots is None:
@@ -3172,7 +3460,8 @@ class Backend:
         else:
             self.forward_replace(cid, link, valid)
         bad = len(items) - len(valid)
-        made = len(self.forward_sessions(cid))
+        sessions = self.forward_sessions(cid)
+        made = len(sessions)
         self.log_event("forward", f"Đã lưu cụm #{cid} · {len(valid)} nhóm · {made} tài khoản.")
         self.notice_tab="forward"
         self.notice = (f"{len(valid)} nhóm hợp lệ, {bad} dòng bỏ qua."
@@ -3180,9 +3469,14 @@ class Backend:
         if cid is not None and made > 1:
             self.notice_tab="forward"
             self.notice += f" Cụm #{cid} gồm {made} tài khoản."
-        return {"items": items, "valid": len(valid), "invalid": bad, "id": cid,
-                "ids": [cid], "created": 1, "slots": slots,
-                "link": link, "status": self.forward_status()}
+        result = {"items": items, "valid": len(valid), "invalid": bad, "id": cid,
+                  "ids": [cid], "created": 1, "slots": slots, "link": link}
+        if data.get("compact") is True:
+            result["session"] = sessions[0]["id"]
+            result["revision"] = self._forward_revision(cid)
+        else:
+            result["status"] = self.forward_status()
+        return result
 
     def forward_replace(self, cid, link, items):
         """Point an existing cluster at a new list: every session gets a new round.
@@ -3192,18 +3486,23 @@ class Backend:
         """
         if not items:
             raise Problem("Không có nhóm hợp lệ để gửi.")
+        sessions = self.forward_sessions(cid)
         with self.db:
             self.db.execute("UPDATE forward_clusters SET link=? WHERE id=?", (link, cid))
-            for session in self.forward_sessions(cid):
+            for session in sessions:
                 round_no = self._forward_round()
                 self.db.execute("DELETE FROM forward_group WHERE round=?",
                                 (session["round"],))
                 self.db.execute("UPDATE forward_sessions SET round=?, phase='ready',"
                                 " reason='' WHERE id=?", (round_no, session["id"]))
                 self._forward_seed(round_no, items)
+        for session in sessions:
+            self._forward_totals.pop(session["round"], None)
+            self.forward_runs.pop(session["id"], None)
+        self._forward_revisions.pop(cid, None)
         return cid
 
-    def forward_status(self, saved=True):
+    def forward_status(self, saved=True, detail=None):
         """The cluster list, plus the picker list when asked.
 
         There is no first-cluster copy at the top level any more: a cluster is
@@ -3213,7 +3512,7 @@ class Backend:
         # A boolean means "build it if true", which keeps old callers working.
         saved = saved if isinstance(saved, list) else (self.forward_saved() if saved else [])
         ids = self.forward_clusters()
-        clusters = [self.forward_cluster(cid) for cid in ids]
+        clusters = [self.forward_cluster(cid, detail) for cid in ids]
         running = any(c["running"] for c in clusters)
         if running:
             phase = "running"
@@ -3292,8 +3591,20 @@ class Backend:
 
     def forward_start(self, data):
         op = data.get("do")
+        compact = data.get("compact") is True
+        # The compact panel pins every mutation to the snapshot that supplied
+        # the button or editor. Legacy full-response callers still use ids.
+        if compact or "revision" in data:
+            cid = data.get("id")
+            if op in ("start", "stop", "remove") or (op == "check" and cid is not None):
+                if (type(cid) is not int or cid not in self._forward_revisions
+                        or self._forward_revisions[cid] != data.get("revision")):
+                    raise Problem("Cụm đã thay đổi hoặc đã bị xoá. Hãy mở lại cụm.")
+            if op == "clear" and data.get("revisions", []) != [
+                    self._forward_revision(c) for c in self.forward_clusters()]:
+                raise Problem("Danh sách cụm đã thay đổi. Hãy kiểm tra lại.")
         if op == "status":
-            return self.forward_status()
+            return self.forward_status(saved=False, detail=0) if compact else self.forward_status()
         if op == "group":
             gid = data.get("group")
             if type(gid) is not int:
@@ -3311,50 +3622,57 @@ class Backend:
             cid = data.get("id")
             if type(cid) is not int or cid not in self.forward_clusters():
                 raise Problem("Cụm chuyển tiếp không còn tồn tại.")
-            self.forward_stop(cid)
+            self.forward_stop(cid, compact=True)
             self.forward_remove(cid)
             self.notice_tab="forward"
             self.notice = "Đã xoá cụm chuyển tiếp."
-            return self.forward_status()
+            return {} if compact else self.forward_status()
         if op == "clear":
             for cid in self.forward_clusters():
-                self.forward_stop(cid)
+                self.forward_stop(cid, compact=True)
             self.forward_clear()
             self.notice_tab="forward"
             self.notice = "Đã xoá mọi cụm chuyển tiếp."
-            return self.forward_status()
+            return {} if compact else self.forward_status()
         if op == "stop":
             cid, sid = self._forward_pick(data)
-            return self.forward_stop(cid, sid)
+            return self.forward_stop(cid, sid, compact=compact)
         if op != "start":
             raise Problem("Thao tác chuyển tiếp không hợp lệ.")
         cid, sid = self._forward_pick(data)
+        sessions = [s for s in self.forward_sessions(cid) if sid in (None, s["id"])]
+        for session in sessions:
+            # Validate the entire selection before resetting a single round.
+            slot = session["slot"]
+            self._check_slot(slot, forward=True)
+            path = self.folder / f"slot-{slot}.session"
+            if not path.is_file() or not path.stat().st_size:
+                raise Problem(f"Thiếu tệp phiên của tài khoản #{slot}.")
+            if not self.credentials(slot):
+                raise Problem(f"Tài khoản #{slot} chưa có API ID/Hash.")
         link = self.db.execute("SELECT link FROM forward_clusters WHERE id=?",
                                (cid,)).fetchone()[0]
         if data.get("groups"):
             # A new list (or the edited one): validate it like "check".
-            self.forward_check({**data, "id": cid})
+            self.forward_check({**data, "id": cid, "compact": True})
         else:
             if not link:
                 raise Problem("Hãy kiểm tra danh sách trước khi bắt đầu.")
-            sessions = [s for s in self.forward_sessions(cid) if sid in (None, s["id"])]
             if not sessions:
                 raise Problem("Cụm chưa có tài khoản nào để gửi.")
+            reset = []
             for session in sessions:
                 if (self.forward_runs.get(session["id"]) or {}).get("running"):
                     raise Problem("Tài khoản này đang gửi. Hãy dừng trước khi chạy lượt mới.")
-                rows = self.forward_rows(session["round"])
-                if not rows:
+                counts = self._forward_counts(session["round"])
+                if not counts["total"]:
                     raise Problem("Chưa có danh sách nào để bắt đầu.")
-            for session in sessions:
-                rows = self.forward_rows(session["round"])
-                if any(r["state"] != "pending" or r["note"] for r in rows):
-                    # Any earlier progress is wiped: Bắt đầu sends the whole
-                    # saved list again from the top as a fresh round, never a
-                    # resume. Each session gets its own fresh round.
-                    self._forward_reseed(session["id"],
-                                         [{"key": r["key"], "link": r["link"]} for r in rows])
-        return self._forward_begin(cid, data.get("gap"), data.get("retry_wait"), sid)
+                if counts["pending"] != counts["total"] or counts["noted"]:
+                    reset.append(session)
+            for session in reset:
+                self._forward_reseed(session, restart=True)
+        return self._forward_begin(cid, data.get("gap"), data.get("retry_wait"), sid,
+                                   compact=compact)
 
     def _forward_pick(self, data):
         """(cluster, session) this action is about.
@@ -3378,18 +3696,28 @@ class Backend:
             raise Problem("Phiên chuyển tiếp không còn tồn tại.")
         return cid, sid
 
-    def _forward_reseed(self, sid, items):
-        """Give one session a fresh round of the given list."""
-        session = self.forward_session(sid)
+    def _forward_reseed(self, session, *, restart=False):
+        """Move the saved list to a fresh round entirely inside SQLite."""
+        sid, old = session["id"], session["round"]
         round_no = self._forward_round()
         with self.db:
-            self.db.execute("DELETE FROM forward_group WHERE round=?", (session["round"],))
-            self.db.execute("UPDATE forward_sessions SET round=?, phase='ready', reason=''"
-                            " WHERE id=?", (round_no, sid))
-            self._forward_seed(round_no, items)
-        return round_no
+            total = self.db.execute(
+                "UPDATE forward_group SET round=?, state='pending', note='', at=0,"
+                " title=CASE WHEN ? THEN '' ELSE title END WHERE round=?",
+                (round_no, restart, old)).rowcount
+            if not total:
+                return 0
+            if restart:
+                self.db.execute("UPDATE forward_sessions SET round=?, phase='ready', reason=''"
+                                " WHERE id=?", (round_no, sid))
+            else:
+                self.db.execute("UPDATE forward_sessions SET round=? WHERE id=?", (round_no, sid))
+        self._forward_totals.pop(old, None)
+        if sid in self.forward_runs:
+            self.forward_runs[sid]["round"] = round_no
+        return total
 
-    def _forward_begin(self, cid, gap=None, retry_wait=None, sid=None):
+    def _forward_begin(self, cid, gap=None, retry_wait=None, sid=None, *, compact=False):
         """Start the run task of one session, or of every session in a cluster.
 
         "gap" and "retry_wait" exist only so tests can skip the long pauses;
@@ -3404,15 +3732,11 @@ class Backend:
         if not sessions:
             raise Problem("Cụm chưa có tài khoản nào để gửi.")
         started = []
+        total = 0
         for session in sessions:
             if (self.forward_runs.get(session["id"]) or {}).get("running"):
                 continue
             slot = session["slot"]
-            path = self.folder / f"slot-{slot}.session"
-            if not path.is_file() or not path.stat().st_size:
-                raise Problem(f"Thiếu tệp phiên của tài khoản #{slot}.")
-            if not self.credentials(slot):
-                raise Problem(f"Tài khoản #{slot} chưa có API ID/Hash.")
             state = {"id": session["id"], "cluster": cid, "session": session["id"],
                      "phase": "running", "round": session["round"], "running": True,
                      "next_in": 0, "hold": "", "reason": "", "sent": 0, "failed": 0,
@@ -3420,15 +3744,15 @@ class Backend:
                      "retry_wait": retry_wait}
             self.forward_runs[session["id"]] = state
             self.forward_set(session["id"], "running", "")
-            self.forward_tasks[session["id"]] = asyncio.create_task(
-                self._forward_run(session["id"]))
+            task = asyncio.create_task(self._forward_run(state, link))
+            self.forward_tasks[session["id"]] = task
+            self._forward_jobs[task] = slot
+            task.add_done_callback(lambda t, sid=session["id"]: self._forward_done(sid, t))
             started.append(session)
-            waiting = sum(1 for r in self.forward_rows(session["round"])
-                          if r["state"] == "pending")
+            waiting = self._forward_counts(session["round"])["pending"]
+            total += waiting
             self.log_event("forward", f"Bắt đầu cụm #{cid} · tài khoản #{slot}"
                                       f" · {waiting} nhóm chờ.")
-        total = sum(1 for s in started
-                    for r in self.forward_rows(s["round"]) if r["state"] == "pending")
         self.notice_tab="forward"
         if len(started) > 1:
             self.notice = (f"Đang chuyển tiếp bằng {len(started)} tài khoản vào "
@@ -3436,12 +3760,35 @@ class Backend:
         else:
             self.notice = (f"Đang chuyển tiếp vào {total} nhóm còn lại, "
                            "mỗi lần cách nhau 150–180 giây.")
-        return {"running": True, "total": total, "id": cid,
-                "round": started[0]["round"] if started else 0,
-                "sessions": [s["id"] for s in started],
-                "status": self.forward_status()}
+        result = {"running": True, "total": total, "id": cid,
+                  "round": started[0]["round"] if started else 0,
+                  "sessions": [s["id"] for s in started]}
+        if compact:
+            result["revision"] = self._forward_revision(cid)
+        else:
+            result["status"] = self.forward_status()
+        return result
 
-    def forward_stop(self, cid=None, sid=None):
+    def _forward_done(self, sid, task):
+        # A task cancelled before its first step never enters its finally.
+        self._forward_jobs.pop(task, None)
+        if self.forward_tasks.get(sid) is task:
+            self.forward_tasks.pop(sid)
+
+    def _forward_cancel(self, sid):
+        state = self.forward_runs.get(sid)
+        if not state:
+            return
+        task = self.forward_tasks.get(sid)
+        # Only the first stop interrupts the run. Repeated stops must let the
+        # file copy and disconnect finish, even during application shutdown.
+        if state["running"] and task and not task.done() and not task.cancelling():
+            if task is not asyncio.current_task(loop=task.get_loop()):
+                task.cancel()
+        state.pop("deadline", None)
+        state.update(running=False, phase="paused", next_in=0, hold="", reason="")
+
+    def forward_stop(self, cid=None, sid=None, *, compact=False):
         """Stop one session, one cluster's sessions, or everything.
 
         Stopping a session must not touch its siblings: that is the whole point
@@ -3454,23 +3801,8 @@ class Backend:
         else:
             pairs = [(cid, s["id"]) for cid in self.forward_clusters()
                      for s in self.forward_sessions(cid)]
-        try:
-            current = asyncio.current_task()
-        except RuntimeError:
-            current = None
         for _cid, one in pairs:
-            task = self.forward_tasks.get(one)
-            # A stop asked for from inside the run itself (a test hook) must not
-            # cancel the task mid-cleanup: the loop notices "running" and returns.
-            if task and not task.done() and task is not current:
-                task.cancel()
-            state = self.forward_runs.get(one)
-            if state:
-                state["running"] = False
-                state["phase"] = "paused"
-                state["next_in"] = 0
-                state["hold"] = ""
-                state["reason"] = ""
+            self._forward_cancel(one)
             with suppress(Exception):
                 self.forward_set(one, "paused", "")
             with suppress(Exception):
@@ -3479,7 +3811,10 @@ class Backend:
                                           f" (cụm #{session['cluster']}).")
         self.notice_tab="forward"
         self.notice = "Đã dừng chuyển tiếp. Tiến độ được giữ nguyên; bấm Bắt đầu để chạy lại từ đầu."
-        return {"running": False, "id": (sid or cid or 0), "status": self.forward_status()}
+        result = {"running": False, "id": (sid or cid or 0)}
+        if not compact:
+            result["status"] = self.forward_status()
+        return result
 
     async def _forward_connect(self, client):
         """Make sure the session still has a live connection, reconnecting if not.
@@ -3491,9 +3826,8 @@ class Backend:
         through the same proxy. Checking before each send turns that into one
         reconnect instead of a whole pass of skipped groups.
 
-        A failed reconnect is reported, never raised: one dead socket must not
-        stop the whole cluster. The caller retries, then lets the group wait for
-        the next round so the other groups still get their turn.
+        An unavailable connection follows the caller's network retry policy.
+        A FloodWait must reach the same account-wide hold as any other RPC.
         """
         alive = getattr(client, "is_connected", None)
         if alive is not None and alive():
@@ -3501,9 +3835,11 @@ class Backend:
         # Reconnecting is routine and belongs to the session detail; writing a
         # top-of-tab notice here would overwrite the round's own message.
         with suppress(Exception):
-            await asyncio.wait_for(client.disconnect(), 8)
+            await _close_client(client)
         try:
             await asyncio.wait_for(client.connect(), FORWARD_TIMEOUT * 2)
+        except errors.FloodWaitError:
+            raise
         except Exception:
             return False
         return alive is None or alive()
@@ -3514,32 +3850,40 @@ class Backend:
         The rows are read before `forward_cycle` clears them, and the message
         carries counts only: a skip is never named in the log.
         """
-        rows = self.forward_rows(state["round"])
-        sent = sum(1 for r in rows if r["state"] == "sent")
-        skipped = sum(1 for r in rows if r["state"] == "skipped")
+        counts = self._forward_counts(state["round"])
+        sent, skipped = counts["done"], counts["skipped"]
         self.log_event("forward",
                        f"Tài khoản #{slot} xong vòng: {sent} đã gửi, {skipped} bỏ qua.")
 
-    async def _forward_run(self, sid):
+    async def _forward_run(self, state, link):
+        # A quick stop/start must not open two copies of the same login.
+        # Locks are shared only by runs for that slot and expire with them.
+        async with self._forward_locks.setdefault(state["slot"], asyncio.Lock()):
+            if state["running"]:
+                await self._forward_passes(state, link)
+
+    async def _forward_passes(self, state, link):
         """Run passes over one session's list until stopped.
 
         One task per account: its own client, its own round, its own waits. The
         cluster around it is only a label the panel groups the sessions under.
         """
-        state = self.forward_runs[sid]
-        session = self.forward_session(sid)
-        slot = session["slot"]
-        link = self.db.execute("SELECT link FROM forward_clusters WHERE id=?",
-                               (session["cluster"],)).fetchone()[0]
-        round_no = session["round"]
-        state["round"] = round_no
-        scratch = Path(tempfile.mkdtemp(prefix="dexter-forward-"))
-        copy = scratch / "forward.session"
-        client = None
+        sid, slot = state["id"], state["slot"]
+        scratch = client = None
         try:
-            await asyncio.to_thread(self._copy_session, self.folder / f"slot-{slot}.session", copy)
+            await self._release_held(slot)
+            scratch = Path(tempfile.mkdtemp(prefix="dexter-forward-"))
+            copy = scratch / "forward.session"
+            # Cancelling to_thread alone leaves the writer running on Windows.
+            writer = asyncio.create_task(asyncio.to_thread(
+                self._copy_session, self.folder / f"slot-{slot}.session", copy))
+            try:
+                await asyncio.shield(writer)
+            except asyncio.CancelledError:
+                await asyncio.gather(writer, return_exceptions=True)
+                raise
             options = dict(connection_retries=2, request_retries=1, flood_sleep_threshold=0,
-                           raise_last_call_error=True, device_model="DEXTER Backend")
+                           receive_updates=False, raise_last_call_error=True, device_model="DEXTER Backend")
             proxy = await self.proxy_for_run(slot)
             if proxy:
                 options["proxy"] = proxy
@@ -3566,15 +3910,19 @@ class Backend:
                 return
             while state["running"]:
                 round_no = state["round"]
-                targets = [r for r in self.forward_rows(round_no) if r["state"] == "pending"]
+                # These keys live across long sleeps. Links, titles, notes and
+                # timestamps belong only to the detail view.
+                targets = [r[0] for r in self.db.execute(
+                    "SELECT key FROM forward_group WHERE round=? AND state='pending'"
+                    " ORDER BY at,key", (round_no,))]
                 if not targets:
                     break
                 random.shuffle(targets)
                 passed = 0
-                for row in targets:
+                for key in targets:
                     if not state["running"]:
                         return
-                    result = await self._forward_one(client, state, round_no, row, source)
+                    result = await self._forward_one(client, state, round_no, key, source)
                     if result == "halt":
                         return
                     if result == "sent":
@@ -3609,7 +3957,6 @@ class Backend:
                     state["sent"] = 0
                     state["failed"] = 0
                     state["retried"] = 0
-                    state["round"] = self.forward_runs[sid]["round"]
                     self.notice_tab="forward"
                     self.notice = f"Chưa nhóm nào nhận được bài. Đã dựng lại vòng {total} nhóm."
                     continue
@@ -3619,7 +3966,6 @@ class Backend:
                 state["sent"] = 0
                 state["failed"] = 0
                 state["retried"] = 0
-                state["round"] = self.forward_runs[sid]["round"]
                 self.notice_tab="forward"
                 self.notice = f"Xong một vòng, đã dựng vòng mới {total} nhóm."
         except asyncio.CancelledError:
@@ -3628,18 +3974,19 @@ class Backend:
         except Exception as exc:
             self._forward_halt(state, f"{type(exc).__name__}: {_probe_text(exc)}")
         finally:
+            state["running"] = False
             if client is not None:
                 with suppress(Exception):
-                    await asyncio.wait_for(client.disconnect(), 8)
-            self._wipe(copy)
-            with suppress(OSError):
-                scratch.rmdir()
-            state["running"] = False
-            self.forward_tasks.pop(sid, None)
+                    await _close_client(client)
+            if scratch is not None:
+                self._wipe(copy)
+                with suppress(OSError):
+                    scratch.rmdir()
             if state["phase"] == "running":
                 state["phase"] = "paused"
-            with suppress(Exception):
-                self.forward_set(sid, state["phase"], state.get("reason") or "")
+            if self.forward_runs.get(sid) is state:
+                with suppress(Exception):
+                    self.forward_set(sid, state["phase"], state.get("reason") or "")
 
     async def _forward_source(self, client, link, state):
         """Resolve the shared link in this session without consuming a target."""
@@ -3693,7 +4040,7 @@ class Backend:
                 state.update(hold="", reason="", next_in=0)
         return None
 
-    async def _forward_one(self, client, state, round_no, row, source):
+    async def _forward_one(self, client, state, round_no, key, source):
         """One group's send, following the error table in the spec.
 
         Returns "sent", "skipped" (that group is lost, the run goes on) or
@@ -3706,9 +4053,10 @@ class Backend:
             try:
                 # The socket may have died during the gap since the last send;
                 # reconnect first so this group is not lost to a dead connection.
-                await self._forward_connect(client)
+                if not await self._forward_connect(client):
+                    raise ConnectionError()
                 entity = await asyncio.wait_for(
-                    self._forward_chat(client, state["slot"], row["key"]), FORWARD_TIMEOUT)
+                    self._forward_chat(client, state["slot"], key), FORWARD_TIMEOUT)
                 # A real forward, not a link: the group sees
                 # "Được chuyển tiếp từ <kênh>" exactly like a person pressing
                 # Chuyển tiếp, and Telegram builds no preview card for it.
@@ -3732,7 +4080,7 @@ class Backend:
                 self._forward_halt(state, "Phiên đã bị thu hồi. Đăng nhập lại tài khoản này.")
                 return "halt"
             except ForwardSkip as exc:
-                return self._forward_skip(state, round_no, row, str(exc))
+                return self._forward_skip(state, round_no, key, str(exc))
             except Exception as exc:
                 if attempt < FORWARD_RETRY and _forward_transient(exc):
                     # A dropped connection is not the group's fault: give the
@@ -3751,15 +4099,15 @@ class Backend:
                     # Even the retry lost the network. Keep the group for the
                     # next round instead of dropping it for good: meanwhile the
                     # other groups of this pass still get their turn.
-                    return self._forward_retry(state, round_no, row)
+                    return self._forward_retry(state, round_no, key)
                 # A group that refuses one message (left, banned, no rights)
                 # is skipped by name; it must never stop the whole run.
-                return self._forward_skip(state, round_no, row, _post_error(exc))
-            self.forward_mark(round_no, row["key"], "sent", "")
+                return self._forward_skip(state, round_no, key, _post_error(exc))
+            self.forward_mark(round_no, key, "sent", "")
             state["sent"] += 1
             return "sent"
 
-    def _forward_retry(self, state, round_no, row):
+    def _forward_retry(self, state, round_no, key):
         """Keep a group whose send lost the network for the next round.
 
         The row goes back to "pending" with a short note, so the group is tried
@@ -3767,16 +4115,16 @@ class Backend:
         socket says nothing about the group.
         """
         state["retried"] = state.get("retried", 0) + 1
-        self.forward_mark(round_no, row["key"], "pending", "Mất kết nối tới Telegram.")
+        self.forward_mark(round_no, key, "pending", "Mất kết nối tới Telegram.")
         # The row's own note says what happened; the top bar stays quiet and
         # never shows a group link or username.
         self.log_event("forward", f"Tài khoản #{state.get('slot', 0)}: mất kết nối,"
                                   " để lại nhóm cho vòng sau.", "warn")
         return "retry"
 
-    def _forward_skip(self, state, round_no, row, note):
+    def _forward_skip(self, state, round_no, key, note):
         state["failed"] += 1
-        self.forward_mark(round_no, row["key"], "skipped", note)
+        self.forward_mark(round_no, key, "skipped", note)
         return "skipped"
 
     async def _forward_chat(self, client, slot, key):
@@ -3787,10 +4135,8 @@ class Backend:
         account that has not joined. An account already in the group answers
         "already a participant", which is a normal reply, not a failure.
 
-        An invite link can only be joined once: the account is already in the
-        group from an earlier round, so a "already a participant" answer is fed
-        back into the join request and the chat is taken from whatever entity
-        Telegram returned.
+        Private links use an invite hash. A preview alone does not confirm
+        membership or permission to forward.
         """
         kind, _, value = key.partition(":")
         if kind == "username":
@@ -3805,27 +4151,43 @@ class Backend:
                 if getattr(entity, "id", None) == target:
                     return entity
             raise ForwardSkip("Không tìm thấy nhóm trong danh sách đã tham gia.")
-        from telethon.tl.functions.messages import CheckChatInviteRequest
-        from telethon.tl.functions.channels import JoinChannelRequest
-        invite = f"https://t.me/+{value}"
+        if kind != "invite" or not value:
+            raise ForwardSkip("Link nhóm không hợp lệ.")
+        return await self._forward_invite(client, value)
+
+    async def _forward_invite(self, client, value):
+        """Resolve a supplied private link without treating a peek as a join."""
         try:
-            preview = await client(CheckChatInviteRequest(value))
+            preview = await client(functions.messages.CheckChatInviteRequest(value))
+            if isinstance(preview, types.ChatInviteAlready):
+                return preview.chat
+            peek = getattr(preview, "chat", None)
+            if getattr(preview, "request_needed", False) or getattr(peek, "join_request", False):
+                raise ForwardSkip("Nhóm riêng tư cần quản trị viên phê duyệt.")
+            if getattr(preview, "subscription_pricing", None):
+                raise ForwardSkip("Nhóm yêu cầu đăng ký trả phí.")
+            try:
+                result = await client(functions.messages.ImportChatInviteRequest(value))
+            except errors.UserAlreadyParticipantError:
+                # Membership changed between the preview and the join.
+                pass
+            else:
+                chats = getattr(result, "chats", None) or []
+                if (len(chats) == 1 and isinstance(chats[0], (types.Chat, types.Channel))
+                        and not chats[0].left and (peek is None or peek.id == chats[0].id)):
+                    return chats[0]
+            # Updates can contain no chat or several chats. Only use the
+            # membership confirmed for this same hash in that case.
+            confirmed = await client(functions.messages.CheckChatInviteRequest(value))
+            if isinstance(confirmed, types.ChatInviteAlready):
+                return confirmed.chat
+            raise ForwardSkip("Chưa xác nhận được tài khoản đã tham gia nhóm.")
         except errors.InviteHashExpiredError:
             raise ForwardSkip("Link mời đã hết hạn.")
-        except errors.InviteHashInvalidError:
+        except (errors.InviteHashInvalidError, errors.InviteHashEmptyError):
             raise ForwardSkip("Link mời không hợp lệ.")
-        chat = getattr(preview, "chat", None)
-        if chat is not None:
-            return chat
-        try:
-            return await client(JoinChannelRequest(invite))
-        except (errors.UserAlreadyParticipantError, errors.ChannelsTooMuchError):
-            # Already joined: the invite preview carries the chat in that case
-            # on newer layers, otherwise read it from the ID telegram gave back.
-            chat = getattr(preview, "chat", None)
-            if chat is not None:
-                return chat
-            raise ForwardSkip("Đã tham gia nhóm nhưng không lấy được nhóm.")
+        except (errors.ChannelsTooMuchError, errors.UserChannelsTooMuchError):
+            raise ForwardSkip("Tài khoản đã chạm giới hạn nhóm, không vào được nhóm này.")
         except errors.InviteRequestSentError:
             raise ForwardSkip("Đã gửi yêu cầu tham gia, chưa được duyệt.")
 
@@ -3913,29 +4275,17 @@ class Backend:
             session = self.forward_session(sid)
         except Problem:
             return 0
-        rows = self.forward_rows(session["round"])
-        if not rows:
-            return 0
-        next_no = self._forward_round()
-        with self.db:
-            self.db.execute("DELETE FROM forward_group WHERE round=?", (session["round"],))
-            self.db.execute("UPDATE forward_sessions SET round=? WHERE id=?", (next_no, sid))
-            self.db.executemany(
-                "INSERT OR REPLACE INTO forward_group(round,key,link,title,state,note,at)"
-                " VALUES(?,?,?,?,?,?,?)",
-                [(next_no, r["key"], r["link"], r["title"], "pending", "", 0) for r in rows])
-        state = self.forward_runs.get(sid)
-        if state is not None:
-            state["round"] = next_no
-        return len(rows)
+        return self._forward_reseed(session)
 
     async def _forward_wait(self, state, seconds):
-        """Sleep in one-second steps so Dừng takes effect immediately."""
-        end = time.time() + seconds
-        while state["running"] and time.time() < end:
-            state["next_in"] = max(1, int(round(end - time.time())))
-            await asyncio.sleep(min(1, max(0.05, end - time.time())))
-        state["next_in"] = 0
+        """Dừng cancels the sleep. Only a reader needs the live countdown."""
+        end = state["deadline"] = time.monotonic() + seconds
+        try:
+            while state["running"] and (left := end - time.monotonic()) > 0:
+                await asyncio.sleep(left)
+        finally:
+            state.pop("deadline", None)
+            state["next_in"] = 0
 
     @staticmethod
     def _copy_session(source, target):
@@ -3958,39 +4308,67 @@ class Backend:
     async def forget(self, n):
         """Remove an account from DEXTER only: drop the row, the local files and
         the in-memory client. Telegram is never told, so the phone stays signed in."""
+        await self._forget_accounts([n])
+        self.notice_tab="manager"
+        self.notice = f"Phiên {n:02d} · Đã xoá khỏi DEXTER. Telegram vẫn giữ đăng nhập trên điện thoại."
+        return True
+
+    async def _forget_accounts(self, targets):
+        slots = set(targets)
+        if self.job and self.job["slot"] in slots:
+            raise Problem("Tài khoản đang đăng nhập. Hãy hủy lượt đăng nhập trước khi xoá.")
+        if (slots.intersection(self.tasks) or slots.intersection(self.reserved)
+                or self.bulk and self.bulk["running"] and slots.intersection(self.bulk["slots"])):
+            raise Problem("Tài khoản đang xử lý, vui lòng chờ trước khi xoá.")
+        self.reserved.update(slots)
         try:
-            c = self.clients.pop(n, None)
-            if c:
-                with suppress(Exception):
-                    await asyncio.wait_for(c.disconnect(), 8)
-            task = self.tasks.pop(n, None)
-            if task:
-                task.cancel()
-                with suppress(Exception, asyncio.CancelledError):
-                    await asyncio.wait_for(task, 8)
-            self.pause(n, False)
-            self.registry.remove(n)
-            self.private.pop(n, None)
-            self._wipe(self.folder / f"slot-{n}.session")
-            with suppress(OSError):
-                (self.folder / f"config-{n}").rmdir()
-            self.notice_tab="manager"
-            self.notice = f"Phiên {n:02d} · Đã xoá khỏi DEXTER. Telegram vẫn giữ đăng nhập trên điện thoại."
-            self.log_event("account", f"Đã xoá tài khoản slot #{n}.")
-            return True
+            # Stop every selected run before waiting for the first socket.
+            # A removed cluster may also have an older private copy in flight.
+            for sid, state in list(self.forward_runs.items()):
+                if state["slot"] in slots:
+                    self._forward_cancel(sid)
+            await asyncio.gather(*(asyncio.shield(t) for t, slot in self._forward_jobs.items()
+                                   if slot in slots), return_exceptions=True)
+            for n in targets:
+                await self._release_held(n)
+                self._forget_slot(n)
         except (sqlite3.Error, OSError):
             raise Problem("Không xoá được tài khoản. Hãy đóng bản DEXTER cũ rồi thử lại.")
+        finally:
+            self.reserved.difference_update(slots)
+
+    def _forget_slot(self, n):
+        # Look up the membership again after draining. Both numeric ids can be
+        # reused by another window while a cancelled writer finishes closing.
+        member = self.db.execute("SELECT id,cluster,round FROM forward_sessions WHERE slot=?",
+                                 (n,)).fetchone()
+        path = self.folder / f"slot-{n}.session"
+        path.unlink(missing_ok=True)
+        self._wipe(path)
+        with self.db:
+            if member:
+                sid, cid, round_no = member
+                self.db.execute("DELETE FROM forward_group WHERE round=?", (round_no,))
+                self.db.execute("DELETE FROM forward_sessions WHERE id=?", (sid,))
+                self.db.execute("DELETE FROM forward_clusters WHERE id=? AND NOT EXISTS"
+                                " (SELECT 1 FROM forward_sessions WHERE cluster=?)", (cid, cid))
+            self.db.execute("DELETE FROM paused WHERE slot=?", (n,))
+            self.registry.remove_rows(n)
+        if member:
+            self._forward_revisions.pop(cid, None)
+            self._forward_totals.pop(round_no, None)
+            self.forward_runs.pop(sid, None)
+            self.forward_tasks.pop(sid, None)
+        self.private.pop(n, None)
+        self.last_result.pop(n, None)
+        with suppress(OSError):
+            (self.folder / f"config-{n}").rmdir()
+        self.log_event("account", f"Đã xoá tài khoản slot #{n}.")
 
     async def forget_many(self, data):
         targets = self.targets(data, "xoá")
-        if self.job and self.job["slot"] in targets:
-            raise Problem("Tài khoản đang đăng nhập. Hãy hủy lượt đăng nhập trước khi xoá.")
-        done = 0
-        for n in targets:
-            with suppress(Problem):
-                done += bool(await self.forget(n))
-        if not done:
-            raise Problem("Không xoá được tài khoản nào. Hãy đóng bản DEXTER cũ rồi thử lại.")
+        await self._forget_accounts(targets)
+        done = len(targets)
         self.notice_tab="manager"
         self.notice = f"Đã xoá {done} tài khoản khỏi DEXTER. Telegram vẫn giữ đăng nhập trên điện thoại."
         return done
@@ -4031,7 +4409,8 @@ class Backend:
 
     def next_free(self, known=None):
         known = self.registry.slots() if known is None else known
-        used = known | set(self.tasks) | self.reserved
+        # A legacy profile can have a queue for an account already forgotten.
+        used = known | set(self.tasks) | self.reserved | self._forward_accounts().keys()
         for n in range(1, MAX_SLOTS + 1):
             if n in used:
                 continue
@@ -4045,15 +4424,15 @@ class Backend:
         return 0
 
     def reuse(self, key_id):
-        """The row already holding this session key, so a re-import refreshes it.
-
-        Returns 0 when the key is new or its row is busy; the caller then takes
-        a fresh slot exactly as before.
-        """
+        """A busy key cannot be imported again under another account number."""
         if not key_id:
             return 0
+        if key_id in self._writing_keys:
+            raise Problem("Tệp phiên này đang được nhập, vui lòng chờ.")
         slot = self.registry.keyed().get(key_id, 0)
-        return slot if slot and slot not in self.tasks and slot not in self.reserved else 0
+        if slot:
+            self._check_slot(slot)
+        return slot
 
     def check_import_close(self, value):
         """Remember whether an imported account is closed after its health check.
@@ -4323,38 +4702,47 @@ class Backend:
             self.check_import_close(data.get("close"))
         # A re-imported account refreshes its own row instead of taking a new slot.
         n=self.reuse(key_id)
-        held=not n
-        if held:
-            # The slot is reserved before the file is written: fifty files
-            # importing at once must never land on the same slot.
+        new=not n
+        if new:
             n=self.next_free()
             if not n:raise Problem(f"Đã hết chỗ trong danh sách {MAX_SLOTS} phiên.")
-            self.reserved.add(n)
+        path=self.folder/f"slot-{n}.session"
+        self.reserved.add(n)
+        if key_id:
+            self._writing_keys.add(key_id)
         try:
             if not self.credentials(n):
                 raise Problem("Nhập API ID và API Hash trong Cài đặt → API Telegram.")
-            await asyncio.to_thread(write_session,self.folder/f"slot-{n}.session",raw)
-        except BaseException:
+            await self._release_held(n)
+            writer=asyncio.create_task(asyncio.to_thread(write_session,path,raw))
+            try:
+                await asyncio.shield(writer)
+            except asyncio.CancelledError:
+                await asyncio.gather(writer,return_exceptions=True)
+                if new:
+                    self._wipe(path)
+                raise
+        finally:
+            # start() claims the task synchronously before the next await.
             self.reserved.discard(n)
-            raise
+            self._writing_keys.discard(key_id)
         # run() reads this entry, not the shared flag: one chunk may arrive
         # after the user changed the choice for the next one.
         self.import_choice[n]=self.import_close
         # Bind the paired proxy before the session is opened: run() already asks
         # proxy_for_run(n), so a binding made here is the one the first login uses.
         paired=self._proxy_from_item(data)
+        previous=self.registry.proxy_for(n) if paired else 0
         if paired:
             self.registry.proxy_bind(n,paired)
         try:
             self.start("import",n)
         except Problem:
-            # start() refused the file, so nothing of it stays behind.
-            self.reserved.discard(n)
-            self._wipe(self.folder/f"slot-{n}.session")
+            self.import_choice.pop(n,None)
+            if new:
+                self._wipe(path)
             if paired:
-                self.registry.proxy_bind(n,0)
-            if self._jobs.pop(n,None) and not self.held_imports():
-                self.job=self.prompt=self.answer=None
+                self.registry.proxy_bind(n,previous)
             raise
         # The row exists only after start(), so pin the fingerprint afterwards.
         if key_id:
@@ -4377,10 +4765,10 @@ class Backend:
                 raise Problem("Không tìm thấy tài khoản.")
         elif op not in ("check","restore","stop") or n not in known:
             raise Problem("Không tìm thấy thao tác hoặc tài khoản.")
+        self._check_slot(n)
         if op=="import" and n not in known and n not in self.tasks:
             with self.db:self.db.execute("INSERT OR IGNORE INTO accounts(slot,name,username,state,checked)"
                                          " VALUES(?, '', '', 'unknown', 0)",(n,))
-        if n in self.tasks:raise Problem("Phiên đang xử lý, vui lòng chờ.")
         if op!="stop" and not self.credentials(n):
             raise Problem("Nhập API ID và API Hash trong Cài đặt → API Telegram.")
         if op=="login":
@@ -4393,22 +4781,32 @@ class Backend:
             self._jobs[n]={"id":secrets.token_hex(16),"slot":n,"method":"import","phase":"working"}
             self.notice_tab="manager"
             if not self.job:self.notice="Đang mở tệp phiên…"
-        self.tasks[n]=asyncio.create_task(self.run(op,n,method,op=="login" and n not in known))
         def release(task):
             if self.tasks.get(n) is task:
                 self.tasks.pop(n,None)
                 if op=="import":
                     self._jobs.pop(n,None)
-                if op in ("login","import"):
+                    self.import_choice.pop(n,None)
+                if op=="login" and self.job and self.job["slot"]==n:
                     self.job=self.prompt=self.answer=None
-                    if op=="login":
-                        self.notice_tab="manager"
-                        self.notice="Đã hủy đăng nhập." if task.cancelled() else "Kiểm tra quyền ghi thư mục phiên."
-                    elif task.cancelled():
-                        self.notice_tab="manager"
-                        self.notice="Đã hủy nhập tệp phiên."
-            if not task.cancelled():task.exception()
-            self.reserved.discard(n)
+                    self.notice_tab="manager"
+                    self.notice="Đã hủy đăng nhập." if task.cancelling() else "Kiểm tra quyền ghi thư mục phiên."
+                elif op=="import" and task.cancelling():
+                    self.notice_tab="manager"
+                    self.notice="Đã hủy nhập tệp phiên."
+            if task.done() and not task.cancelled():task.exception()
+
+        new = n not in known
+        async def perform():
+            try:
+                return await self.run(op, n, method, new)
+            finally:
+                # Keep the slot through both attempts and the retry sleep.
+                # A caller awaiting an already-finished task need not yield
+                # to its done callbacks before using the slot again.
+                release(asyncio.current_task())
+        self.tasks[n]=asyncio.create_task(perform())
+        # Cancellation before the first step skips the coroutine's finally.
         self.tasks[n].add_done_callback(release)
         return n
 
@@ -4482,11 +4880,19 @@ class Backend:
                 finally:
                     pwd=None
 
+    async def _release_held(self, n):
+        """Finish the held client's SQLite writes before copying or replacing it."""
+        client = self.clients.get(n)
+        if client is not None:
+            await _close_client(client)
+            self.clients.pop(n, None)
+            self.registry.state(n, "saved")
+
     async def disconnect(self,n):
         c=self.clients.pop(n,None)
         if c:
             with suppress(Exception):
-                await asyncio.wait_for(c.disconnect(),8)
+                await _close_client(c)
         self.registry.state(n,"saved")
 
     async def run(self,op,n,method,new):
@@ -4546,7 +4952,7 @@ class Backend:
             elif op!="login" and not path.is_file():
                 self.registry.state(n,"reauth")
                 raise Problem("Thiếu tệp phiên. Đăng nhập lại trên web.")
-            c=self.clients.pop(n,None)
+            held=self.clients.get(n)
             # A held session only exists to show "live" and to keep the login
             # warm. Telegram would otherwise stream every update of that account
             # into it, and decrypting that stream costs about 2% of a CPU core
@@ -4554,9 +4960,11 @@ class Backend:
             # needs updates (QR confirmation arrives as one), so only other
             # operations switch them off.
             wants_updates = op=="login"
-            if c and wants_updates and getattr(c,"_no_updates",False):
+            if held and (not held.is_connected() or
+                         (wants_updates and getattr(held,"_no_updates",False))):
                 await self.disconnect(n)
-                c=None
+            else:
+                c=self.clients.pop(n,None)
             if not c:
                 args=(str(path),*self.credentials(n))
                 options=dict(connection_retries=2,request_retries=1,
@@ -4586,6 +4994,8 @@ class Backend:
                         raise
                 authorized=True
                 self._phase(n,"verifying")
+                if hasattr(c, "set_receive_updates"):
+                    await c.set_receive_updates(False)
             if op=="import":
                 if not await asyncio.wait_for(c.is_user_authorized(),20):
                     raise Problem("Tệp phiên không còn hiệu lực. Hãy nhập tệp .session mới hơn.")
@@ -4607,7 +5017,7 @@ class Backend:
                     # until a forward run asks for it.
                     verdict=await self.probe(n,client=c)
                     with suppress(Exception):
-                        await asyncio.wait_for(c.disconnect(),8)
+                        await _close_client(c)
                     note=self.registry.health_note(n)
                     if verdict in HEALTH_DEAD:
                         raise Problem(note or "Phiên không còn hiệu lực. Hãy đăng nhập lại.")
@@ -4673,9 +5083,9 @@ class Backend:
         finally:
             if c and not success:
                 with suppress(Exception):
-                    await asyncio.wait_for(c.disconnect(),8)
+                    await _close_client(c)
             if not success and c:
-                if new and path.is_file():
+                if new and not imported and path.is_file():
                     if authorized or uncertain:
                         with self.db:self.db.execute("INSERT OR IGNORE INTO accounts(slot,name,username,state,checked)"
                                          " VALUES(?, '', '', 'unknown', 0)",(n,))
@@ -4686,14 +5096,14 @@ class Backend:
                 with self.db:self.db.execute("UPDATE accounts SET state='unknown' WHERE slot=? AND state='live'",(n,))
             self.import_choice.pop(n,None)
             if imported and not success:
-                if cancelled:
+                if cancelled and new:
                     # The user aborted: nothing was saved, so leave no trace of the file.
                     self._wipe(path)
                     self.registry.remove(n)
                 else:
                     # Keep the file so a fresh copy can be retried, and flag the row.
                     self.registry.state(n,"reauth")
-            if op in ("login","import"):
+            if op=="login":
                 self.job=self.prompt=self.answer=None
             if imported and not success and self.imports and self.imports["running"]:
                 for item in self.imports["items"]:
@@ -4704,7 +5114,6 @@ class Backend:
                         break
             self.notice_tab="manager"
             if message:self.notice=f"Phiên {n:02d} · {message}"
-            self.tasks.pop(n,None)
         outcome = {"slot": n, "ok": success, "message": message}
         if not success and kind:
             outcome["kind"] = kind
@@ -4713,6 +5122,11 @@ class Backend:
         return outcome
 
     async def close(self):
+        for sid in list(self.forward_tasks):
+            if (self.forward_runs.get(sid) or {}).get("running"):
+                self._forward_cancel(sid)
+                with suppress(sqlite3.Error):
+                    self.forward_set(sid, "paused")
         if self.proxy_task:
             self.proxy_task.cancel()
             await asyncio.gather(self.proxy_task, return_exceptions=True)
@@ -4724,6 +5138,6 @@ class Backend:
             await asyncio.gather(self.import_task, return_exceptions=True)
         pending=list(self.tasks.values())
         for t in pending:t.cancel()
-        await asyncio.gather(*pending,return_exceptions=True)
+        await asyncio.gather(*pending, *self._forward_jobs, return_exceptions=True)
         await asyncio.gather(*(self.disconnect(n) for n in list(self.clients)))
         self.db.close()

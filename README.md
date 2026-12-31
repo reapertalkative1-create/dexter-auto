@@ -20,6 +20,8 @@ Cửa sổ mở thẳng vào trang điều khiển backend, không phải trang 
 
 ## Hoạt động
 
+Khi máy Windows đang cắm điện và còn phiên chuyển tiếp chạy, DEXTER báo hoạt động để máy không tự ngủ do nhàn rỗi, kể cả lúc chờ nguồn hoặc chờ Telegram. Màn hình vẫn có thể tắt và bạn vẫn có thể chủ động cho máy ngủ. Khi chạy bằng pin, dừng hết phiên hoặc thoát DEXTER, máy tự ngủ theo thời gian chờ của Windows. DEXTER không thay đổi cấu hình nguồn.
+
 Cửa sổ của DEXTER là trang điều khiển chạy trực tiếp trên địa chỉ nội bộ; trang quản lý đầy đủ mở trong trình duyệt của bạn. Trên web, trang chỉ hiển thị phần điều khiển qua khung nhúng được giới hạn theo tên miền. Cả ba đường đều đi qua cổng 18769, chỉ nhận yêu cầu nội bộ. Không mở cổng ra Internet. Không cần gõ địa chỉ IP hoặc ghép mã giám sát để đăng nhập Telegram.
 
 Cửa sổ DEXTER nhận một liên kết ghép tạm thời dùng một lần, hiệu lực 3 phút, để đổi lấy khóa điều khiển nội bộ; nút **Mở trang quản lý** cấp cho trình duyệt một liên kết y như vậy, và trang web nhận liên kết trong khung nhúng. Không chia sẻ liên kết mở ban đầu. Mã nằm sau dấu # và được trang xóa trước khi dùng. Khóa điều khiển trong bộ nhớ của cửa sổ hoặc trình duyệt chỉ có hiệu lực tới khi backend dừng; mất khóa thì trang tự xin vé mới trên cùng máy, không cần mở lại DEXTER. Không chia sẻ tệp phiên. Trên máy dùng chung, hãy **Thoát DEXTER** từ khay hệ thống sau khi dùng.
