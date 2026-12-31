@@ -25,6 +25,19 @@ phiên đầu khi sửa. Giữ hợp đồng đầy đủ cho ứng dụng gọi
 mới định kỳ khi cửa sổ hiện; tải ngay khi hiện lại. Giữ hai bảng, bộ lọc,
 vị trí cuộn, lựa chọn nhiều trang, tiếng Việt và nội dung bản nháp.
 
+## Khi máy không có thao tác
+
+Windows cài trên máy kiểm thử tự ngủ sau 30 phút khi cắm điện. Một phép đo
+đã mất tám giờ vì máy ngủ. Trong lúc có phiên chuyển tiếp hoạt động, kể cả
+khi phiên đang chờ, báo hoạt động hệ thống ở nhịp bảo trì 5 giây có sẵn.
+Chỉ làm vậy trên Windows khi xác nhận nguồn điện ngoài. Lệnh chỉ đặt lại
+bộ đếm chờ ngủ của hệ thống cho nhịp đó. Không đổi cấu hình nguồn, giữ sáng
+màn hình hay chặn lệnh ngủ thủ công. Khi dừng, rút điện, mất thông tin
+nguồn hoặc thoát, Windows tiếp tục tính thời gian nhàn rỗi bình thường.
+Yêu cầu liên tục đến khi thu hồi cũng có thể giữ máy thức nhưng đòi hỏi
+phục hồi trạng thái khi đổi nguồn hoặc dừng. Lệnh từng nhịp tự hết tác dụng
+kể cả khi ứng dụng gặp lỗi.
+
 ## Điều kiện nghiệm thu
 
 Từng phiên vẫn có hàng chờ, vòng, thời gian chờ và lỗi riêng; quyền sở hữu

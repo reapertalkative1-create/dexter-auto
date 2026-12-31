@@ -72,6 +72,18 @@
 - [ ] Chạy lại các lệnh trên và `python tests/check_browser.py`, kết quả OK.
 - [ ] Commit `Load only visible forward details and pause hidden dashboard polling`.
 
+### Task 5: Duy trì phiên đang chạy khi Windows nhàn rỗi
+
+**Files:** `login/control/server.py`, `tests/test_forward_power.py`, `README.md`.
+
+**Interfaces:** Dùng `Controller.maintain()` và `backend.forward_runs` của nhiệm vụ 2. Gọi `SetThreadExecutionState(ES_SYSTEM_REQUIRED)` cho mỗi nhịp đang chạy có nguồn AC. Không dùng cờ hiển thị hoặc liên tục.
+
+- [ ] Kiểm thử hai phiên đang chờ → dừng từng phiên → chạy lại → rút điện hoặc không rõ nguồn → cắm lại → thoát. Quan sát lệnh Windows và nhịp 5 giây, kiểm tra cả hệ điều hành khác và lỗi đọc nguồn.
+- [ ] Chạy `python -m unittest discover -s tests -p test_forward_power.py -v`; mong đợi thiếu báo hoạt động khi phiên đang chạy.
+- [ ] Thêm kiểm tra nguồn và báo hoạt động khi có phiên đang chạy ngay trong vòng bảo trì. Ghi rõ giới hạn trên pin và khi ngủ thủ công trong hướng dẫn.
+- [ ] Chạy lại kiểm thử mục tiêu, kiểm tra API Windows thật, `python -m unittest discover -s tests` và các kiểm thử giao diện. Chỉ chấp nhận khi không có lỗi và gói nguồn Windows giữ nguyên.
+- [ ] Commit `Report active forwarding to Windows while connected to AC power`.
+
 ## Kiểm chứng và phát hành
 
 - [ ] Đối chiếu cùng tải 142 × 131 trước và sau trong ít nhất 35 phút, đánh giá CPU, RAM riêng, dữ liệu, số tác vụ và kết nối; thêm thử nghiệm nhiều vòng, nhiều lần dừng.
